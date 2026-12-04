@@ -57,6 +57,10 @@ PlatThread *plat_thread_new_ex(PlatThreadFn fn, void *arg, const char *name, siz
     return t;
 }
 
+// ExitThread runs the DLL thread-detach and TLS callbacks (the UCRT frees its per-thread data there); the system frees
+// the stack.
+void plat_thread_exit(void) { ExitThread(0); }
+
 void plat_thread_join(PlatThread *t) {
     WaitForSingleObject(t->h, INFINITE);
     CloseHandle(t->h);

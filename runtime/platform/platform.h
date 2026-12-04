@@ -33,6 +33,11 @@ void plat_thread_join(PlatThread *t);     // waits for fn to return, then frees 
 // Waits at most ns for fn to return: 1 when it did (t is freed), 0 when it still runs (t stays valid).
 int plat_thread_join_ns(PlatThread *t, uint64_t ns);
 void plat_thread_detach(PlatThread *t);   // frees t; the thread runs on
+#ifdef _WIN32
+// Ends the calling thread (one plat_thread_new* started) at once, without unwinding its stack; plat_thread_join
+// returns. Windows only: pthread_exit unwinds, so kernel.c exit_now longjmps to the thread start on Linux.
+_Noreturn void plat_thread_exit(void);
+#endif
 // Restricts t (NULL: the calling thread) to the logical processors in mask (bit n = processor n of the first group).
 // Returns the previous mask, 0 on failure.
 uint64_t plat_thread_affinity(PlatThread *t, uint64_t mask);

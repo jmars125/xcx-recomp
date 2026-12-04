@@ -589,6 +589,24 @@ def prove(out):
         print(f'{probe}: exit {r.returncode}: {tail}')
         if r.returncode:
             failed.append(probe)
+    import mitigated_run   # Windows only (ctypes.wintypes)
+    # The kernel probe again with the mitigations Exploit protection can force on a player's xcx.exe (issue #310): its
+    # ExitThread test ends guest threads the way the game's threads end. A policy this PC refuses or does not
+    # enforce (shadow stacks need a CPU with CET) is reported as not run, never as passed.
+    for policy in mitigated_run.POLICIES:
+        try:
+            code, text = mitigated_run.run([chk / 'xcx.exe', '--probe-kernel'], policy, cwd=chk, env=clean_env(chk))
+        except mitigated_run.NotApplied as e:   # reported, not counted as passed
+            print(f'--probe-kernel under {policy}: not run here: {e}')
+            continue
+        except TimeoutError as e:
+            print(f'--probe-kernel under {policy}: {e}')
+            failed.append(f'--probe-kernel under {policy}')
+            continue
+        tail = (text.strip().splitlines() or [''])[-1]
+        print(f'--probe-kernel under {policy}: exit {code:#x}: {tail}')
+        if code:
+            failed.append(f'--probe-kernel under {policy}')
     if failed:
         sys.exit(f'probes failed: {failed}')
 

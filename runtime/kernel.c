@@ -8,10 +8,9 @@
 // Cpu. The SDK's nn::os runs as lifted code; only the kernel under it is the host. Every wait hangs on one global lock
 // G with one condition variable per thread; wake order is the kernel's: lower priority value first, then first come.
 // Semantics follow the public Horizon kernel (KConditionVariable, KAddressArbiter, KSynchronization).
-#ifdef _WIN32
-#define __USE_MINGW_SETJMP_NON_SEH   // setjmp(b) = _setjmp(b, NULL): longjmp restores registers, no SEH unwinding
+#ifndef _WIN32
+#include <setjmp.h>   // ExitThread on Linux (exit_now)
 #endif
-#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -80,7 +79,9 @@ struct RtThread {
     uint64_t cseq;
     RtThread *cnext;
     uint8_t *tlr, *tls;
-    jmp_buf exit_jmp;          // the thread start; ExitThread longjmps to it
+#ifndef _WIN32
+    jmp_buf exit_jmp;          // the thread start; ExitThread longjmps to it (Linux)
+#endif
     // fibers
     PlatFiber *base_fiber;     // the host thread as a host fiber, after the first switch
     Fiber *fiber;              // current guest fiber, NULL on the thread's own context
@@ -1455,7 +1456,7 @@ static void thr_free(RtThread *t) {   // holding G; t has exited and its handle 
     free(t);
 }
 
-// The end of every guest thread, on its own host context after the unwind: give the core up, signal the thread
+// The end of every guest thread, on its own host context (not a guest fiber's): give the core up, signal the thread
 // object, free it if its handle is already closed. t is not touched after the unlock.
 static void thread_finish(RtThread *t) {
     if (t->base_fiber) plat_fiber_unself();
@@ -1472,10 +1473,25 @@ static void thread_finish(RtThread *t) {
     unlock();
 }
 
-// ExitThread: back to the thread start with a non-unwinding longjmp; no SEH unwinding through lifted frames.
-// (__builtin_setjmp is not usable: on Win64 LLVM saves the frame address, which is not rbp when the frame register
-// is offset, and the landing code then reads its locals through the wrong base.)
+// ExitThread leaves the lifted frames without unwinding them: nothing on the host stack above the thread start needs to
+// run, and no unwinder walks lifted frames.
+#ifdef _WIN32
+// Windows: finish the thread right here and end the host thread (plat_thread_exit). A longjmp back to the thread start
+// fails there. The CRT's longjmp from a jmp_buf without an SEH frame (_setjmp(b, NULL)) is a fail-fast in ucrtbase
+// (0xc0000409) whenever Control Flow Guard is on for the process, which Exploit protection can force for any exe
+// (issue #310); it does not unwind a hardware shadow stack either. With an SEH frame the CRT unwinds through the
+// lifted frames. (__builtin_setjmp is not usable: on Win64 LLVM saves the frame address, which is not rbp when the
+// frame register is offset, and the landing code then reads its locals through the wrong base.)
+static __attribute__((noreturn)) void exit_now(RtThread *t) {
+    thread_finish(t);
+    plat_thread_exit();
+}
+#define EXIT_POINT(t) 1
+#else
+// Linux: back to the thread start with a longjmp, which restores registers and unwinds nothing.
 static __attribute__((noreturn)) void exit_now(RtThread *t) { longjmp(t->exit_jmp, 1); }
+#define EXIT_POINT(t) (!setjmp((t)->exit_jmp))
+#endif
 
 // The calling host thread, for ap_try (XCX_ASYNC_PREEMPT) and dg_sample (XCX_CORE_DIAG).
 static PlatIntr *ap_open_self(void) {
@@ -1498,7 +1514,7 @@ static void thread_main(void *p) {
     unlock();
     Cpu *c = t->cpu;
     c->sp = t->stack_top & ~15ull;
-    if (!setjmp(t->exit_jmp)) {
+    if (EXIT_POINT(t)) {
         rt_call(c, t->entry, 1, t->arg);
         char d[128];
         rt_fatal("guest thread %#x: entry %s returned (Horizon threads end with ExitThread)", t->handle,
@@ -1559,7 +1575,7 @@ static void guest_main(void *p) {
     Cpu *c;
     rt_fast_cores();
     kern_main_thread(&c);
-    if (!setjmp(tcur->exit_jmp)) fn(c);
+    if (EXIT_POINT(tcur)) fn(c);
     thread_finish(tcur);
     return;
 }

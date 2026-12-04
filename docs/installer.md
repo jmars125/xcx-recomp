@@ -360,7 +360,9 @@ For a release:
 2. Tag that commit `v<VERSION>` and push the tag. A tag that differs from `VERSION` stops the run. A passing run
    creates a draft release with the three packages and generated notes; put the printed notes above them and edit.
 3. Prove the packages locally. `--prove` reads `generated/upd`, `build/extracted/upd` and `build/upd/shaders`, which are
-   game-derived, so it never runs on a runner. Its shader probes need a census: make one once, from the shaders a local
+   game-derived, so it never runs on a runner. It runs the probes, and `--probe-kernel` once more under each mitigation
+   `tools/mitigated_run.py` can force (Windows; one the PC cannot enforce, such as shadow
+   stacks without a CPU that has them, prints "not run here"). Its shader probes need a census: make one once, from the shaders a local
    2.0.0 build met in play (`build/upd/shader-programs.bin`). Download both packages from the draft, then:
 
    ```sh

@@ -295,6 +295,12 @@ Runtime probes, each a mode of `xcx.exe` (the list is at the top of `runtime/mai
 `--probe-vkexec`, `--probe-nvn-tex` and `--probe-shader` cover most runtime changes. `--probe-cheats` checks the cheat
 format and interpreter ([cheats.md](cheats.md)).
 
+`tools\mitigated_run.py <cfg|shadow-stack> <program> [arguments]` runs a program with Control Flow Guard or hardware
+stack protection (CET shadow stacks) forced on for that process alone, the way Windows Security's Exploit protection
+can force them on a player's `xcx.exe`, without changing a setting of the PC. After a change to how guest threads end, run
+`xcx.exe --probe-kernel` under both: its ExitThread test fails there when a thread leaves through the C runtime's
+`longjmp`.
+
 Shaders: `.venv-py314\Scripts\python tools\shader_census.py --version <ver> --translate` extracts every Maxwell shader
 to `build\<ver>\shaders\` and runs it through the translator and `spirv-val`; failure groups go to `failures.txt`.
 `tools\xlate_smoke.py` checks the translator alone, without game files.
