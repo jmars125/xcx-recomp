@@ -33,19 +33,63 @@ static void fake_log(void *ctx, int id, uint64_t v) {
     log_value = v;
 }
 
-// Takes the stores of the first cheat to 0x310, as a mixed cheat's instruction writes go to its shadow.
-static uint64_t hooked;
-static int fake_code(void *ctx, int cheat, uint64_t a, uint64_t v, int n) {
-    (void)ctx, (void)n;
-    if (cheat != 0 || a != 0x310) return 0;
-    hooked = v;
-    return 1;
-}
-
 static uint32_t u32_at(uint64_t a) {
     uint32_t v;
     memcpy(&v, mem + a, 4);
     return v;
+}
+
+// Takes the stores of cheat hook_cheat to 0x310, as a mixed cheat's instruction writes go to its shadow, and keeps the
+// site of a store that names 0x310 but lands elsewhere (runtime/cheats.c code_store logs those).
+static uint64_t hooked, missed_at;
+static int hook_cheat;
+static int fake_code(void *ctx, int cheat, uint64_t a, uint64_t site, uint64_t v, int n) {
+    (void)ctx, (void)n;
+    if (cheat != hook_cheat) return 0;
+    if (a != 0x310) {
+        if (site == 0x310) missed_at = a;
+        return 0;
+    }
+    hooked = v;
+    return 1;
+}
+
+// Counts the stores of every cheat whose address is not the site its opcode names: a register was added that was not
+// 0. In the built-in list every cheat's opcode 0 uses offset register 0 for a fixed address, so each one is a leak.
+static int shifted;
+static int count_shifted(void *ctx, int cheat, uint64_t a, uint64_t site, uint64_t v, int n) {
+    (void)ctx, (void)cheat, (void)v, (void)n;
+    shifted += a != site;
+    return 0;
+}
+
+// The built-in cheat list (runtime/cheats.c embeds the same file), with a 0 after it.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wc23-extensions"   // the runtime builds as C17; clang has #embed in every mode
+static const char builtin_list[] = {
+#embed "../tools/data/cheats/EC4ED46BBC4A9EBB.txt"
+    , 0   // a C string, for strstr
+};
+#pragma clang diagnostic pop
+
+// Runs every cheat of text once with every button held, Max Funds' game data pointer at 0x200 pointing so that its
+// Funds land at 0x300 (r0 = 0x300 after it), and returns how many stores count_shifted saw.
+static int shifted_stores(const char *text, size_t n) {
+    enum { MAX_FUNDS_PTR = 0x1DC1408, FUNDS = 0x1B5CC };
+    CheatFile f;
+    CHECK(cheat_parse(text, n, &f), "parse the built-in list");
+    for (int i = 0; i < f.count; i++) f.cheats[i].enabled = 1;
+    memset(mem, 0, sizeof mem);
+    uint64_t main_base = 0x200 - (uint64_t)MAX_FUNDS_PTR, data = 0x300 - (uint64_t)FUNDS;
+    memcpy(mem + 0x200, &data, 8);
+    CheatEnv env = {.base = {main_base, HEAP, 0, 0, 0}, .keys = ~0ull, .read = fake_read, .write = fake_write,
+                    .log = fake_log, .code = count_shifted};
+    shifted = 0;
+    cheat_run(&f, &env);
+    CHECK(u32_at(0x300) == 99999999, "Max Funds found its pointer");
+    cheat_free(&f);
+    memset(mem, 0, sizeof mem);   // what the list wrote stays out of the checks after it
+    return shifted;
 }
 
 static void put32(uint64_t a, uint32_t v) { memcpy(mem + a, &v, 4); }
@@ -103,6 +147,42 @@ int probe_cheats(void) {
     env.code = NULL;
     CHECK(u32_at(0x310) == 0 && hooked == 0xA && u32_at(0x314) == 0xB, "the hook takes cheat 1's store at its address");
     cheat_free(&f);
+
+    // A leaves r0 set; B's opcode 0 adds it, so its instruction write lands at 0x318 instead of its site 0x310, which
+    // the hook sees (#243). With A clearing r0 at its end, the hook takes the store.
+    static const char leak[] = "[A]\n40000000 00000000 00000008\n[B]\n04000000 00000310 0000000C\n";
+    static const char cleared[] = "[A]\n40000000 00000000 00000008\n40000000 00000000 00000000\n"
+                                  "[B]\n04000000 00000310 0000000C\n";
+    for (int pass = 0; pass < 2; pass++) {
+        CHECK(parse(pass ? cleared : leak, &f), "parse");
+        for (int i = 0; i < f.count; i++) f.cheats[i].enabled = 1;
+        hook_cheat = 1, hooked = missed_at = 0;
+        env.code = fake_code;
+        cheat_run(&f, &env);
+        env.code = NULL;
+        hook_cheat = 0;
+        if (pass)
+            CHECK(hooked == 0xC && !missed_at, "with r0 cleared, B's store reaches the hook at its site");
+        else
+            CHECK(!hooked && missed_at == 0x318 && u32_at(0x318) == 0xC, "A leaves r0: B's store lands elsewhere");
+        cheat_free(&f);
+    }
+
+    // The built-in list has no such leak. Before #243 was fixed, Max Funds left its pointer in r0, so the cheats after
+    // it wrote at that offset from their sites.
+    CHECK(shifted_stores(builtin_list, sizeof builtin_list - 1) == 0, "the built-in list: every store at its site");
+    {
+        static char old[sizeof builtin_list];
+        static const char clear[] = "20000000\n40000000 00000000 00000000\n";
+        const char *funds = strstr(builtin_list, "[Max Funds]"), *at = funds ? strstr(funds, clear) : NULL;
+        CHECK(at != NULL, "Max Funds clears r0 at its end");
+        if (at) {
+            size_t head = (size_t)(at - builtin_list) + 9, cut = sizeof clear - 1 - 9;   // keep "20000000\n"
+            memcpy(old, builtin_list, head);
+            memcpy(old + head, at + 9 + cut, sizeof builtin_list - head - cut);   // with the 0
+            CHECK(shifted_stores(old, sizeof builtin_list - 1 - cut) > 0, "the list before #243: the leak shows");
+        }
+    }
 
     // 0: store, the widths and a region; a 64-bit value is two words, high first
     run("[x]\n01000000 00000010 000000AB\n02000000 00000012 0000BEEF\n01100000 00000020 00000077\n", 0, 1);

@@ -1,7 +1,9 @@
-"""runtime/cheats.c: reading mods/cheats-enabled.txt.
+"""runtime/cheats.c: reading mods/cheats-enabled.txt, and code_store's log line for a missed instruction write.
 
 tests/cheats_state_check.c includes cheats.c and prints the lines state_read keeps. The file is written the way
 editors write it (a UTF-8 BOM, CRLF line ends, comments); every cheat in it, the first included, must come back.
+With --code-store it runs a mixed cheat after one that leaves r0 set (#243): code_store logs the write that missed
+its word, once, and stays quiet when the register was cleared.
 Needs clang (MSYS2 UCRT64 on Windows).
 """
 import os
@@ -172,6 +174,26 @@ class CheatsState(unittest.TestCase):
     def test_bom_alone_and_empty(self):
         self.assertEqual(self.lines(BOM), [])
         self.assertEqual(self.lines(b''), [])
+
+    def code_store(self, mode):
+        r = subprocess.run([str(self.exe), '--code-store', mode], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = r.stdout.splitlines()
+        logs = [line[4:] for line in out if line.startswith('log ')]
+        return logs, [line[7:] for line in out if line.startswith('shadow ')]
+
+    def test_missed_instruction_write_is_logged_once(self):
+        # A leaves r0 = 8, so B's write meant for its word at main+0x310 lands at 0x318 (#243)
+        logs, shadow = self.code_store('leak')
+        self.assertEqual(shadow, ['0'])
+        self.assertEqual(len(logs), 1, logs)
+        self.assertIn('mod: B: an instruction write for main+0x310 went to 0x318 instead', logs[0])
+        self.assertIn('offset register held 0x8', logs[0])
+
+    def test_cleared_register_reaches_the_word(self):
+        logs, shadow = self.code_store('clear')
+        self.assertEqual(shadow, ['c'])
+        self.assertEqual(logs, [])
 
 
 if __name__ == '__main__':

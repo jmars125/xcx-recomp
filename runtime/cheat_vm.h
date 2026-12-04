@@ -14,8 +14,10 @@ typedef struct {
     int (*write)(void *ctx, uint64_t addr, const void *in, int n);    // 0: the address cannot be written
     void (*log)(void *ctx, int id, uint64_t value);                   // an FFF opcode's value changed
     // A store of the cheat at index `cheat` of its file that the setup built into the game instead (an instruction
-    // write of a mixed cheat, runtime/cheats.c): 1 when it took the store, which then does not reach memory. May be NULL.
-    int (*code)(void *ctx, int cheat, uint64_t addr, uint64_t value, int n);
+    // write of a mixed cheat, runtime/cheats.c): 1 when it took the store, which then does not reach memory. site is the
+    // address an opcode 0 names before its offset register is added (addr while that register is 0); for the other
+    // stores, addr. May be NULL.
+    int (*code)(void *ctx, int cheat, uint64_t addr, uint64_t site, uint64_t value, int n);
     void *ctx;
 } CheatEnv;
 

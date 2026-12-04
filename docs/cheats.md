@@ -78,7 +78,9 @@ set is still set in the cheats after it, and an instruction or memory write (opc
 the address. Almost every cheat writes with offset register 0, so a cheat that leaves r0 set sends the writes of the
 later cheats the interpreter runs (button cheats such as Hover and the item cheats) elsewhere, and they do nothing;
 the code cheats the setup builds into the game don't go through registers. Clear such a register at the end of the
-cheat (`400R0000 00000000 00000000`). `tests/cheats_registers_test.py` checks the built-in list for this.
+cheat (`400R0000 00000000 00000000`). `tests/cheats_registers_test.py` and `--probe-cheats` check the built-in list
+for this. For a cheat file of a mod, `logs/xcx.log` says so once when a cheat's instruction write lands away from the
+instruction it names (`an instruction write for main+0x... went to 0x... instead`), with the value the register held.
 Memory region 0 is `main`, and pointers read from the game can be followed as they are. The pause and resume opcodes
 (`FF0`, `FF1`) do nothing. The debug log opcode (`FFF`) writes to `logs/xcx.log` when its value changes.
 

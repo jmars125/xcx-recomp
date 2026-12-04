@@ -261,8 +261,9 @@ static uint64_t load(const Vm *vm, uint64_t addr, uint32_t t) {
     return v;
 }
 
-static void store(const Vm *vm, Cheat *c, uint64_t addr, uint64_t v, uint32_t t) {
-    if (vm->env->code && vm->env->code(vm->env->ctx, (int)(c - vm->file->cheats), addr, v, (int)t)) return;
+// site: the address an opcode 0 names before its offset register is added; for the other stores, addr.
+static void store(const Vm *vm, Cheat *c, uint64_t addr, uint64_t site, uint64_t v, uint32_t t) {
+    if (vm->env->code && vm->env->code(vm->env->ctx, (int)(c - vm->file->cheats), addr, site, v, (int)t)) return;
     if (!vm->env->write(vm->env->ctx, addr, &v, (int)t)) c->refused++;
 }
 
@@ -362,9 +363,11 @@ static void run_one(Vm *vm, Cheat *c) {
         const uint32_t *arg = c->words + ip + 1;
         int keep = 1;   // a conditional block's test
         switch (nib(w, 0)) {
-        case 0x0:
-            store(vm, c, base[nib(w, 2)] + r[nib(w, 3)] + rel40(w, arg[0]), value_at(arg + 1, t), t);
+        case 0x0: {
+            uint64_t site = base[nib(w, 2)] + rel40(w, arg[0]);
+            store(vm, c, site + r[nib(w, 3)], site, value_at(arg + 1, t), t);
             break;
+        }
         case 0x1: {
             uint64_t a = base[nib(w, 2)] + (nib(w, 4) ? r[nib(w, 5)] : 0) + rel40(w, arg[0]);
             keep = compare(load(vm, a, t), value_at(arg + 1, t) & width_mask(t), nib(w, 3));
@@ -391,7 +394,8 @@ static void run_one(Vm *vm, Cheat *c) {
         }
         case 0x6: {
             uint32_t reg = nib(w, 3);
-            store(vm, c, r[reg] + (nib(w, 5) ? r[nib(w, 6)] : 0), value_at(arg, 8), t);
+            uint64_t a = r[reg] + (nib(w, 5) ? r[nib(w, 6)] : 0);
+            store(vm, c, a, a, value_at(arg, 8), t);
             if (nib(w, 4)) r[reg] += t;
             break;
         }
@@ -406,10 +410,12 @@ static void run_one(Vm *vm, Cheat *c) {
             r[nib(w, 3)] = arith(nib(w, 2), t, r[nib(w, 4)], right);
             break;
         }
-        case 0xA:
-            store(vm, c, store_addr(vm, w, arg), r[nib(w, 2)], t);
+        case 0xA: {
+            uint64_t a = store_addr(vm, w, arg);
+            store(vm, c, a, a, r[nib(w, 2)], t);
             if (nib(w, 4)) r[nib(w, 3)] += t;
             break;
+        }
         case 0xC:
             switch (t) {
             case 0: {

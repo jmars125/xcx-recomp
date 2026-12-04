@@ -57,6 +57,7 @@ typedef struct {
     uint64_t *addr;
     uint32_t *init, *shadow, *want, *any;   // want / any: nsets rows of nwords
     int *sets;
+    int miss_logged;   // code_store logged an instruction write that missed its word
     char key[9];   // the name hash, as the status file has it
 } CodeCheat;
 
@@ -460,16 +461,32 @@ static void apply_mixed(Source *s) {
 }
 
 // A mixed cheat's store to one of its words goes to its shadow; 8 bytes are two words.
-static int code_store(void *ctx, int cheat, uint64_t addr, uint64_t value, int n) {
-    const CodeCheat *cc = &((Source *)ctx)->code[cheat];
+//
+// A store whose site is one of the words but whose address is not had a register added that was not 0: most likely a
+// cheat that ran before it left that register set (#243: Max Funds left r0 set). The interpreter then writes the
+// instruction word elsewhere, and the code change never happens. Logged once per load, so a mod's cheat file with the
+// same mistake shows in the log instead of failing silently.
+static int code_store(void *ctx, int cheat, uint64_t addr, uint64_t site, uint64_t value, int n) {
+    Source *s = ctx;
+    CodeCheat *cc = &s->code[cheat];
     if (!cc->nwords || (n != 4 && n != 8)) return 0;
-    int took = 0;
+    int took = 0, missed = 0;
     for (int part = 0; part < n / 4; part++)
-        for (int w = 0; w < cc->nwords; w++)
+        for (int w = 0; w < cc->nwords; w++) {
             if (cc->addr[w] == addr + 4 * (uint64_t)part) {
                 cc->shadow[w] = (uint32_t)(value >> 32 * part);
                 took = 1;
+            } else if (site != addr && cc->addr[w] == site + 4 * (uint64_t)part) {
+                missed = 1;
             }
+        }
+    if (missed && !took && !cc->miss_logged) {
+        cc->miss_logged = 1;
+        rt_log("cheats: %s: %s: an instruction write for main+%#llx went to %#llx instead: its offset register held "
+               "%#llx, likely left set by a cheat that runs before it, so this code change does not happen",
+               s->name, s->cheats.cheats[cheat].name, (unsigned long long)(site - ldr_module(0)->base),
+               (unsigned long long)addr, (unsigned long long)(addr - site));
+    }
     return took;
 }
 
