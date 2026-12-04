@@ -54,6 +54,7 @@ sys.path.insert(0, str(ROOT / 'recomp'))
 import flags  # noqa: E402
 import mod_menu  # noqa: E402
 import appendage  # noqa: E402
+import battle_results  # noqa: E402
 import dev_warp  # noqa: E402
 import render_lists  # noqa: E402
 import load_menu  # noqa: E402
@@ -243,6 +244,7 @@ class Emitter:
         # chunk_key): a new argument goes into opts in main(), or into chunk_key.
         self.mod_menu_hook = mod_menu_hook and mod.name == "main"
         self.mod = mod
+        self.battle_results = battle_results.verified(mod)
         self.appendage = appendage.verified(mod)
         self.load_menu = load_menu.verified(mod)
         self.dev_warp = dev_warp.verified(mod)
@@ -464,6 +466,8 @@ class Emitter:
             # An unresolved computed br re-enters the function through fb_<entry>, which switches on c->pc to any
             # instruction. A goto to a shared dispatch block inside the body instead turns every instruction into
             # a loop header, and clang's loop passes then take tens of seconds on one function.
+            if self.battle_results and battle_results.entry(mod, entry):
+                raise ValueError(f'Battle results: hook site {entry:#x} is in a function with an unresolved jump')
             if self.load_menu and load_menu.entry(mod, entry):
                 raise ValueError(f'Load menu: hook site {entry:#x} is in a function with an unresolved jump')
             if self.dev_warp and dev_warp.entry(mod, entry):
@@ -483,6 +487,8 @@ class Emitter:
         else:
             redispatch = f'{MUSTTAIL} rt_dispatch(c);'
             out = [f'void {fname(entry)}(Cpu *c) {{', f'    FN_ENTER({hx(entry)});']
+            if self.battle_results and (hook := battle_results.entry(mod, entry)):
+                out.append('    ' + hook)
             if self.appendage and (hook := appendage.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.load_menu and (hook := load_menu.entry(mod, entry)):

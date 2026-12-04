@@ -307,6 +307,13 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                  "and things, and keep the night sky as it is. Both fade in at dusk and out at dawn with "
                                  "the light. Takes effect at once.",
     [UI_MENU_DARK_NIGHTS_DARKER] = "Darker", [UI_MENU_DARK_NIGHTS_DARKEST] = "Darkest",
+    [UI_MENU_BATTLE_GROUP] = "Battle",
+    [UI_MENU_BATTLE_RESULTS] = "Battle results",
+    [UI_MENU_BATTLE_RESULTS_DESC] = "What a fight's end shows, and when. Streamlined shows the EXP you earned for a second, "
+                                    "then the Battle Spoils window, then the Rank Up, Art and Skill notices once you close "
+                                    "it. Original is the game's own: the window covers the EXP, or waits for every notice "
+                                    "to finish. Takes effect at once.",
+    [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "Streamlined",
 
     [UI_MENU_VOLUME] = "Volume", [UI_MENU_VOLUME_DESC] = "Master volume of the game.",
 
@@ -826,6 +833,12 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                  "людях и предметах, а ночное небо оставляют как есть. Темнота плавно приходит на закате "
                                  "и уходит на рассвете. Действует сразу.",
     [UI_MENU_DARK_NIGHTS_DARKER] = "Темнее", [UI_MENU_DARK_NIGHTS_DARKEST] = "Темнее всего",
+    [UI_MENU_BATTLE_GROUP] = "Бой",
+    [UI_MENU_BATTLE_RESULTS] = "Итоги боя",
+    [UI_MENU_BATTLE_RESULTS_DESC] = "Что и когда показывается после боя. «По порядку»: секунду виден полученный опыт, затем "
+                                    "окно с добычей, а после его закрытия — сообщения о ранге, приёмах и навыках. «Как в "
+                                    "игре»: окно перекрывает опыт или ждёт конца всех сообщений. Действует сразу.",
+    [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "По порядку",
 
     [UI_MENU_VOLUME] = "Громкость", [UI_MENU_VOLUME_DESC] = "Общая громкость игры.",
 
@@ -1260,6 +1273,10 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_DARK_NIGHTS_DESC] = "夜晚有多亮。更暗和最暗会压暗地面、人物和物体上的夜间光照，夜空保持不变。两者都随光线在黄昏渐入、黎明渐出。立即生效。",
     [UI_MENU_DARK_NIGHTS_DARKER] = "更暗",
     [UI_MENU_DARK_NIGHTS_DARKEST] = "最暗",
+    [UI_MENU_BATTLE_GROUP] = "战斗",
+    [UI_MENU_BATTLE_RESULTS] = "战斗结算",
+    [UI_MENU_BATTLE_RESULTS_DESC] = "战斗结束时显示什么、何时显示。精简会先显示获得的经验值一秒，然后打开战利品窗口，关闭窗口后再显示等级提升、战技和技能的通知。原始为游戏自带：窗口会盖住经验值，或者等所有通知播完才出现。立即生效。",
+    [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "精简",
     [UI_MENU_VOLUME] = "音量",
     [UI_MENU_VOLUME_DESC] = "游戏的主音量。",
     [UI_MENU_MOTION] = "体感控制",

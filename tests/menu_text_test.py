@@ -104,6 +104,13 @@ class MenuText(unittest.TestCase):
                         'UI_MENU_DARK_NIGHTS_DARKEST'):
                 self.assertIn(key, t[name], f'{name} lacks {key}')
 
+    def test_battle_results_texts(self):
+        t = tables()
+        for name in ('text_en', 'text_ru'):
+            for key in ('UI_MENU_BATTLE_GROUP', 'UI_MENU_BATTLE_RESULTS', 'UI_MENU_BATTLE_RESULTS_DESC',
+                        'UI_MENU_BATTLE_RESULTS_STREAMLINED'):
+                self.assertIn(key, t[name], f'{name} lacks {key}')
+
 
 if __name__ == '__main__':
     unittest.main()

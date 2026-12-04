@@ -37,6 +37,8 @@ void rt_mod_menu_install(uint64_t controller);
 void rt_mod_menu_invalidate(void);
 uint64_t rt_mod_menu_label(uint64_t view,uint64_t level,uint64_t visible,uint64_t message);
 uint64_t rt_mod_menu_message(uint64_t view,uint64_t level,uint64_t span,uint64_t offset,uint64_t original);
+int rt_battle_results_ask(Cpu *c);             // battle_results.c: 1 = answered "is a notice still up" for the game
+int rt_battle_results_hold(Cpu *c);            // 1 = this notice piece stands still this frame
 void rt_load_menu_update(uint64_t menu);   // load_menu.c: the main menu's Data row (Save and Load)
 int rt_load_menu_handler(Cpu *c);
 int rt_load_menu_label(Cpu *c);

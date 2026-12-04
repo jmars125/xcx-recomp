@@ -215,6 +215,9 @@ int probe_cfg(void) {
     m = cfg_meta("DARK_NIGHTS");
     CHECK(m && EQ(m->def, "original") && EQ(m->values, "original|darker|darkest") && m->live,
           "meta: dark_nights is original by default, original|darker|darkest, live");
+    m = cfg_meta("BATTLE_RESULTS");   // battle_results.c
+    CHECK(m && EQ(m->def, "original") && EQ(m->values, "original|streamlined") && m->live,
+          "meta: battle_results is original by default, original|streamlined, live");
     // the display mode: the menu's Window, Borderless and Fullscreen; 0 and 1 of older files keep their meaning
     m = cfg_meta("FULLSCREEN");
     CHECK(m && EQ(m->def, "0") && EQ(m->values, "0|borderless|1") && m->live, "meta: fullscreen takes 0|borderless|1");

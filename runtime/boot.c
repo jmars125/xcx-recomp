@@ -397,6 +397,7 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     rt_crowd_update();
     rt_day_length_update();
     rt_dawn_dusk_update();
+    rt_battle_results_update();
     mod_state_update();   // a save the game loaded: its mods' state (runtime/mod_state.c)
     int quit = 0;
     if (TEST_HOOKS_ON()) {

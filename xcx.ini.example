@@ -130,6 +130,11 @@
 # people and things and keep the night sky as it is; it fades in at dusk and out at dawn with the light, with any
 # dawn_dusk. Takes effect at once. Game version 2.0.0 only.
 # dark_nights = original
+# What a fight's end shows, and when (the Game tab's Battle results). original (default) is the game's own: the Battle
+# Spoils window opens over the EXP gained, or waits until the last Rank Up, Art or Skill notice is gone. streamlined
+# shows the EXP for a second, then the window, then the notices once it is closed. Takes effect at once. Game version
+# 2.0.0 only.
+# battle_results = original
 
 [audio]
 # none mixes without opening an audio device.

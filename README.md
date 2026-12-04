@@ -51,6 +51,8 @@ Game settings explained: [World detail](docs/world-detail.md) (grass, object det
 
 Game settings explained: [Day and night](docs/day-and-night.md) (day length, dawn and dusk, night darkness), [Effects](docs/effects.md) (ambient occlusion, bloom, camera rain droplets, depth of field).
 
+Game settings explained: [Battle results](docs/battle-results.md) (the EXP, the Battle Spoils window and the notices at the end of a fight).
+
 Bug reports and crash reports carry the game state as ids and numbers, so it can be rebuilt: [Game state in the log](docs/state-log.md).
 
 ## Credits
