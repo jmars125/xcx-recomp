@@ -232,6 +232,7 @@ uint64_t gfx_vsync_time_ns(uint64_t tick) { return (uint64_t)g_vs_start_ns + tic
 
 // ---- focus
 int gfx_window_focused(void) { return g_focused; }
+int gfx_window_minimized(void) { return wsys_minimized(); }
 unsigned gfx_window_focus_messages(void) { return (unsigned)g_focus_msgs; }
 
 // Present path (g_pl held): a settings change (cfg_version) reaches the window thread, which applies a changed size or

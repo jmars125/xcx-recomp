@@ -29,12 +29,138 @@ struct PlatThread {
     HANDLE h;
     PlatThreadFn fn;
     void *arg;
+    char name[32];
 };
+
+// The running threads plat_thread_new* started (plat_thread_list): a slot is taken by its id, given back when the thread
+// ends. The slot is given back from a fiber-local value's callback, which Windows runs at every thread end: a return
+// from thread_main, and an ExitThread from deep inside the thread's function as well, which never returns here.
+static struct { volatile LONG id; char name[32]; } thread_reg[PLAT_THREAD_REG];
+static volatile LONG thread_reg_missed;   // running threads that found every slot taken
+static DWORD thread_reg_fls = FLS_OUT_OF_INDEXES;
+
+#define REG_MISSED ((void *)(intptr_t)-1)   // the thread's fiber-local value when it found no slot; else slot + 1
+
+static void WINAPI thread_reg_release(void *v) {
+    if (v == REG_MISSED) InterlockedDecrement(&thread_reg_missed);
+    else if (v) InterlockedExchange(&thread_reg[(intptr_t)v - 1].id, 0);
+}
+
+__attribute__((constructor)) static void thread_reg_init(void) { thread_reg_fls = FlsAlloc(thread_reg_release); }
 
 static DWORD WINAPI thread_main(LPVOID p) {
     PlatThread *t = p;
+    LONG id = (LONG)GetCurrentThreadId();
+    int slot = -1;
+    if (thread_reg_fls != FLS_OUT_OF_INDEXES) {   // no index: nothing would give a slot back, so none is taken
+        for (int i = 0; i < PLAT_THREAD_REG && slot < 0; i++)
+            if (!thread_reg[i].id && !InterlockedCompareExchange(&thread_reg[i].id, -1, 0)) slot = i;
+        if (slot >= 0) {
+            memcpy(thread_reg[slot].name, t->name, sizeof t->name);
+            InterlockedExchange(&thread_reg[slot].id, id);
+        } else {
+            InterlockedIncrement(&thread_reg_missed);
+        }
+        FlsSetValue(thread_reg_fls, slot >= 0 ? (void *)(intptr_t)(slot + 1) : REG_MISSED);
+    }
     t->fn(t->arg);
-    return 0;
+    return 0;   // the thread's end runs thread_reg_release
+}
+
+int plat_thread_list(uint32_t *ids, char (*names)[32], int max, int *unlisted) {
+    if (unlisted) *unlisted = (int)thread_reg_missed;
+    int n = 0;
+    for (int i = 0; i < PLAT_THREAD_REG && n < max; i++) {
+        LONG id = thread_reg[i].id;
+        if (id <= 0) continue;
+        ids[n] = (uint32_t)id;
+        memcpy(names[n], thread_reg[i].name, 32);
+        if (thread_reg[i].id != id) continue;   // ended and the slot retaken
+        names[n][31] = 0;
+        n++;
+    }
+    return n;
+}
+
+// The thread is suspended only to read its registers and copy its stack from Rsp up (at most STACK_COPY bytes, read
+// with ReadProcessMemory, which fails instead of faulting). The unwind then runs on the copy after ResumeThread: the
+// live stack may have moved on by then, and the unwinder reads memory without a guard. Rsp, and Rbp where it points
+// into the copied range, are moved into the copy; a frame that needs a register outside the copy ends the walk. Nothing
+// runs while the thread is suspended that could wait on a lock it holds (heap, loader, function tables).
+#define STACK_COPY (128u << 10)
+#define STACK_SLACK (64u << 10)   // zeros past the copy: a frame read past its end finds return address 0 and stops
+static unsigned char stack_copy[STACK_COPY + STACK_SLACK];
+
+typedef LONG(NTAPI *NtQueryInformationThreadFn)(HANDLE, int, PVOID, ULONG, PULONG);
+typedef struct {   // THREAD_BASIC_INFORMATION (ThreadBasicInformation = 0)
+    LONG exit_status;
+    PVOID teb;
+    PVOID client_id[2];
+    ULONG_PTR affinity;
+    LONG priority, base_priority;
+} ThreadBasicInfo;
+
+static int thread_stack_base(HANDLE h, uint64_t *base) {
+    static NtQueryInformationThreadFn query;
+    if (!query) query = (NtQueryInformationThreadFn)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),
+                                                                           "NtQueryInformationThread");
+    ThreadBasicInfo tbi;
+    if (!query || query(h, 0, &tbi, sizeof tbi, NULL) < 0 || !tbi.teb) return 0;
+    NT_TIB tib;   // the TEB starts with the NT_TIB: StackBase, StackLimit
+    if (!plat_mem_read((uint64_t)(uintptr_t)tbi.teb, &tib, sizeof tib)) return 0;
+    *base = (uint64_t)(uintptr_t)tib.StackBase;
+    return 1;
+}
+
+int plat_thread_stack(uint32_t tid, uintptr_t *frames, int max) {
+    if (tid == GetCurrentThreadId()) return 0;
+    HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, tid);
+    if (!h) return 0;
+    uint64_t top = 0;
+    CONTEXT ctx = {.ContextFlags = CONTEXT_FULL};
+    size_t len = 0;
+    // a thread id ended and taken by a thread of another process: not ours to suspend
+    int ok = GetProcessIdOfThread(h) == GetCurrentProcessId() && thread_stack_base(h, &top) &&
+             SuspendThread(h) != (DWORD)-1;
+    if (ok) {
+        ok = GetThreadContext(h, &ctx) && ctx.Rsp && ctx.Rsp < top;
+        if (ok) {
+            len = top - ctx.Rsp < STACK_COPY ? (size_t)(top - ctx.Rsp) : STACK_COPY;
+            len &= ~(size_t)7;
+            ok = len && plat_mem_read(ctx.Rsp, stack_copy, len);
+        }
+        ResumeThread(h);
+    }
+    CloseHandle(h);
+    if (!ok) return 0;
+    memset(stack_copy + len, 0, sizeof stack_copy - len);
+    uint64_t lo = ctx.Rsp, hi = ctx.Rsp + len, copy = (uint64_t)(uintptr_t)stack_copy, end = copy + len;
+#define IN_STACK(v) ((v) >= lo && (v) < hi)
+#define IN_COPY(v) ((v) >= copy && (v) < end)
+    ctx.Rsp += copy - lo;
+    ctx.Rbp = IN_STACK(ctx.Rbp) ? ctx.Rbp + (copy - lo) : 0;
+    int n = 0;
+    while (n < max && ctx.Rip && IN_COPY(ctx.Rsp)) {
+        frames[n++] = (uintptr_t)ctx.Rip;
+        DWORD64 base;
+        PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(ctx.Rip, &base, NULL);
+        if (!f) {   // a leaf function: the return address is on top of the stack
+            ctx.Rip = *(DWORD64 *)(uintptr_t)ctx.Rsp;
+            ctx.Rsp += 8;
+            continue;
+        }
+        // UNWIND_INFO's byte 3, low nibble: the frame register (0 none, 5 Rbp); the unwind starts from it
+        unsigned frame_reg = *(const unsigned char *)(uintptr_t)(base + f->UnwindData + 3) & 15;
+        if (frame_reg && (frame_reg != 5 || !IN_COPY(ctx.Rbp))) break;
+        void *hd;
+        DWORD64 est, sp = ctx.Rsp;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, ctx.Rip, f, &ctx, &hd, &est, NULL);
+        if (ctx.Rsp <= sp) break;   // no progress: a broken chain
+        if (IN_STACK(ctx.Rbp)) ctx.Rbp += copy - lo;   // restored from a stack slot: the thread's own address
+    }
+#undef IN_STACK
+#undef IN_COPY
+    return n;
 }
 
 PlatThread *plat_thread_new(PlatThreadFn fn, void *arg, const char *name) {
@@ -50,6 +176,7 @@ PlatThread *plat_thread_new_ex(PlatThreadFn fn, void *arg, const char *name, siz
                         CREATE_SUSPENDED | STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (!t->h) { free(t); return NULL; }
     if (name) {
+        snprintf(t->name, sizeof t->name, "%s", name);
         wchar_t w[64];
         if (MultiByteToWideChar(CP_UTF8, 0, name, -1, w, 64)) SetThreadDescription(t->h, w);
     }
@@ -535,6 +662,10 @@ PlatAppend *plat_append_open(const char *path) {
     HANDLE h = CreateFileW(w, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, CREATE_ALWAYS,
                            FILE_ATTRIBUTE_NORMAL, NULL);
     return h == INVALID_HANDLE_VALUE ? NULL : (PlatAppend *)h;
+}
+
+void plat_append_close(PlatAppend *f) {
+    if (f) CloseHandle((HANDLE)f);
 }
 
 int plat_append_write(PlatAppend *f, const void *data, size_t n) {
@@ -1042,6 +1173,18 @@ int plat_wait_process_exit(uint32_t pid, uint32_t ms) {
     return r == WAIT_OBJECT_0;
 }
 
+int64_t plat_process_start_time(uint32_t pid) {
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return -1;
+    FILETIME created, ended, k, u;
+    DWORD code = 0;
+    int ok = GetExitCodeProcess(h, &code) && code == STILL_ACTIVE && GetProcessTimes(h, &created, &ended, &k, &u);
+    CloseHandle(h);
+    if (!ok) return -1;
+    uint64_t t = (uint64_t)created.dwHighDateTime << 32 | created.dwLowDateTime;   // 100 ns since 1601
+    return (int64_t)((t - 116444736000000000ull) / 10000000ull);
+}
+
 int plat_mem_read(uint64_t addr, void *out, size_t n) {
     SIZE_T got = 0;
     return ReadProcessMemory(GetCurrentProcess(), (const void *)(uintptr_t)addr, out, n, &got) && got == n;
@@ -1098,11 +1241,33 @@ __attribute__((constructor)) static void pgo_flush_start(void) {
 }
 #endif
 
+static void (*volatile exit_hook)(void);
+
+void plat_exit_hook_run(void) {
+    void (*hook)(void) = exit_hook;
+    if (hook) hook();
+}
+
+// Ctrl+C, Ctrl+Break and closing the console end the process from Windows' default handler, past plat_exit: the hook
+// runs here first, then the default handler goes on (FALSE). Log-off and shutdown reach a process with windows as
+// WM_ENDSESSION instead (gfx_window_win.c).
+static BOOL WINAPI exit_console_ctrl(DWORD type) {
+    (void)type;
+    plat_exit_hook_run();
+    return FALSE;
+}
+
+void plat_exit_hook(void (*fn)(void)) {
+    exit_hook = fn;
+    SetConsoleCtrlHandler(exit_console_ctrl, TRUE);
+}
+
 void plat_exit(int code) {
 #ifdef XCX_PGO_GEN
     __llvm_profile_dump();
 #endif
     if (!code) rt_mods_shutdown();
+    plat_exit_hook_run();   // after the mods' shutdown: a hang in it that the player ends still counts
     fflush(stdout);
     fflush(stderr);
     ExitProcess((UINT)code);
@@ -1113,6 +1278,150 @@ void plat_exit(int code) {
 int plat_setenv(const char *name, const char *value) { return _putenv_s(name, value ? value : "") == 0; }
 
 uint32_t plat_process_id(void) { return GetCurrentProcessId(); }
+
+void plat_fail_fast(void) {
+    __fastfail(7);   // FAST_FAIL_FATAL_APP_EXIT
+    __builtin_unreachable();
+}
+
+void plat_kill_self(void) {
+    TerminateProcess(GetCurrentProcess(), 1);
+    __builtin_unreachable();
+}
+
+// ---- the Application event log (plat_crash_records), through wevtapi.dll loaded on first use (no link dependency).
+// Events 1000 and 1002 name the process (exe name and id); 1001 is kept when its report id is a matched 1000's or
+// 1002's. Windows Error Reporting writes them a few seconds after the end, so a start right after it may find none yet:
+// accepted, the report then says the log holds nothing.
+typedef HANDLE(WINAPI *EvtQueryFn)(HANDLE, LPCWSTR, LPCWSTR, DWORD);
+typedef BOOL(WINAPI *EvtNextFn)(HANDLE, DWORD, HANDLE *, DWORD, DWORD, DWORD *);
+typedef BOOL(WINAPI *EvtRenderFn)(HANDLE, HANDLE, DWORD, DWORD, PVOID, DWORD *, DWORD *);
+typedef BOOL(WINAPI *EvtCloseFn)(HANDLE);
+
+// The texts of the first max <Data> elements of an event's XML (EvtRenderEventXml), UTF-8, at most cap bytes each, in
+// one pass; "" for an empty or missing one. Values with markup characters come escaped (&amp; and so on), which a report
+// can show as they are.
+static void evt_data(const char *xml, char (*d)[128], int max) {
+    for (int i = 0; i < max; i++) d[i][0] = 0;
+    const char *p = strstr(xml, "<EventData>");
+    for (int i = 0; p && i < max && (p = strstr(p, "<Data")); i++) {
+        const char *open_end = strchr(p, '>');
+        if (!open_end) return;
+        if (open_end[-1] == '/') {   // <Data/>: empty
+            p = open_end + 1;
+            continue;
+        }
+        const char *close = strstr(open_end, "</Data>");
+        if (!close) return;
+        size_t k = (size_t)(close - open_end - 1);
+        if (k >= sizeof d[i]) k = sizeof d[i] - 1;
+        memcpy(d[i], open_end + 1, k);
+        d[i][k] = 0;
+        p = close + 7;
+    }
+}
+
+// A process id field in hex, as "0x1d48" or "1d48" (the form differs between Windows versions and events).
+static int same_pid(const char *s, uint32_t pid) {
+    char *end;
+    unsigned long v = strtoul(s, &end, 16);   // strtoul skips a leading 0x itself in base 16
+    return *s && !*end && v == pid;
+}
+
+static int evt_has_path(const char *s) { return strchr(s, '\\') || strchr(s, '/') || strchr(s, ':'); }
+
+int plat_crash_records(uint32_t pid, int64_t from, int64_t to, void (*line)(const char *text, void *ctx), void *ctx) {
+    HMODULE m = LoadLibraryW(L"wevtapi.dll");
+    if (!m) return -1;
+    int found = -1;
+    HANDLE r = NULL;
+    enum { WXML = 32768, XML = 65536 };   // an event's XML is a few KB; once per start, so from the heap
+    wchar_t *wxml = malloc(WXML * sizeof *wxml);
+    char *xml = malloc(XML);
+    EvtQueryFn q = (EvtQueryFn)(void *)GetProcAddress(m, "EvtQuery");
+    EvtNextFn next = (EvtNextFn)(void *)GetProcAddress(m, "EvtNext");
+    EvtRenderFn render = (EvtRenderFn)(void *)GetProcAddress(m, "EvtRender");
+    EvtCloseFn close = (EvtCloseFn)(void *)GetProcAddress(m, "EvtClose");
+    struct tm a, b;
+    if (!q || !next || !render || !close || !wxml || !xml || !plat_gmtime(from, &a) || !plat_gmtime(to, &b)) goto done;
+    wchar_t xpath[400];
+    swprintf(xpath, 400,
+             L"*[System[(EventID=1000 or EventID=1001 or EventID=1002) and TimeCreated[@SystemTime>='%04d-%02d-%02dT"
+             L"%02d:%02d:%02d.000Z' and @SystemTime<='%04d-%02d-%02dT%02d:%02d:%02d.999Z']]]",
+             a.tm_year + 1900, a.tm_mon + 1, a.tm_mday, a.tm_hour, a.tm_min, a.tm_sec, b.tm_year + 1900, b.tm_mon + 1,
+             b.tm_mday, b.tm_hour, b.tm_min, b.tm_sec);
+    r = q(NULL, L"Application", xpath, 0x1 /* EvtQueryChannelPath */);
+    if (!r) goto done;
+    found = 0;
+    wchar_t exe_w[WPATH];
+    char exe[260] = "xcx.exe";
+    if (GetModuleFileNameW(NULL, exe_w, WPATH)) {
+        const wchar_t *base = wcsrchr(exe_w, L'\\');
+        WideCharToMultiByte(CP_UTF8, 0, base ? base + 1 : exe_w, -1, exe, sizeof exe, NULL, NULL);
+    }
+    // event 1000's report id (one per crash of that process) and the 1001 records waiting to be matched to one
+    char rids[4][64];
+    int nrid = 0, npend = 0;
+    static struct { char text[1024], rid[64]; } pend[8];
+    HANDLE ev[16];
+    DWORD got = 0;
+    while (next(r, 16, ev, 2000, 0, &got) && got) {
+        for (DWORD i = 0; i < got; i++) {
+            DWORD used = 0, props = 0;
+            int ok = render(NULL, ev[i], 1 /* EvtRenderEventXml */, WXML * sizeof *wxml, wxml, &used, &props);
+            close(ev[i]);
+            if (!ok || !WideCharToMultiByte(CP_UTF8, 0, wxml, -1, xml, XML, NULL, NULL)) continue;
+            const char *idp = strstr(xml, "<EventID");
+            idp = idp ? strchr(idp, '>') : NULL;
+            int id = idp ? atoi(idp + 1) : 0;
+            const char *tp = strstr(xml, "SystemTime='");
+            char when[24] = "?";
+            if (tp) snprintf(when, sizeof when, "%.19s", tp + 12);
+            char d[20][128], text[1024];
+            evt_data(xml, d, 20);
+            if (id == 1000 && !_stricmp(d[0], exe) && same_pid(d[8], pid)) {
+                // AppName, AppVersion, AppTimeStamp, ModuleName, ModuleVersion, ModuleTimeStamp, ExceptionCode,
+                // FaultingOffset, ProcessId, ProcessCreationTime, AppPath, ModulePath, IntegratorReportId, ...
+                snprintf(text, sizeof text, "Application Error (event 1000) at %s UTC: exception 0x%s in %s %s at offset %s",
+                         when, d[6], evt_has_path(d[3]) ? "?" : d[3], d[4], d[7]);
+                if (nrid < 4 && d[12][0]) snprintf(rids[nrid++], sizeof rids[0], "%s", d[12]);
+            } else if (id == 1002 && !_stricmp(d[0], exe) && same_pid(d[2], pid)) {
+                // AppName, AppVersion, ProcessId, StartTime, TerminationTime, AppPath, ReportId, ...
+                snprintf(text, sizeof text, "Application Hang (event 1002) at %s UTC: the window stopped responding and "
+                         "was closed", when);
+                if (nrid < 4 && d[6][0]) snprintf(rids[nrid++], sizeof rids[0], "%s", d[6]);
+            } else if (id == 1001 && !_stricmp(d[5], exe) && npend < 8 && d[19][0]) {
+                // Bucket, BucketType, EventName, Response, CabId, P1 (the application) .. P10, ..., ReportId (19). It
+                // names no process: kept for its 1000's IntegratorReportId, which names the same report.
+                int n = snprintf(pend[npend].text, sizeof pend[0].text, "Windows Error Reporting (event 1001) at %s UTC: %s",
+                                 when, d[2]);
+                for (int k = 6; k < 13 && n < (int)sizeof pend[0].text - 140; k++)   // P2-P8; paths left out
+                    if (d[k][0] && !evt_has_path(d[k]))
+                        n += snprintf(pend[npend].text + n, sizeof pend[0].text - (size_t)n, ", P%d %s", k - 4, d[k]);
+                snprintf(pend[npend++].rid, sizeof pend[0].rid, "%s", d[19]);
+                continue;
+            } else {
+                continue;
+            }
+            line(text, ctx);
+            found++;
+        }
+        got = 0;
+    }
+    for (int i = 0; i < npend; i++)
+        for (int k = 0; k < nrid; k++)
+            if (!_stricmp(pend[i].rid, rids[k])) {
+                line(pend[i].text, ctx);
+                found++;
+                break;
+            }
+    close(r);
+done:
+    free(wxml);
+    free(xml);
+    FreeLibrary(m);
+    return found;
+}
 
 static uint64_t ft64(FILETIME f) { return (uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime; }
 

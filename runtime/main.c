@@ -371,10 +371,15 @@ static LONG CALLBACK diag_handler(EXCEPTION_POINTERS *ep) {
 // The crash report: each line goes to the log (stderr and logs\xcx.log) and to crash.txt (rt_crash_report_path),
 // which a player can attach on its own; the bug report zip of the menu carries it too.
 static PlatAppend *g_crash_file;
-static uint64_t g_crash_tail;   // the log tail's length when the crash began: the lines before the report
+// Set when a crash took crash.txt over from a report still running (crash_claim): only that thread writes from then on,
+// and the report's thread, if it resumes, writes nothing more and closes nothing.
+static volatile uint32_t g_crash_owner;
+
+static int crash_writer(void) { return !g_crash_owner || g_crash_owner == plat_thread_id(); }
 
 static void crash_out(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void crash_out(const char *fmt, ...) {
+    if (!crash_writer()) return;
     char buf[1024];
     va_list ap;
     va_start(ap, fmt);
@@ -387,12 +392,26 @@ static void crash_out(const char *fmt, ...) {
 }
 
 static void crash_file_only(const char *p, size_t n) {
-    if (g_crash_file && n) plat_append_write(g_crash_file, p, n);
+    if (g_crash_file && n && crash_writer()) plat_append_write(g_crash_file, p, n);
 }
 
-// Opens crash.txt and writes its head: what it is, the version, the time and the log it belongs to.
-static void crash_begin(void) {
-    g_crash_tail = __atomic_load_n(&g_log_tail_at, __ATOMIC_RELAXED);
+// Opens crash.txt and writes its head: what it is (kind: "crash", "freeze", "ended without a report"), the version, the
+// time and the log it belongs to (log NULL: this run's).
+static char g_tail_copy[LOG_TAIL];   // the log tail as it was at crash_begin, oldest first: a long report would
+                                     // overwrite the ring
+static size_t g_tail_have;           // its length
+static int g_tail_cut;               // the ring had wrapped: the copy's first line is a piece
+
+static void crash_begin(const char *kind, const char *log) {
+    if (!log) {   // this run's report: keep the lines before it (another run's report reads that run's log instead)
+        uint64_t total = __atomic_load_n(&g_log_tail_at, __ATOMIC_RELAXED);
+        size_t have = total < LOG_TAIL ? (size_t)total : LOG_TAIL, from = (size_t)((total - have) % LOG_TAIL),
+               first = have < LOG_TAIL - from ? have : LOG_TAIL - from;
+        memcpy(g_tail_copy, g_log_tail + from, first);
+        memcpy(g_tail_copy + first, g_log_tail, have - first);
+        g_tail_have = have;
+        g_tail_cut = total > LOG_TAIL;
+    }
     const char *path = rt_crash_report_path();
     if (!path) return;
     char dir[sizeof g_crash_path];
@@ -404,38 +423,46 @@ static void crash_begin(void) {
         if (rt_crash_report_nth(i - 1, from, sizeof from) && rt_crash_report_nth(i, to, sizeof to) &&
             plat_file_exists(from))
             plat_file_replace(from, to);
+    if (g_crash_file) plat_append_close(g_crash_file);   // a freeze report kept open for its "recovered" line
     g_crash_file = plat_append_open(path);
     if (!g_crash_file) return;
-    char line[512];
+    char line[PLAT_PATH_MAX * 3 + 512];
     struct tm t;
     plat_local_time(&t);
     bug_report_version_line(line, sizeof line);
     int n = snprintf(line + strlen(line), sizeof line - strlen(line),
-                     "\nXCX Recomp crash report, %04d-%02d-%02d %02d:%02d:%02d local time\nLog: %s\n\n",
-                     t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec,
-                     rt_log_path() ? rt_log_path() : "stderr");
+                     "\nXCX Recomp crash report, %04d-%02d-%02d %02d:%02d:%02d local time\nKind: %s\nLog: %s\n\n",
+                     t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec, kind,
+                     log ? log : rt_log_path() ? rt_log_path() : "stderr");
     (void)n;
     crash_file_only(line, strlen(line));
 }
 
-static void crash_line(const char *s) { crash_file_only(s, strlen(s)); }
+static void crash_line(const char *s) { crash_file_only(s, strlen(s)); }   // crash.txt only
 
-// The log's last lines before the report into crash.txt (the log has them already), then a line in the log that tells
-// the player where the report is. Ends the process.
+// Where the last CRASH_TAIL_LINES lines of text[0, have) begin; cut: the first line is a piece (skipped).
 #define CRASH_TAIL_LINES 80
-_Noreturn static void crash_end(int code) {
-    uint64_t total = g_crash_tail, have = total < LOG_TAIL ? total : LOG_TAIL;
-    static char tail[LOG_TAIL];
-    for (uint64_t i = 0; i < have; i++) tail[i] = g_log_tail[(total - have + i) % LOG_TAIL];
+static size_t tail_start(const char *text, size_t have, int cut) {
     size_t start = 0;
-    if (total > LOG_TAIL)   // the oldest line is cut: begin at the next one
-        while (start < have && tail[start++] != '\n') {}
-    size_t at = (size_t)have;
+    if (cut)
+        while (start < have && text[start++] != '\n') {}
+    size_t at = have;
     for (int lines = 0; at > start && lines <= CRASH_TAIL_LINES; at--)
-        if (tail[at - 1] == '\n' && ++lines > CRASH_TAIL_LINES) break;
-    static const char head[] = "\nThe last lines of the log before the crash:\n";
-    crash_file_only(head, sizeof head - 1);
-    crash_file_only(tail + at, (size_t)have - at);
+        if (text[at - 1] == '\n' && ++lines > CRASH_TAIL_LINES) break;
+    return at < start ? start : at;
+}
+
+// The log's last lines before the report (crash_begin) into crash.txt under head; the log has them already.
+static void crash_tail(const char *head) {
+    size_t at = tail_start(g_tail_copy, g_tail_have, g_tail_cut);
+    crash_file_only(head, strlen(head));
+    crash_file_only(g_tail_copy + at, g_tail_have - at);
+}
+
+// The log's last lines and the game state, then a line in the log that tells the player where the report is. Ends the
+// process.
+_Noreturn static void crash_end(int code) {
+    crash_tail("\nThe last lines of the log before the crash:\n");
     state_log_crash(crash_line);   // the game state and its last changes (state_log.c)
     if (g_crash_file)
         rt_logf("[host] crash: the report is in %s. Attach it to a bug report, or after a restart use F1 > Advanced > "
@@ -482,13 +509,64 @@ static void crash_host_frame(int i, uintptr_t pc, const char *module, uintptr_t 
     else crash_out("  host frame %2d: xcx+%#llx\n", i, (unsigned long long)offset);
 }
 
+// Host return addresses: module and offset each (crash_host_frame).
+static void crash_host_frames(const uintptr_t *frames, int n) {
+    uintptr_t exe = plat_exe_base();
+    for (int i = 0; i < n; i++) {
+        char name[128];
+        uintptr_t base = 0;
+        if (plat_module_of(frames[i], name, sizeof name, &base))
+            crash_host_frame(i, frames[i], base == exe ? NULL : name, frames[i] - base);
+        else
+            crash_host_frame(i, frames[i], "", frames[i]);
+    }
+}
+
+// Who writes crash.txt: 0 nobody, 1 a crash (for good: the process ends), 2 a report the game survives (a freeze, the
+// start-up check), for a moment. A crash during such a report waits for it, so the two never mix, and takes over
+// when the report's own thread crashed or the report has not ended within 3 s (it may be what hangs): the crash is
+// written to a new crash.txt, and the report's file is left open to its thread.
 static volatile int32_t g_crash_busy;
+static volatile uint32_t g_report_tid;   // the thread of the report that holds 2
+
+// logs\running (the run marker, run_marker_check below); emptied, it is neither written nor removed any more
+static char g_marker_path[sizeof g_crash_path + 16];
+
+static int crash_claim(void) {
+    for (int waited = 0;; waited += 10) {
+        int32_t was = 0;
+        if (__atomic_compare_exchange_n(&g_crash_busy, &was, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return 1;
+        if (was != 2) return 0;   // a crash is being reported already (as before: the caller exits)
+        if (g_report_tid == plat_thread_id() || waited >= 3000) {
+            if (__atomic_compare_exchange_n(&g_crash_busy, &was, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                g_crash_owner = plat_thread_id();
+                g_crash_file = NULL;   // the report's file stays open: its thread may be writing to it now
+                return 1;
+            }
+            continue;
+        }
+        plat_sleep_ms(10);
+    }
+}
+
+static int report_claim(void) {
+    int32_t was = 0;
+    if (!__atomic_compare_exchange_n(&g_crash_busy, &was, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return 0;
+    g_report_tid = plat_thread_id();
+    return 1;
+}
+
+static void report_release(void) {
+    int32_t was = 2;
+    g_report_tid = 0;
+    __atomic_compare_exchange_n(&g_crash_busy, &was, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+}
 
 static void crash_handler(const PlatCrash *x) {
-    if (plat_xchg32(&g_crash_busy, 1)) plat_exit(71);
+    if (!crash_claim()) plat_exit(71);
     char d[160];
     uintptr_t rip = x->rip;
-    crash_begin();
+    crash_begin("crash", NULL);
     crash_out("FATAL: %s (%#x) at host %p (", x->what, x->code, (void *)rip);
     if (x->module && !*x->module) crash_out("outside every module)");
     else crash_out("%s+%#llx)", x->module ? x->module : "xcx", (unsigned long long)x->offset);
@@ -508,23 +586,232 @@ static void crash_handler(const PlatCrash *x) {
 }
 
 _Noreturn void rt_crash_fatal(const char *msg) {
-    if (plat_xchg32(&g_crash_busy, 1)) plat_exit(70);
-    crash_begin();
+    if (!crash_claim()) plat_exit(70);
+    crash_begin("crash", NULL);
     crash_out("FATAL: %s\n", msg);
     crash_guest();
     uintptr_t frames[32];
     int n = plat_backtrace(frames, 32, 2);   // past rt_crash_fatal and its caller, rt_fatal
-    uintptr_t exe = plat_exe_base();
     if (n) crash_out("host stack:\n");
-    for (int i = 0; i < n; i++) {
-        char name[128];
-        uintptr_t base = 0;
-        if (plat_module_of(frames[i], name, sizeof name, &base))
-            crash_host_frame(i, frames[i], base == exe ? NULL : name, frames[i] - base);
-        else
-            crash_host_frame(i, frames[i], "", frames[i]);
-    }
+    crash_host_frames(frames, n);
     crash_end(70);
+}
+
+// ---- the run marker: a run that ends without a report or a clean exit leaves it behind
+// logs\running, beside crash.txt, written at the start of a game run: its process id and start time, and "freeze" or
+// "freeze recovered" once the run wrote a freeze report. Every exit the game makes itself goes through plat_exit, which
+// removes it (the guest's ExitProcess, closing the window, the end of a --seconds run, our own crash report), and so do
+// the ends the OS makes on purpose (plat_exit_hook: Ctrl+C, the console closed, log-off, SIGHUP). What leaves it behind
+// is an end nothing in the process saw: a fail-fast (heap corruption 0xc0000374, a failed security check 0xc0000409: no
+// exception handler runs), another program ending the game (a launcher's Stop, Task Manager), or Windows closing a
+// window that stopped responding. The next start reports it when the OS recorded that end or the run had frozen, and
+// otherwise only logs it: an end by another program is on purpose, not a crash (run_marker_check).
+static int64_t g_run_start;
+static volatile int32_t g_exiting;   // the marker is gone for good: a report written meanwhile must not bring it back
+
+static void run_marker_clear(void) {
+    __atomic_store_n(&g_exiting, 1, __ATOMIC_SEQ_CST);
+    if (g_marker_path[0]) plat_file_delete(g_marker_path);
+}
+
+// state: "", "freeze" or "freeze recovered". Written whole or not at all (a hard reset right after must not leave a
+// cut file); if the process began to exit meanwhile, the marker goes again.
+static void run_marker_write(const char *state) {
+    if (!g_marker_path[0] || __atomic_load_n(&g_exiting, __ATOMIC_SEQ_CST)) return;
+    char text[96];
+    int n = snprintf(text, sizeof text, "pid %u\nstart %lld\n%s%s", plat_process_id(), (long long)g_run_start, state,
+                     *state ? "\n" : "");
+    plat_file_write_atomic(g_marker_path, text, (size_t)n);
+    if (__atomic_load_n(&g_exiting, __ATOMIC_SEQ_CST)) plat_file_delete(g_marker_path);
+}
+
+// What the OS recorded about the run before (plat_crash_records), one line per record, kept until run_marker_check
+// knows whether there is a report to write.
+static char g_records[4096];
+static size_t g_records_len;
+
+static void report_record(const char *text, void *ctx) {
+    (void)ctx;
+    int n = snprintf(g_records + g_records_len, sizeof g_records - g_records_len, "%s\n", text);
+    if (n > 0) g_records_len += (size_t)n < sizeof g_records - g_records_len ? (size_t)n : sizeof g_records - g_records_len - 1;
+}
+
+// Whether the log at path is the run of process pid: each run's log names its process early on ("run marker: pid N",
+// run_marker_check). A log another program's run left (tools/run_game.py writes its own) or no log at all: 0.
+static int log_names_pid(PlatFile *f, int64_t len, unsigned pid) {
+    static char head[64 << 10];
+    int64_t got = len > 0 ? plat_file_pread(f, head, (uint32_t)(len < (int64_t)sizeof head - 1 ? len : (int64_t)sizeof head - 1), 0) : 0;
+    if (got <= 0) return 0;
+    head[got] = 0;
+    char key[40];
+    int k = snprintf(key, sizeof key, "run marker: pid %u", pid);
+    for (const char *p = head; (p = strstr(p, key)); p += k)
+        if (p[k] < '0' || p[k] > '9') return 1;
+    return 0;
+}
+
+// A marker from the run before: crash.txt of kind "ended without a report" with what the OS recorded about that process
+// (plat_crash_records) and the last lines of its log (xcx.1.log, which log_open just made of it). Then this run's marker.
+static void run_marker_check(void) {
+    const char *crash = rt_crash_report_path();
+    if (!crash) return;
+    snprintf(g_marker_path, sizeof g_marker_path, "%s", crash);
+    char *cut = plat_last_sep(g_marker_path);
+    if (!cut) {
+        g_marker_path[0] = 0;
+        return;
+    }
+    snprintf(cut + 1, sizeof g_marker_path - (size_t)(cut + 1 - g_marker_path), "running");   // in place of crash.txt
+    g_run_start = (int64_t)(plat_unix_time_ns() / 1000000000ull);
+    uint64_t size = 0;
+    char *old = (char *)plat_file_read(g_marker_path, &size);   // NULL for an empty one, which is a leftover too
+    if ((old || plat_file_exists(g_marker_path)) && report_claim()) {
+        unsigned pid = 0;
+        long long start = 0;
+        const char *p = old ? strstr(old, "pid ") : NULL;
+        if (p) pid = (unsigned)strtoul(p + 4, NULL, 10);
+        p = old ? strstr(old, "start ") : NULL;
+        if (p) start = strtoll(p + 6, NULL, 10);
+        int froze = old && strstr(old, "freeze"), recovered = old && strstr(old, "freeze recovered");
+        // that process still runs: a second copy started in this folder, and the first one's run goes on. A process id
+        // is soon reused, so the process found must also have started when the marker says (a few seconds before it)
+        int64_t began = pid && pid != plat_process_id() ? plat_process_start_time(pid) : -1;
+        if (began >= 0 && start && began <= start + 2 && began >= start - 120) {
+            rt_log("crash: the game in this folder is running already (process %u); its run marker stays", pid);
+            report_release();
+            free(old);
+            g_marker_path[0] = 0;   // this copy neither writes nor removes the other's marker
+            return;
+        }
+        // A report only with a sign of a crash: a record the system made of that end (a fail-fast, a window Windows
+        // closed as not responding), or a freeze the run had reported. Without one, another program ended the game on
+        // purpose (a launcher's Stop, Task Manager): only a log line, since a report would read every such stop as a
+        // crash.
+        g_records_len = 0;
+        g_records[0] = 0;
+        int n = pid && start ? plat_crash_records(pid, start - 5, g_run_start, report_record, NULL) : -2;
+        if (n <= 0 && !froze) {
+#ifdef _WIN32
+            const char *why = n == -2 ? "its run marker held no process id"
+                            : n < 0   ? "the Application event log could not be read"
+                                      : "the Application event log holds nothing about it";
+#else
+            const char *why = n == -2 ? "its run marker held no process id" : "this platform keeps no record of it";
+#endif
+            rt_log("crash: the run before this one (process %u) ended without a report or a normal exit, and %s: taken "
+                   "as ended by another program (a launcher's Stop, Task Manager), so no crash.txt", pid, why);
+            report_release();
+            free(old);
+            rt_log("run marker: pid %u", plat_process_id());
+            run_marker_write("");
+            return;
+        }
+        char prev_log[sizeof g_log_path + 16] = "";
+        if (rt_log_path()) {
+            snprintf(prev_log, sizeof prev_log, "%s", rt_log_path());
+            char *c = plat_last_sep(prev_log);
+            if (c) snprintf(c + 1, sizeof prev_log - (size_t)(c + 1 - prev_log), "xcx.1.log");
+            else prev_log[0] = 0;
+        }
+        PlatFile *f = prev_log[0] ? plat_file_open(prev_log) : NULL;
+        int64_t len = f ? plat_file_size(prev_log) : -1;
+        int own_log = f && pid && log_names_pid(f, len, pid);
+        crash_begin("ended without a report", own_log ? "xcx.1.log (the run before this one)" : "not kept");
+        struct tm t = {0};
+        char when[40] = "an unknown time";
+        if (start && plat_localtime(start, &t))
+            snprintf(when, sizeof when, "%04d-%02d-%02d %02d:%02d:%02d local time", t.tm_year + 1900, t.tm_mon + 1,
+                     t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec);
+        crash_out("ENDED WITHOUT A REPORT: the run before this one (process %u, started %s) ended without a crash report "
+                  "and without a normal exit.\n", pid, when);
+        crash_line("That happens when Windows ends the game at once (a fail-fast, such as heap corruption 0xc0000374 or a "
+                   "failed security check 0xc0000409, which no crash handler sees), or when Windows closes a window that "
+                   "stopped responding. A frozen game ended from Task Manager gets this report too.\n");
+        if (recovered) crash_line("That run wrote a freeze report earlier and recovered from it: crash.1.txt.\n");
+        else if (froze) crash_line("That run wrote a freeze report and was still frozen when it ended: crash.1.txt.\n");
+        crash_out("What the system recorded about that process:\n");
+        for (char *r = g_records, *e; *r && (e = strchr(r, '\n')); r = e + 1) crash_out("  %.*s\n", (int)(e - r), r);
+        if (n == -2) crash_out("  not looked up: the run marker held no process id (an empty or damaged file)\n");
+#ifdef _WIN32
+        else if (n < 0) crash_out("  the Application event log could not be read\n");
+        else if (!n)
+            crash_out("  nothing in the Application event log (an end by another program; Windows Error Reporting may "
+                      "also add its records a few seconds after the end)\n");
+#else
+        else if (n <= 0) crash_out("  nothing: this platform keeps no record of it that the game can read\n");
+#endif
+        if (own_log && len > 0) {
+            static char buf[LOG_TAIL];
+            uint64_t from = (uint64_t)len > LOG_TAIL ? (uint64_t)len - LOG_TAIL : 0;
+            int64_t got = plat_file_pread(f, buf, (uint32_t)((uint64_t)len - from), from);
+            if (got > 0) {
+                size_t at = tail_start(buf, (size_t)got, from > 0);
+                crash_line("\nThe last lines of that run's log (xcx.1.log):\n");
+                crash_file_only(buf + at, (size_t)got - at);
+            }
+        } else {
+            crash_line(!pid ? "\nThat run's log is not known (the run marker held no process id).\n"
+                       : f  ? "\nThat run's log was not kept: xcx.1.log is another run's (a tool's run writes its own log).\n"
+                            : "\nThat run's log was not kept: there is no xcx.1.log.\n");
+        }
+        if (f) plat_file_close(f);
+        if (crash_writer()) {   // not when a crash took crash.txt over meanwhile
+            plat_append_close(g_crash_file);
+            g_crash_file = NULL;
+        }
+        rt_log("crash: the run before this one ended without a report; what is known is in %s", crash);
+        report_release();
+    }
+    free(old);
+    rt_log("run marker: pid %u", plat_process_id());   // names this run in its log, for the next start's check
+    run_marker_write("");
+}
+
+// ---- the freeze report (boot.c freeze_watch): no frame for a while with the window visible and in focus. The game
+// is left running; the report stays open for the line saying it recovered.
+static PlatAppend *g_freeze_file;
+
+static void crash_text(const char *s) { crash_out("%s", s); }
+
+#define FREEZE_FRAMES 16
+void rt_freeze_report(unsigned secs) {
+    if (!report_claim()) return;
+    crash_begin("freeze", NULL);
+    crash_out("FREEZE: no frame presented for %u s while the window was visible and in focus. The game is left running; "
+              "this report is written once per run.\n", secs);
+    crash_out("guest threads:\n");
+    kern_freeze_dump(crash_text);
+    static uint32_t ids[PLAT_THREAD_REG];
+    static char names[PLAT_THREAD_REG][32];
+    int unlisted = 0, n = plat_thread_list(ids, names, PLAT_THREAD_REG, &unlisted);
+    crash_out("host threads (%d):\n", n);
+    for (int i = 0; i < n; i++) {
+        uintptr_t frames[FREEZE_FRAMES];
+        int self = ids[i] == plat_thread_id(), k = self ? 0 : plat_thread_stack(ids[i], frames, FREEZE_FRAMES);
+        crash_out(" %s (thread %u)%s\n", names[i][0] ? names[i] : "unnamed", ids[i],
+                  self ? ": this report's own" : k ? "" : ": stack not readable here");
+        crash_host_frames(frames, k);
+        if (k == FREEZE_FRAMES) crash_out("  (deeper frames not read)\n");
+    }
+    if (unlisted) crash_out(" (%d more threads not listed: the list holds %d)\n", unlisted, PLAT_THREAD_REG);
+    crash_tail("\nThe last lines of the log before the report:\n");
+    if (crash_writer()) g_freeze_file = g_crash_file;
+    rt_log("freeze: no frame for %u s; a report is in %s (the game keeps running)", secs,
+           rt_crash_report_path() ? rt_crash_report_path() : "the log");
+    run_marker_write("freeze");
+    report_release();
+}
+
+void rt_freeze_recovered(unsigned secs) {
+    rt_log("freeze: frames presented again, recovered after %u s", secs);
+    if (!report_claim()) return;
+    if (g_crash_file && g_crash_file == g_freeze_file) {
+        char line[96];
+        int n = snprintf(line, sizeof line, "\nRecovered after %u s: frames were presented again.\n", secs);
+        crash_file_only(line, (size_t)n);
+    }
+    run_marker_write("freeze recovered");
+    report_release();
 }
 
 // ---- self-test: layout, dispatch table, host-function registry, without game files
@@ -913,6 +1200,8 @@ int main(int argc, char **argv) {
     if (cfg.shot && !cfg.seconds) return usage(argv[0]);
     if (cfg.seconds && mode) return usage(argv[0]);
     log_open(!mode);
+    plat_exit_hook(run_marker_clear);
+    if (!mode) run_marker_check();   // after log_open: the logs have moved, xcx.1.log is the run before
     test_hooks_init();   // after the settings and the log: whether any test key is set (test_hooks.h)
     if (!mode) {
         profile_fallback(&cfg);
@@ -920,6 +1209,7 @@ int main(int argc, char **argv) {
         if (!cfg.shot && !cfg.seconds) rt_mods_start();
         rt_boot();
         rt_mods_shutdown();
+        run_marker_clear();
         return 0;
     }
     if (!strcmp(mode, "--selftest")) return selftest();

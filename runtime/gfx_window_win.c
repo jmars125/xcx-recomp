@@ -266,6 +266,9 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     }
+    case WM_ENDSESSION:   // log-off or shutdown: Windows ends the process once this returns, past plat_exit
+        if (w) plat_exit_hook_run();
+        return 0;
     case WM_CLOSE:
         gfx_window_closed();
     case WM_ERASEBKGND:

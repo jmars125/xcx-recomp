@@ -103,13 +103,55 @@ static void alt_stack(void) {
     sigaltstack(&ss, NULL);
 }
 
+// The running threads plat_thread_new* started (plat_thread_list): a slot is taken by its id, given back at the end.
+static struct { int32_t id; char name[32]; } thread_reg[PLAT_THREAD_REG];
+static int32_t thread_reg_missed;   // running threads that found every slot taken
+
 static void *thread_main(void *p) {
     PlatThread *t = p;
     alt_stack();
-    __atomic_store_n(&t->tid, (int32_t)syscall(SYS_gettid), __ATOMIC_RELEASE);
+    int32_t id = (int32_t)syscall(SYS_gettid);
+    __atomic_store_n(&t->tid, id, __ATOMIC_RELEASE);
     if (t->name[0]) pthread_setname_np(pthread_self(), t->name);
+    int slot = -1;
+    for (int i = 0; i < PLAT_THREAD_REG && slot < 0; i++) {
+        int32_t zero = 0;
+        if (!__atomic_load_n(&thread_reg[i].id, __ATOMIC_RELAXED) &&
+            __atomic_compare_exchange_n(&thread_reg[i].id, &zero, -1, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
+            slot = i;
+    }
+    if (slot >= 0) {
+        snprintf(thread_reg[slot].name, sizeof thread_reg[slot].name, "%s", t->name);
+        __atomic_store_n(&thread_reg[slot].id, id, __ATOMIC_RELEASE);
+    } else {
+        __atomic_fetch_add(&thread_reg_missed, 1, __ATOMIC_RELAXED);
+    }
     t->fn(t->arg);
+    if (slot >= 0) __atomic_store_n(&thread_reg[slot].id, 0, __ATOMIC_RELEASE);
+    else __atomic_fetch_sub(&thread_reg_missed, 1, __ATOMIC_RELAXED);
     return NULL;
+}
+
+int plat_thread_list(uint32_t *ids, char (*names)[32], int max, int *unlisted) {
+    if (unlisted) *unlisted = __atomic_load_n(&thread_reg_missed, __ATOMIC_RELAXED);
+    int n = 0;
+    for (int i = 0; i < PLAT_THREAD_REG && n < max; i++) {
+        int32_t id = __atomic_load_n(&thread_reg[i].id, __ATOMIC_ACQUIRE);
+        if (id <= 0) continue;
+        ids[n] = (uint32_t)id;
+        memcpy(names[n], thread_reg[i].name, 32);
+        if (__atomic_load_n(&thread_reg[i].id, __ATOMIC_ACQUIRE) != id) continue;   // ended and the slot retaken
+        names[n][31] = 0;
+        n++;
+    }
+    return n;
+}
+
+// Another thread's stack would need a signal sent to it and an unwinder run in its handler: not done (the freeze
+// report lists the threads by name and their guest state only).
+int plat_thread_stack(uint32_t tid, uintptr_t *frames, int max) {
+    (void)tid, (void)frames, (void)max;
+    return 0;
 }
 
 PlatThread *plat_thread_new(PlatThreadFn fn, void *arg, const char *name) {
@@ -715,6 +757,10 @@ PlatAppend *plat_append_open(const char *path) {
     return fd < 0 ? NULL : (PlatAppend *)(intptr_t)(fd + 1);
 }
 
+void plat_append_close(PlatAppend *f) {
+    if (f) close((int)(intptr_t)f - 1);
+}
+
 int plat_append_write(PlatAppend *f, const void *data, size_t n) {
     int fd = (int)(intptr_t)f - 1;
     ssize_t k;
@@ -1159,6 +1205,32 @@ static int process_ended(uint32_t pid) {
     return !e || e[1] != ' ' || e[2] == 'Z' || e[2] == 'X';
 }
 
+// /proc/<pid>/stat field 22 is the start in clock ticks since boot; /proc/stat's btime is the boot in seconds since 1970.
+int64_t plat_process_start_time(uint32_t pid) {
+    char path[64], buf[1024];
+    snprintf(path, sizeof path, "/proc/%u/stat", pid);
+    FILE *f = fopen(path, "re");
+    if (!f) return -1;
+    size_t n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    const char *p = strrchr(buf, ')');   // the name may hold spaces and parentheses: fields count from its end
+    if (!p || p[1] != ' ' || p[2] == 'Z' || p[2] == 'X') return -1;
+    for (int field = 2; field < 22 && p; field++) p = strchr(p + 1, ' ');   // ")" ends field 2
+    if (!p) return -1;
+    unsigned long long ticks = strtoull(p + 1, NULL, 10);
+    long hz = sysconf(_SC_CLK_TCK);
+    long long btime = -1;
+    f = fopen("/proc/stat", "re");
+    if (!f) return -1;
+    char line[256];
+    while (fgets(line, sizeof line, f))
+        if (!strncmp(line, "btime ", 6)) btime = strtoll(line + 6, NULL, 10);
+    fclose(f);
+    if (btime < 0 || hz <= 0) return -1;
+    return (int64_t)(btime + (long long)(ticks / (unsigned long long)hz));
+}
+
 int plat_wait_process_exit(uint32_t pid, uint32_t ms) {
     for (uint32_t t = 0;; t += 50) {
         if (process_ended(pid)) return 1;
@@ -1489,11 +1561,37 @@ int plat_stderr_path(char *out, size_t cap) {
 int __llvm_profile_dump(void);
 #endif
 
+static void (*volatile exit_hook)(void);
+void plat_exit_hook_run(void) {
+    void (*hook)(void) = exit_hook;
+    if (hook) hook();
+}
+
+// SIGHUP (the terminal closed) ends the process past plat_exit: the hook runs (main.c's only deletes a file, which is
+// safe in a signal handler), then the default action. SIGTERM (Steam's Exit game) and SIGINT are SDL's: it installs its
+// own handlers only where they are still the default, and turns them into a window close through plat_exit. Before SDL
+// is up (the first seconds of a start) they end the process with the marker left, which the next start reports.
+static void exit_signal(int sig) {
+    plat_exit_hook_run();
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+void plat_exit_hook(void (*fn)(void)) {
+    exit_hook = fn;
+    struct sigaction old;
+    if (sigaction(SIGHUP, NULL, &old) || old.sa_handler != SIG_DFL) return;   // someone else's handler stays
+    struct sigaction sa = {.sa_handler = exit_signal};
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGHUP, &sa, NULL);
+}
+
 void plat_exit(int code) {
 #ifdef XCX_PGO_GEN
     __llvm_profile_dump();
 #endif
     if (!code) rt_mods_shutdown();
+    plat_exit_hook_run();   // after the mods' shutdown: a hang in it that the player ends still counts
     fflush(stdout);
     fflush(stderr);
     _exit(code);
@@ -1504,6 +1602,20 @@ int plat_setenv(const char *name, const char *value) {
 }
 
 uint32_t plat_process_id(void) { return (uint32_t)getpid(); }
+
+void plat_fail_fast(void) {
+    kill(getpid(), SIGKILL);
+    _exit(137);
+}
+
+void plat_kill_self(void) { plat_fail_fast(); }
+
+// Linux keeps no record of how a process ended that a game can read without privileges (systemd-coredump's journal
+// needs the journal group, and a SIGKILL leaves nothing): the report says so.
+int plat_crash_records(uint32_t pid, int64_t from, int64_t to, void (*line)(const char *text, void *ctx), void *ctx) {
+    (void)pid, (void)from, (void)to, (void)line, (void)ctx;
+    return -1;
+}
 
 uint64_t plat_process_cpu_ns(void) {
     struct timespec t;

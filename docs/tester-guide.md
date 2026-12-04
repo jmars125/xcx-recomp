@@ -72,7 +72,9 @@ The line `vk: using gpu N: <name>` says which one ran.
    tab (F1) puts these and your changed settings on the clipboard. Say which game update you ran.
 3. What you saw: how far it got (menu, loading, field), roughly how smooth it ran, and screenshots of anything wrong
    (black or missing areas, flickering, wrong colours, missing grass). Win+Shift+S is fine.
-4. If it crashed or hung: what you were doing. The log of that run ends with the crash report, so send it whole.
+4. If it crashed, froze or closed by itself: what you were doing, and a bug report (F1 > Advanced > Make a bug report,
+   after a restart if needed), which packs the crash reports and the last two logs. A freeze gets a report while the
+   game runs, and a run that ended without one gets it at the next start ([crash-reports.md](crash-reports.md)).
 5. For a bug you can trigger again: a recording of your input (`set XCX_INPUT_RECORD=input.txt`, see
    [controls.md](controls.md), "Scripted input") and the save you started from.
 

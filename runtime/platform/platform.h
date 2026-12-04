@@ -33,6 +33,15 @@ void plat_thread_join(PlatThread *t);     // waits for fn to return, then frees 
 // Waits at most ns for fn to return: 1 when it did (t is freed), 0 when it still runs (t stays valid).
 int plat_thread_join_ns(PlatThread *t, uint64_t ns);
 void plat_thread_detach(PlatThread *t);   // frees t; the thread runs on
+// The threads plat_thread_new* started that still run (at most PLAT_THREAD_REG): their ids (plat_thread_id) and
+// names, for the freeze report. Returns how many were written; *unlisted (may be NULL) gets how many running threads
+// found the list full when they started.
+#define PLAT_THREAD_REG 256
+int plat_thread_list(uint32_t *ids, char (*names)[32], int max, int *unlisted);
+// The return addresses of another thread of this process, innermost first (Windows): its registers and stack are copied
+// while it is suspended, and the copy is unwound after it runs on. 0 when it can't be read, or where the platform has no
+// way (Linux). One caller at a time (the freeze report): the copy is a static buffer.
+int plat_thread_stack(uint32_t tid, uintptr_t *frames, int max);
 // Restricts t (NULL: the calling thread) to the logical processors in mask (bit n = processor n of the first group).
 // Returns the previous mask, 0 on failure.
 uint64_t plat_thread_affinity(PlatThread *t, uint64_t mask);
@@ -223,6 +232,9 @@ _Noreturn void plat_reexec(void);
 int plat_start_copy(const char *set, const char *const *drop);
 // Waits up to ms for process pid to end; 1 when it has (or there is no such process), 0 when it still runs.
 int plat_wait_process_exit(uint32_t pid, uint32_t ms);
+// When process pid was started, in seconds since 1970 (UTC); -1 when no such process runs. A process id is reused soon
+// after its process ends, so its start time tells whether a running pid is still the same process.
+int64_t plat_process_start_time(uint32_t pid);
 
 // A crash goes to fn, which reports it and must end the process. The write-fault hook above runs first.
 // - A fault in this executable's own code (an access violation, an illegal instruction, a division by zero, a stack
@@ -259,8 +271,23 @@ void plat_aligned_free(void *p);
 
 // ---- process
 _Noreturn void plat_exit(int code);       // ends the process at once: other threads stop, no atexit handlers run
+void plat_exit_hook(void (*fn)(void));   // fn runs in every plat_exit (main.c: the run marker goes), and when
+                                        // the OS ends the process on purpose (Ctrl+C, console closed, log-off,
+                                        // SIGHUP)
+void plat_exit_hook_run(void);           // runs fn now: the OS is about to end the process (WM_ENDSESSION)
 int plat_setenv(const char *name, const char *value);    // value NULL removes it; 1 on success
 uint32_t plat_process_id(void);
+// Ends the process at once the way the OS ends a corrupted one (Windows: __fastfail, which no exception handler sees;
+// Linux: SIGKILL), for the crash test of a run that ends without a report.
+_Noreturn void plat_fail_fast(void);
+// Ends the process at once the way another program ending it would (Windows: TerminateProcess, which leaves no record
+// in the event log; Linux: SIGKILL), for the crash test of a run ended on purpose.
+_Noreturn void plat_kill_self(void);
+// The OS's own records of how process pid (this executable) ended, written between from and to (POSIX seconds): one
+// call of line(text, ctx) per record, text without paths. Windows: the Application event log's Application Error
+// (1000), Windows Error Reporting (1001) and Application Hang (1002) entries. Returns the records found; -1 when the
+// platform keeps none the game can read (Linux) or the log can't be read.
+int plat_crash_records(uint32_t pid, int64_t from, int64_t to, void (*line)(const char *text, void *ctx), void *ctx);
 // CPU time of the process since it started (user and kernel), and wall time since it started, in ns; 0 when unknown.
 uint64_t plat_process_cpu_ns(void);
 uint64_t plat_process_uptime_ns(void);
@@ -319,6 +346,7 @@ int plat_file_set_readonly(const char *path, int on);     // sets or clears the 
 typedef struct PlatAppend PlatAppend;
 PlatAppend *plat_append_open(const char *path);           // creates or truncates path; NULL on failure
 int plat_append_write(PlatAppend *f, const void *data, size_t n);   // 1 when all n bytes landed
+void plat_append_close(PlatAppend *f);
 // Calls cb(name, ctx) for each file in dir whose name ends in ext (".in"); name has no directory part. cb returns 0 to
 // stop. Returns 0 when dir cannot be listed.
 int plat_file_list(const char *dir, const char *ext, int (*cb)(const char *name, void *ctx), void *ctx);

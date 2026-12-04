@@ -1206,8 +1206,9 @@ static void dump_host_stack(uint32_t tid) {
 static void dump_host_stack(uint32_t tid) { (void)tid; }
 #endif
 
+static const char *const wk[] = {"none", "lock", "condvar", "address", "sync"};   // RtThread wkind, for the dumps
+
 void kern_hang_dump(void) {
-    static const char *const wk[] = {"none", "lock", "condvar", "address", "sync"};
     static const char *const st[S_N] = {"off", "run", "core", "host", "sleep", "sync", "condvar", "lock", "address"};
     char d[128];
     lock();
@@ -1239,6 +1240,54 @@ void kern_hang_dump(void) {
         }
     }
     unlock();
+}
+
+// The freeze report (main.c rt_freeze_report): each guest thread's state, the object it waits on and where it is, one
+// line each through out, read without stopping anything. The kernel lock is tried for 2 s, not waited for: a freeze
+// inside the kernel may hold it, and the report must not freeze too. 0 when it couldn't be taken. The lines are
+// formatted under the lock and written after it, so a game that recovers mid-report doesn't wait on the report's file
+// and log writes.
+#define FREEZE_LINE 640
+int kern_freeze_dump(void (*out)(const char *line)) {
+    int held = 0;
+    for (int i = 0; i < 200 && !(held = plat_mutex_trylock(&G)); i++) plat_sleep_ms(10);
+    if (!held) {
+        out("  (the kernel lock stayed held for 2 s: the guest threads can't be listed safely)\n");
+        return 0;
+    }
+    size_t count = 0;
+    for (RtThread *t = g_all; t; t = t->all) count += !t->exited;
+    char *lines = malloc(count * FREEZE_LINE + 1);   // NULL: each line goes out under the lock instead
+    size_t used = 0;
+    char line[FREEZE_LINE], pc[160], lr[160], en[160];
+    for (RtThread *t = g_all; t; t = t->all) {
+        if (t->exited) continue;
+        const Cpu *c = t->cur ? t->cur : t->cpu;
+        // t->st is kept only under XCX_TRACE=sched: the wait itself says what the thread is blocked on
+        int n = snprintf(line, sizeof line, "  thread %#x%s p%d core %d host thread %u: ", t->handle,
+                         t->is_main ? " (main)" : t == g_render ? " (render)" : "", t->prio, t->cur_core, t->tid);
+        if (n < (int)sizeof line)
+            n += t->wkind == W_NONE
+                     ? snprintf(line + n, sizeof line - (size_t)n, "no guest wait (running, sleeping or in a host call)")
+                     : snprintf(line + n, sizeof line - (size_t)n, "waits on %s addr %#llx key %#llx obj %#llx",
+                          (unsigned)t->wkind < 5 ? wk[t->wkind] : "?", (unsigned long long)t->waddr,
+                          (unsigned long long)t->wkey, (unsigned long long)t->wobj);
+        if (n < (int)sizeof line)
+            snprintf(line + n, sizeof line - (size_t)n, "\n    entry %s\n    pc %s\n    lr %s\n",
+                     ldr_describe(t->entry, en, sizeof en), c ? ldr_describe(c->pc, pc, sizeof pc) : "-",
+                     c ? ldr_describe(c->x[30], lr, sizeof lr) : "-");
+        size_t len = strlen(line);   // cut at FREEZE_LINE: still one line per thread
+        if (len && line[len - 1] != '\n') {
+            if (len > sizeof line - 2) len = sizeof line - 2;
+            line[len] = '\n', line[len + 1] = 0;
+        }
+        if (lines && used < count) memcpy(lines + used++ * FREEZE_LINE, line, FREEZE_LINE);
+        else out(line);
+    }
+    unlock();
+    for (size_t i = 0; i < used; i++) out(lines + i * FREEZE_LINE);
+    free(lines);
+    return 1;
 }
 
 void kern_sched_report(uint64_t frame) {

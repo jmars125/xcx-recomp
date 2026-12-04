@@ -325,3 +325,6 @@
 # Game state in the log (docs/state-log.md): where you are in the game and what changes while you play, as ids and
 # numbers, so a bug report can be rebuilt as a save. 0 turns it off. Default: 1.
 # state_log = 1
+# Freeze report: crash.txt (kind freeze) when no frame is presented for this many seconds while the window is visible
+# and in focus; the game keeps running. 0 to 120, 0 off.
+# freeze_report = 15
