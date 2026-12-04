@@ -31,6 +31,7 @@ This repository is public. Game data lives outside it and every derived file sta
 - Every lifter change passes the differential tests against Unicorn ([docs/building.md](docs/building.md), "Checks"). After changing `recomp/jumptables.py`, `tests\jumptables_check.py` reports 0 disagreements on 1.2.1 and 1.4.3.
 - `recomp/layout.py` alone decides module bases.
 - Graphics bugs: [docs/maxwell.md](docs/maxwell.md) lists the Maxwell behaviour the Vulkan path must match and the XCX bugs other ports fixed.
+- Game screens (menus and other screens the player sees): start with the game's own widgets, drawn by the game itself, by hooking the data it builds them from (item arrays, icon ids, textures as they are uploaded). The feature then follows the game's layout, aspect ratio, text and controller handling, and players can use it from the game's own menus. Use a host overlay, ImGui or both when the feature specifically calls for one, or when the game has no screen for it, and say why in the code and the docs.
 - Comments say what the code does and why, in words that stand on their own. Cite our code by file plus function (a line number may follow as a hint) and upstream code by project, file and function: `refs/` moves, so its line numbers rot. Commit hashes belong to the attribution of copied code.
 
 ## Writing
