@@ -32,6 +32,28 @@
 #include "vk_exec.h"
 #include "platform/platform.h"
 #include "sha256.h"
+#include "avatar_hair.h"
+
+// XCX_ICON_DUMP=<dir>: writes the hair icon sheets (1664 x 416; every BC7 texture up to 2048 x 2048 with XCX_ICON_DUMP_ALL=1) as a raw .bc7 file named <width>x<height>-<hash>, once each,
+// so the icon sheets the creator draws can be found and looked at (tools: a DDS header with the DXGI BC7 format makes them readable by common viewers).
+static void icon_dump(uint32_t w, uint32_t h, int bpb, int bw, unsigned level, const uint8_t *dst, uint32_t rb, uint32_t rows) {
+    static const char *dir;
+    static int init;
+    static uint64_t seen[256];
+    static int n_seen;
+    if (!init) { init = 1; dir = getenv("XCX_ICON_DUMP"); }
+    if (!dir || level || bpb != 16 || bw != 4 || w > 2048 || h > 2048 || (cfg_get("XCX_ICON_DUMP_ALL") == NULL && (w != 1664 || h != 416))) return;
+    uint64_t hash = 1469598103934665603ull;
+    for (size_t i = 0, len = (size_t)rb * rows; i < len; i++) hash = (hash ^ dst[i]) * 1099511628211ull;
+    for (int i = 0; i < n_seen; i++) if (seen[i] == hash) return;
+    if (n_seen < 256) seen[n_seen++] = hash;
+    char path[512];
+    snprintf(path, sizeof path, "%s/%ux%u-%016llx.bc7", dir, w, h, (unsigned long long)hash);
+    FILE *f = fopen(path, "wb");
+    if (f) { fwrite(dst, 1, (size_t)rb * rows, f); fclose(f); }
+    rt_log("icon dump: %s", path);
+}
+
 
 typedef struct {
     uint64_t addr;
@@ -51,6 +73,8 @@ typedef struct Tex {
     int uploaded, released;
     uint32_t n_up;                // uploads of this entry (vk_texture_debug)
     int last_ch;                  // last vk_mem_changed result of make_fresh: 1 written, 0 clean, -1 not tracked
+    uint8_t ov_sheet;             // an icon sheet avatar_icon_patch paints on at every upload (runtime/avatar_hair.c)
+    uint32_t ov_gen;              // the overlay generation of its last upload
     struct Tex *next_at;          // other entries at the same storage address
     uint8_t gpu_dirty;            // mirrored, and the GPU wrote the image after the last write-back to the storage
     uint32_t gpu_gen;             // page generation when the GPU write that set gpu_dirty was recorded
@@ -755,6 +779,9 @@ static void upload(Tex *e) {
                 rg[k].bufferRowLength = w, rg[k].bufferImageHeight = h;
             } else {
                 rg[k].bufferRowLength = rb / (uint32_t)bpb * (uint32_t)bw, rg[k].bufferImageHeight = rows * (uint32_t)bh;
+                uint32_t ov = avatar_icon_patch(d->width, d->height, bpb, bw, lv, dst, rb, rows);
+                if (ov) e->ov_sheet = 1, e->ov_gen = ov - 1;
+                icon_dump(d->width, d->height, bpb, bw, lv, dst, rb, rows);   // after the patch: the sheets as they are drawn
             }
             free(tmp);
         }
@@ -827,6 +854,7 @@ static void make_fresh(Tex *e) {
     int ch = vk_mem_changed(e->pub.addr, size, e->wgen, &now);
     e->wgen = now;
     e->last_ch = ch;
+    if (!ch && e->ov_sheet && e->ov_gen != avatar_icon_gen()) ch = 1;
     if (ch) upload(e);   // 1 written, -1 not tracked: both upload again
 }
 
@@ -841,6 +869,7 @@ static void make_fresh_snap(Tex *e) {
     e->wgen = now;
     if (!e->uploaded) { upload(e); return; }
     e->last_ch = ch;
+    if (!ch && e->ov_sheet && e->ov_gen != avatar_icon_gen()) ch = 1;
     if (ch) upload(e);
 }
 

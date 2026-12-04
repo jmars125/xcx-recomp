@@ -30,7 +30,9 @@ This repository is public. Game data lives outside it and every derived file sta
 - Rebuild with `tools/dev_build.py`: lift and compile in one command, only what changed; `--game` and `--install` for a game folder the installer made ([docs/building.md](docs/building.md), "Dev builds in one command").
 - Every lifter change passes the differential tests against Unicorn ([docs/building.md](docs/building.md), "Checks"). After changing `recomp/jumptables.py`, `tests\jumptables_check.py` reports 0 disagreements on 1.2.1 and 1.4.3.
 - `recomp/layout.py` alone decides module bases.
+- Character creator and hairstyles: [docs/character-creator.md](docs/character-creator.md). Reading the game's data tables without the game: [docs/game-data-tables.md](docs/game-data-tables.md).
 - Graphics bugs: [docs/maxwell.md](docs/maxwell.md) lists the Maxwell behaviour the Vulkan path must match and the XCX bugs other ports fixed.
+- Game screens (the character creator and other menus): make the game itself draw what the player sees, by hooking the data it builds its widgets from (item arrays, icon ids, textures as they are uploaded). A host overlay over the finished picture is the last resort, kept small and documented with its reason; docs describe the native route first. Overlays in use are listed in [docs/character-creator.md](docs/character-creator.md), "Overlays in the creator".
 - Comments say what the code does and why, in words that stand on their own. Cite our code by file plus function (a line number may follow as a hint) and upstream code by project, file and function: `refs/` moves, so its line numbers rot. Commit hashes belong to the attribution of copied code.
 
 ## Writing
