@@ -476,6 +476,12 @@ bool opt_choice_list(const char *key, UiTextId label, const char *const *values,
                      UiTextId desc, int cur, const char *note) {
     const CfgMeta *m = cfg_meta(key);
     const char *now = cfg_value(key);
+    // The automatic choice (an empty value) while the player has not set the key, also when a device profile gives it a
+    // value (cfg_get): showing the profile's value instead would make A, which steps to the automatic choice, land on
+    // the same value again, and the row could never reach the rest of its values that way.
+    if (cur < 0 && !cfg_is_set(key))
+        for (int i = 0; i < n; i++)
+            if (!values[i][0]) cur = i;
     if (cur < 0)
         for (int i = 0; i < n; i++)
             if (!strcmp(values[i], now)) cur = i;

@@ -7,21 +7,25 @@
    make it executable (its Properties > Permissions, or `chmod +x`), start it and pick your game files and an install
    folder ([installer.md](installer.md), "Linux release"). To play in Game Mode, add `xcx` from the install folder to
    Steam as a non-Steam game.
-2. **Turn on one setting.** Open the settings menu (the View and Menu buttons together; Minus and Plus in the game's
-   terms), go to the *Advanced* tab, turn on *GPU frame prep on its own thread*, then restart the game (save first,
-   then hold L1 + R1 + L2 + R2 (L + R + ZL + ZR) for a second and answer Yes: it closes without saving). Or set it in
-   the `[performance]` section of `xcx.ini` beside `xcx`:
+2. **Leave the rest to the Deck's device profile.** The game recognizes the Deck (LCD and OLED) and uses its profile
+   for every setting `xcx.ini` does not set: fullscreen, game resolution 1280x720 letterboxed in the 1280x800 screen,
+   the game's own 3D scale, vsync, a 40 fps limit, and two settings on the *Advanced* tab that the Deck needs for that
+   limit: *GPU frame prep on its own thread* (`replay_async`) and *Recorder thread* (`vk_recorder`), measured below.
+   To set them yourself (with `device_profile = desktop`, for example), use the menu or `xcx.ini` beside `xcx`:
 
    ```ini
    [performance]
    replay_async = 1
+   vk_recorder = 1
    ```
 
-3. **Leave the rest to the Deck's device profile.** The game recognizes the Deck (LCD and OLED) and uses its profile
-   for every setting `xcx.ini` does not set: fullscreen, game resolution 1280x720 letterboxed in the 1280x800 screen,
-   the game's own 3D scale, vsync and a 40 fps limit.
+3. **Turning one off.** Both apply after a restart (save first, then hold L1 + R1 + L2 + R2 (L + R + ZL + ZR) for a
+   second and answer Yes: it closes without saving). *Recorder thread* has *Off*, *On* and *Automatic*, which is the
+   Deck profile's value (on). *GPU frame prep on its own thread* is a switch: either position is written to `xcx.ini`,
+   and removing its `replay_async` line, or *Reset all settings to defaults* (it resets every setting), returns it to
+   the profile's value.
 4. **Graphics rows, if you want more detail.** These values together still hold the 40 fps limit with step 2's
-   setting on (measured below). All of them are on the *Graphics* tab and change while the game runs; all but
+   settings on (measured below). All of them are on the *Graphics* tab and change while the game runs; all but
    Anisotropic filtering need game update 2.0.0 (the menu greys those out on other versions).
 
    | Row | Key | On the Deck | Why |
@@ -43,12 +47,13 @@
    aniso = 16
    ```
 
-With this setting the Deck holds its 40 fps limit in the open field and in New Los Angeles. Without it the Deck runs at
-about 37 and 33 fps, unevenly against the limit. By its design it adds up to one frame of input latency (25 ms at
-40 fps; not measured), and in the measurements below it draws 0.5 to 1.1 W more APU power at the same limit.
+With frame prep on its own thread the Deck holds its 40 fps limit in the open field and in New Los Angeles; the
+recorder thread adds headroom above it. With neither the Deck runs at about 37 and 33 fps, unevenly against the
+limit. By its design frame prep adds up to one frame of input latency (25 ms at 40 fps; not measured), and in the
+measurements below it draws 0.5 to 1.1 W more APU power at the same limit.
 
-To use less power, `fps_limit = 30` (*Frame rate limit* on the *Display* tab) holds 30 fps in both places with the
-setting off, at 10.3 to 10.4 W of APU power in the same measurements. That points to a longer battery, but battery
+To use less power, `fps_limit = 30` (*Frame rate limit* on the *Display* tab) holds 30 fps in both places with
+frame prep off, at 10.3 to 10.4 W of APU power in the same measurements. That points to a longer battery, but battery
 drain itself is not measured yet.
 
 The row under *GPU frame prep on its own thread*, *Snapshot GPU data at submit* (`mirror_cow`), is greyed out: it does nothing on the
@@ -59,8 +64,8 @@ GPU gets none.
 
 On 2026-11-27 and 2026-11-28 on a Steam Deck OLED (SteamOS 3.9.5, build 20261023.100; Mesa 26.2 RADV) with commit
 2fafc91 built as the release builds it, no mods and no `xcx.ini`: every setting is the device profile's except the
-ones named. The game ran in gamescope's headless backend at 1280x800, with the screen off. The LCD model is not
-measured yet.
+ones named, and `vk_recorder` off except in its own section. The game ran in gamescope's headless backend at
+1280x800, with the screen off. The LCD model is not measured yet.
 
 Two places in clear daylight: an open field in Primordia and New Los Angeles' commercial district. Each value is the
 mean of three boots, over 1800 frames from about 40 s after the save loaded (45 s at 40 fps), after a warm-up boot for
@@ -70,7 +75,7 @@ the shader caches. p99 is the 99th percentile frame time, and power is the APU's
 ### `replay_async`
 
 `replay_async` moves the preparation of each frame for the GPU off the game's thread onto its own, at most one frame
-behind. It is off by default.
+behind. It is off by default except in the Steam Deck's profile.
 
 | Place, `fps_limit` | Off | On |
 |---|---|---|
@@ -90,6 +95,25 @@ raised walkways. The frame rate stayed between 39.7 and 40.0 from the first minu
 APU power settled at about 10 W after the first minutes. In 50 minutes one frame took longer than 100 ms (206 ms, early
 in the field while new ground streamed in), the log shows no device fault, crash or hang, and the frames captured
 along the way show no stretched or missing geometry.
+
+### `vk_recorder`
+
+With `replay_async` on, the replay thread is what limits the Deck: in New Los Angeles at 60 it was busy about 96% of
+the time. `vk_recorder` hands the Vulkan calls it makes to a thread of their own. It stays off by default on other AMD
+GPUs, where another port saw device losses with it.
+
+On 2026-12-04, a development build (master with open work merged) built as the release builds it, `replay_async = 1`,
+`fps_limit` 60, the setting switched on and off every 8 s inside each boot, about 48 s each way in each boot (two boots in New Los Angeles, one in the field):
+
+| Place, `fps_limit` 60 | Off | On |
+|---|---|---|
+| New Los Angeles | 46.2 fps, p99 26 to 28 ms, 12.8 W | 57.7 fps, p99 21 to 23 ms, 14.2 W |
+| Field | 54.7 fps, p99 23 ms, 13.3 W | 59.9 fps (the limit), p99 18 ms, 13.8 W |
+
+At the profile's 40 fps limit, 25 minutes in each place with the party walking and the camera panning held 40.0 fps
+throughout (p99 32 ms). Six fights, and about 100 menu openings over three boots in two places (the main menu's
+screens, Inventory, the Save screen, Ground Gear and the map), drew every screen whole. None of these runs logged a
+device loss or Vulkan error.
 
 ### Graphics rows
 

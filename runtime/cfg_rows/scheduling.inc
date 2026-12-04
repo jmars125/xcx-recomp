@@ -3,6 +3,7 @@
 CFG_ROW("ASYNC_PREEMPT", "performance", "1", "0|1|2", RESTART)
 CFG_ROW("REPLAY_ASYNC", "performance", "0", "0|1", RESTART)
 CFG_ROW("MIRROR_COW", "performance", "0", "0|1", RESTART)   // with REPLAY_ASYNC only (vk_memory.c copy-on-write snapshot)
+CFG_ROW("VK_RECORDER", "performance", "", "0|1", RESTART)   // unset: on except on AMD GPUs (vk_rec.c rec_begin)
 CFG_ROW("FREE_CORES", "performance", "0", "0|1", RESTART)
 CFG_ROW("TIMER_1MS", "performance", "1", "0|1", RESTART)
 CFG_ROW("FAST_CORES", "performance", "1", "0|1", RESTART)

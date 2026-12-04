@@ -1480,6 +1480,8 @@ static void tab_advanced(float scale) {
         if (!vk_mirror_on) opt_disable_next(UI_MENU_MIRROR_COW_NO_MIRROR);
         opt_toggle("XCX_MIRROR_COW", UI_MENU_MIRROR_COW, UI_MENU_MIRROR_COW_DESC);
     }
+    static const UiTextId rec[] = {UI_MENU_AUTO, UI_MENU_OFF, UI_MENU_ON};   // unset (on except AMD GPUs), 0, 1
+    opt_choice("XCX_VK_RECORDER", UI_MENU_VK_RECORDER, rec, 3, UI_MENU_VK_RECORDER_DESC);
     opt_toggle("XCX_FREE_CORES", UI_MENU_FREE_CORES, UI_MENU_FREE_CORES_DESC);
     opt_toggle("XCX_TIMER_1MS", UI_MENU_TIMER_1MS, UI_MENU_TIMER_1MS_DESC);
     opt_toggle("XCX_FAST_CORES", UI_MENU_FAST_CORES, UI_MENU_FAST_CORES_DESC);

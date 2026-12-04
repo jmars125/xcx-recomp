@@ -185,7 +185,8 @@ static uint64_t ck_reads, ck_diff, ck_diff_unexplained, ck_diff_idle;
 int vk_replay_async(void) {
     static int on = -1;
     if (on < 0) {
-        on = cfg_bool("XCX_REPLAY_ASYNC");   // off by default: no measured gain yet, one more frame of latency
+        on = cfg_bool("XCX_REPLAY_ASYNC");   // off by default (one more frame of latency); on in the Steam Deck's device
+                                             // profile, where the game thread is the limit (docs/steam-deck.md)
         rt_log("vk: replay %s (XCX_REPLAY_ASYNC=%d)",
                on ? "on its own thread, at most one frame behind the game" : "on the submitting thread", on);
     }

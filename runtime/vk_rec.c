@@ -137,7 +137,7 @@ void rec_begin(VkCommandBuffer cb) {
         const char *set = cfg_get("XCX_VK_RECORDER");
         mode = rt_knob("VK_RECORDER", vk_caps.amd ? "0" : "1");
         if (!mode && vk_caps.amd && !(set && *set))
-            rt_log("vk_rec: no recorder thread on AMD GPUs (XCX_VK_RECORDER=1 turns it on)");
+            rt_log("vk_rec: no recorder thread on AMD GPUs (Recorder thread on the Advanced tab, vk_recorder = 1)");
         if (mode) {
             plat_event_init(&wake_ev, 0, 0);
             rec_prio = plat_thread_priority_get();
