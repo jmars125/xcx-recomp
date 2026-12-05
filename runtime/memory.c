@@ -461,6 +461,13 @@ static int thaw_fault(uint64_t a) {
     return plat_mem_state(a & ~(PAGE - 1), (a & ~(PAGE - 1)) + PAGE, &end) == PLAT_PROT_RW;
 }
 
+void mem_write_fault_note(uint64_t a) {
+    if (a >= RT_ADDRESS_LIMIT || !watched(a, 1)) return;
+    plat_mutex_lock(&frz_lock);
+    if (!cow_fault_locked(a) && frz[a >> FRZ_SHIFT]) thaw_locked(a >> FRZ_SHIFT, 1);
+    plat_mutex_unlock(&frz_lock);
+}
+
 // Mapping changes thaw the regions they touch and run under frz_lock, so no freeze sees them half done.
 static void commit(uint64_t a, uint64_t n, const char *what) {
     plat_mutex_lock(&frz_lock);

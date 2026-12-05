@@ -14,7 +14,9 @@ extern "C" {
 // host.h is C only: the one the page needs, as declared there
 int rt_restart_game(void);
 int rt_restart_started(void);
+void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 }
+#include "test_hooks.h"
 #include "imgui_internal.h"   // SetFocusID, NavMoveRequestCancel
 #ifdef XCX_MOD_UI_TESTING
 struct ModsWidget {ImGuiID id;ImGuiWindow *window;ImVec2 low,high;char mod[65],field[65];};
@@ -534,7 +536,32 @@ static bool library(float scale,bool focus_first) {
     return focused;
 }
 
+// XCX_NAV_TRACE=1 (a test hook, docs/testing.md "Debug traces"): the Mods tab's focus at the start and the end of each
+// frame, for 8 frames after arriving at the tab and after each d-pad, A, L1/R1 or arrow key press: ImGui's nav id,
+// window, layer and rectangle, the move it is making, and this page's own list focus. For focus bugs that a picture
+// can't show (the cursor jumping a row, a press that moves nothing). Reached only behind TEST_HOOKS_ON().
+static void nav_trace(const char *where,bool first) {
+    static int on=-1;
+    if(on<0)on=test_key_set("XCX_NAV_TRACE");
+    if(!on)return;
+    static int until=-1;int f=ImGui::GetFrameCount();
+    static const ImGuiKey keys[]={ImGuiKey_GamepadDpadUp,ImGuiKey_GamepadDpadDown,ImGuiKey_GamepadDpadLeft,
+        ImGuiKey_GamepadDpadRight,ImGuiKey_GamepadFaceDown,ImGuiKey_GamepadL1,ImGuiKey_GamepadR1,ImGuiKey_UpArrow,
+        ImGuiKey_DownArrow,ImGuiKey_LeftArrow,ImGuiKey_RightArrow};
+    char pressed[160]="";size_t n=0;
+    for(ImGuiKey k:keys)if(ImGui::IsKeyPressed(k,false)&&n<sizeof pressed-24)n+=(size_t)snprintf(pressed+n,sizeof pressed-n,"%s ",ImGui::GetKeyName(k));
+    if(pressed[0]||first)until=f+8;
+    if(f>until)return;
+    ImGuiContext &g=*GImGui;ImGuiWindow *w=g.NavWindow;
+    ImRect r=w?ImGui::WindowRectRelToAbs(w,w->NavRectRel[g.NavLayer]):ImRect(),in=w?w->InnerRect:ImRect();
+    rt_log("nav %s f%d keys[%s] first=%d nav=%08x win=%s layer=%d vis=%d move=%d dir=%d just=%08x init=%d rect=%.0f,%.0f-%.0f,%.0f "
+           "inner=%.0f,%.0f-%.0f,%.0f listf=%08x@%d want=%08x",where,f,pressed,first,g.NavId,w?w->Name:"-",
+           (int)g.NavLayer,g.NavCursorVisible,g.NavMoveSubmitted,(int)g.NavMoveDir,g.NavJustMovedToId,g.NavInitRequest,
+           r.Min.x,r.Min.y,r.Max.x,r.Max.y,in.Min.x,in.Min.y,in.Max.x,in.Max.y,list_focused,list_focused_frame,want_focus);
+}
+
 void mods_page(float scale,float bottom,bool focus_first) {
+    if(TEST_HOOKS_ON())nav_trace("start",focus_first);
 #ifdef XCX_MOD_UI_TESTING
     mods_widget_count=0;mods_retry_visible=false;mods_button_count=0;prio_count=0;memset(prio_off_shown,0,sizeof prio_off_shown);lib_row_count=0;lib_group_count=0;lib_wrapped=0;
 #endif
@@ -659,4 +686,5 @@ void mods_page(float scale,float bottom,bool focus_first) {
         bool held=GImGui->NavId&&nav&&strstr(nav->Name,"##mods_page");
         first_frames=held?0:first_frames-1;
     }
+    if(TEST_HOOKS_ON())nav_trace("end",false);
 }

@@ -24,6 +24,7 @@
 // Also here: the runtime services the generated code calls besides rt_dispatch and rt_svc (rt_brk, rt_udf,
 // rt_ticks, the function profiler hook), logging, SHA-256, and the crash reporter (a vectored exception handler that
 // names the lifted function, the guest registers and the guest frame-pointer chain).
+#include <ctype.h>
 #include <limits.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -209,7 +210,9 @@ const RtConfig *rt_config(void) { return &cfg; }
 
 // ---- runtime services the generated code calls (cpu.h)
 volatile int g_fnprof = 0;
-void fnprof_hit(uint64_t addr, uint64_t lr, uint64_t x0) { (void)addr, (void)lr, (void)x0; }
+// FN_ENTER calls this at every lifted function's entry while g_fnprof is set: only a test plan's fnrec window sets it
+// (test_traces.c), so it is reached only with the test hooks on.
+void fnprof_hit(uint64_t addr, uint64_t lr, uint64_t x0) { test_fnrec_hit(addr, lr, x0); }
 
 void rt_brk(Cpu *c, uint32_t imm, uint64_t pc) {
     char at[128], lr[128];
@@ -268,39 +271,79 @@ static uint64_t lifted_function(uintptr_t rip) {
 static int readable(uint64_t a, uint64_t n) { return plat_mem_readable(a, n); }
 
 #ifdef _WIN32
-// XCX_WATCH=<hex guest address>: a debugging write watchpoint. A thread makes the page read-only once it is committed;
-// the first writes to it are logged with the lifted function and guest call chain, the page is made writable for the
-// writer, and the thread arms it again 50 ms later (16 hits at most).
-static volatile uint64_t watch_page;
-static volatile LONG watch_hits, watch_armed;
+// XCX_WATCH=<hex guest address>|alias+<hex offset>: a debugging write watchpoint on 4 bytes (alias+: an offset in the
+// alias region, whose base is chosen at start-up; a plan's watch line also takes main+<hex offset>, in the game's main
+// module). A thread makes the page that holds them read-only once it is committed and writable. A write to the page
+// that does not cover the 4 bytes is let through: the page is made writable for that one instruction (the trap flag),
+// then read-only again in the single-step exception that follows it. The first 16 writes that reach them are logged
+// with the lifted function and the guest call chain, and let through the same way; then the page stays writable. The
+// thread puts the protection back when the runtime made the page writable again (memory.c thaws and copy-on-write,
+// alias views mapped again). A test plan's "watch" line arms it on an address found while running (test_traces.c,
+// rt_watch_arm).
+// Accepted gaps (docs/testing.md "Debug traces"): another thread's write during one thread's one-instruction window
+// goes through unseen, or is logged as that thread's write when it started up to 31 bytes before the 4 bytes; writes in
+// the millisecond before the thread puts the protection back go through unseen.
+static volatile uint64_t watch_page, watch_addr;
+static volatile LONG watch_hits, watch_armed, watch_open;   // watch_open: threads inside a let-through write
+static __thread int watch_step;   // this thread's let-through write: put the protection back at its single-step
+// A write that starts before the 4 bytes reaches them only if it is long enough: its single-step compares them with
+// their value before it (this thread's), and logs it as a hit when they changed.
+static __thread int watch_check;
+static __thread uint32_t watch_before;
+static __thread uint64_t watch_at, watch_rip;
 
 static DWORD WINAPI watch_thread(void *arg) {
     (void)arg;
+    int told_wait = 0;
     while (watch_hits < 16) {
+        MEMORY_BASIC_INFORMATION mbi;
+        DWORD old;
+        int q = VirtualQuery((void *)(uintptr_t)watch_page, &mbi, sizeof mbi) && mbi.State == MEM_COMMIT;
+        // Only a page the game can write, so the watch never makes code, read-only data or a no-access page writable.
+        // Read-only and frozen by memory.c (mem_frozen) counts too: the fault then goes through its bookkeeping first.
+        int writable = q && (mbi.Protect == PAGE_READWRITE || (mbi.Protect == PAGE_READONLY && mem_frozen(watch_page)));
         if (!watch_armed) {
-            MEMORY_BASIC_INFORMATION mbi;
-            DWORD old;
-            if (VirtualQuery((void *)(uintptr_t)watch_page, &mbi, sizeof mbi) && mbi.State == MEM_COMMIT &&
-                VirtualProtect((void *)(uintptr_t)watch_page, 4096, PAGE_READONLY, &old))
+            if (writable && VirtualProtect((void *)(uintptr_t)watch_page, 4096, PAGE_READONLY, &old)) {
+                rt_logf("watch: armed on %#llx\n", (unsigned long long)watch_addr);
                 watch_armed = 1;
+            } else if (!told_wait++) {
+                rt_logf("watch: %#llx is not in a committed, writable page yet; armed once it is\n",
+                        (unsigned long long)watch_addr);
+            }
+        } else if (q && mbi.Protect == PAGE_READWRITE && !watch_open &&
+                   VirtualProtect((void *)(uintptr_t)watch_page, 4096, PAGE_READONLY, &old)) {
+            static int told;
+            if (told++ < 4) rt_logf("watch: the page was made writable again; armed again\n");
         }
         Sleep(watch_armed ? 1 : 50);
     }
     return 0;
 }
 
-static int watch_hit(EXCEPTION_POINTERS *ep) {
-    EXCEPTION_RECORD *r = ep->ExceptionRecord;
-    if (!watch_page || r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r->NumberParameters < 2 ||
-        r->ExceptionInformation[0] != 1 || (r->ExceptionInformation[1] & ~4095ull) != watch_page)
-        return 0;
+// Lets the faulting write through: writable for one instruction, then the single-step exception arms the page again.
+// 0 when the page can't be made writable (decommitted meanwhile): the fault goes on to the crash handler.
+static int watch_let_through(EXCEPTION_POINTERS *ep) {
     DWORD old;
-    VirtualProtect((void *)(uintptr_t)watch_page, 4096, PAGE_READWRITE, &old);
+    // open before the page is writable, so the watch thread can't re-arm it in between (once per thread and step)
+    int first = !watch_step;
+    if (first) InterlockedIncrement(&watch_open);
+    if (!VirtualProtect((void *)(uintptr_t)watch_page, 4096, PAGE_READWRITE, &old)) {
+        if (first) InterlockedDecrement(&watch_open);
+        watch_check = 0;
+        return 0;
+    }
+    ep->ContextRecord->EFlags |= 0x100;
+    watch_step = 1;
+    return 1;
+}
+
+// A hit: the write, the host instruction and the lifted function it is in, the host and guest call chains (this thread's,
+// at the write or at the single-step right after it).
+static void watch_log(uint64_t at, uint64_t rip) {
     char d[160];
-    uint64_t f = lifted_function((uintptr_t)ep->ContextRecord->Rip);
-    rt_logf("watch: write %#llx from host xcx.exe rip %p, lifted f_%llx = %s\n",
-            (unsigned long long)r->ExceptionInformation[1], (void *)ep->ContextRecord->Rip, (unsigned long long)f,
-            f ? ldr_describe(f, d, sizeof d) : "?");
+    uint64_t f = lifted_function((uintptr_t)rip);
+    rt_logf("watch: write %#llx from host xcx.exe rip %p, lifted f_%llx = %s\n", (unsigned long long)at,
+            (void *)(uintptr_t)rip, (unsigned long long)f, f ? ldr_describe(f, d, sizeof d) : "?");
     void *bt[24];
     USHORT nbt = RtlCaptureStackBackTrace(0, 24, bt, NULL);
     uintptr_t exe = (uintptr_t)GetModuleHandleW(NULL);
@@ -319,9 +362,54 @@ static int watch_hit(EXCEPTION_POINTERS *ep) {
     }
     fflush(stderr);
     InterlockedIncrement(&watch_hits);
-    Sleep(0);
-    watch_armed = 0;
-    return 1;
+}
+
+static int watch_hit(EXCEPTION_POINTERS *ep) {
+    EXCEPTION_RECORD *r = ep->ExceptionRecord;
+    if (r->ExceptionCode == EXCEPTION_SINGLE_STEP && watch_step) {
+        DWORD old;
+        MEMORY_BASIC_INFORMATION mbi;
+        watch_step = 0;
+        // read-only again first, so other threads' writes fault while this one is logged
+        if (watch_hits < 16) VirtualProtect((void *)(uintptr_t)watch_page, 4096, PAGE_READONLY, &old);
+        if (watch_check && VirtualQuery((void *)(uintptr_t)watch_page, &mbi, sizeof mbi) && mbi.State == MEM_COMMIT &&
+            (mbi.Protect == PAGE_READONLY || mbi.Protect == PAGE_READWRITE)) {   // (still mapped: the read can't fault)
+            uint32_t now;
+            memcpy(&now, (const void *)(uintptr_t)watch_addr, 4);
+            if (now != watch_before && watch_hits < 16) {
+                watch_log(watch_at, watch_rip);
+                if (watch_hits >= 16) VirtualProtect((void *)(uintptr_t)watch_page, 4096, PAGE_READWRITE, &old);
+            }
+        }
+        watch_check = 0;
+        InterlockedDecrement(&watch_open);
+        return 1;
+    }
+    if (!watch_page || r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r->NumberParameters < 2 ||
+        r->ExceptionInformation[0] != 1 || (r->ExceptionInformation[1] & ~4095ull) != watch_page)
+        return 0;
+    // After the 16th logged write the watch is over: faults on the page are memory.c's (a later freeze or copy-on-write).
+    // A page that is not read-only now (made no-access meanwhile) is not let through either: its writes go on to the
+    // crash handler as they would without the watch.
+    MEMORY_BASIC_INFORMATION mbi;
+    if (watch_hits >= 16 || !VirtualQuery((void *)(uintptr_t)watch_page, &mbi, sizeof mbi) ||
+        mbi.Protect != PAGE_READONLY)
+        return 0;
+    uint64_t at = r->ExceptionInformation[1];
+    // This handler runs ahead of memory.c's (it was added later, both first): what memory.c does for a write to a frozen
+    // region or a copy-on-write block happens here first, so its tracking holds.
+    mem_write_fault_note(at);
+    // Which writes reach the 4 bytes: one that starts on them always does. One that starts up to 31 bytes before them
+    // (a store of up to 32 bytes: one ymm store, as memset, memcpy and the lifted DC ZVA make) does when it is long
+    // enough, which the fault doesn't say: its single-step checks whether they changed. Any other write to the page is
+    // another variable's.
+    if (at - watch_addr < 4) {
+        watch_log(at, ep->ContextRecord->Rip);
+    } else if (watch_addr - at <= 31) {
+        memcpy(&watch_before, (const void *)(uintptr_t)watch_addr, 4);
+        watch_at = at, watch_rip = ep->ContextRecord->Rip, watch_check = 1;
+    }
+    return watch_let_through(ep);
 }
 
 // Windows diagnostics: the XCX_WATCH watchpoint ahead of the crash hook (platform/win32.c), which would take its writes
@@ -329,6 +417,54 @@ static int watch_hit(EXCEPTION_POINTERS *ep) {
 // unhandled one ends the process with no other trace.
 static LONG CALLBACK watch_handler(EXCEPTION_POINTERS *ep) {
     return watch_hit(ep) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
+}
+
+// Parses the hex number at s: 1 with *v set when it is one, followed by nothing but blanks.
+static int watch_hex(const char *s, uint64_t *v) {
+    char *end;
+    if (!isxdigit((unsigned char)*s)) return 0;
+    *v = strtoull(s, &end, 16);
+    while (*end == ' ' || *end == '\t') end++;
+    return !*end;
+}
+
+// XCX_WATCH at start-up, or a test plan's watch line: one watchpoint per run. 0 when refused (logged). Plan lines run
+// in the present, after the modules are loaded, so main+ is known there; main+ takes the module's data, not its code.
+int rt_watch_arm(const char *spec) {
+    static LONG started;
+    uint64_t off, a = 0;
+    if (!strncmp(spec, "alias+", 6)) {
+        const RtRange *al = &mem_layout()->alias;
+        if (watch_hex(spec + 6, &off) && off < al->size && al->size - off >= 4) a = al->base + off;
+    } else if (!strncmp(spec, "main+", 5)) {
+        const RtLoaded *m = ldr_count() > 0 ? ldr_module(0) : NULL;
+        if (!m) {
+            rt_logf("watch: %s: the game is not loaded yet (a plan's watch line can use main+)\n", spec);
+            return 0;
+        }
+        if (watch_hex(spec + 5, &off) && off >= m->data_off && off < m->size && m->size - off >= 4) a = m->base + off;
+    } else if (watch_hex(spec, &off) && off && off < RT_ADDRESS_LIMIT - 4) {
+        a = off;
+    }
+    if (!a || (a & 4095) > 4092) {
+        rt_logf("watch: '%s' is not a guest address, alias+<hex offset> or main+<hex offset> in the module's data, "
+                "with its 4 bytes in one page\n", spec);
+        return 0;
+    }
+    if (InterlockedExchange(&started, 1)) {
+        rt_logf("watch: one watchpoint per run; %#llx is on, %#llx not watched\n", (unsigned long long)watch_addr,
+                (unsigned long long)a);
+        return 0;
+    }
+    watch_addr = a, watch_page = a & ~4095ull;
+    AddVectoredExceptionHandler(1, watch_handler);
+    HANDLE t = CreateThread(NULL, 0, watch_thread, NULL, 0, NULL);
+    if (!t) {
+        rt_logf("watch: no thread to arm it (%lu)\n", (unsigned long)GetLastError());
+        return 0;
+    }
+    CloseHandle(t);
+    return 1;
 }
 
 static LONG CALLBACK diag_handler(EXCEPTION_POINTERS *ep) {
@@ -865,11 +1001,10 @@ int main(int argc, char **argv) {
     setvbuf(stderr, NULL, _IONBF, 0);
 #ifdef _WIN32
     const char *watch = cfg_get("XCX_WATCH");
-    if (watch && *watch) {
-        watch_page = strtoull(watch, NULL, 16) & ~4095ull;
-        AddVectoredExceptionHandler(1, watch_handler);
-        CloseHandle(CreateThread(NULL, 0, watch_thread, NULL, 0, NULL));
-    }
+    if (watch && *watch) rt_watch_arm(watch);
+#else
+    const char *watch = cfg_get("XCX_WATCH");
+    if (watch && *watch) rt_log("watch: the XCX_WATCH watchpoint is Windows only; %s not watched", watch);
 #endif
     plat_crash_hook(crash_handler);
 #ifdef _WIN32

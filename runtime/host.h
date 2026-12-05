@@ -178,6 +178,12 @@ int mem_frozen(uint64_t a);                                // the 2 MiB region o
                                                            // since its freeze
 void mem_thaw(uint64_t a, uint64_t n);                     // makes the frozen regions over [a, a+n) writable again;
                                                            // before a kernel write (file read) into guest memory
+void mem_write_fault_note(uint64_t a);                     // a write fault at a that another handler takes (main.c's
+                                                           // XCX_WATCH): the thaw or copy-on-write save memory.c's own
+                                                           // fault hook would make, so its tracking holds
+#ifdef _WIN32
+int rt_watch_arm(const char *spec);   // main.c: the XCX_WATCH watchpoint on <hex>|alias+<hex>|main+<hex>; 0: refused, logged
+#endif
 uint32_t mem_unmapped(uint64_t a, uint64_t n, uint32_t *seen);
                                                            // 1 when pages of [a, a+n) were decommitted (heap shrink,
                                                            // UnmapPhysicalMemory, stack moves) or made read-only or

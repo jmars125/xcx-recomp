@@ -14,6 +14,10 @@ static ModLibView test_view;
 extern "C" {
 __attribute__((weak)) void modlib_snapshot(ModLibView *v) { *v = test_view; }
 __attribute__((weak)) void modlib_refresh(void) {}
+// the test hooks are off here (XCX_NAV_TRACE's call sits behind TEST_HOOKS_ON())
+__attribute__((weak)) int g_test_hooks;
+__attribute__((weak)) int test_key_set(const char *) { return 0; }
+__attribute__((weak)) void rt_log(const char *, ...) {}
 __attribute__((weak)) void modlib_install(const char *) {}
 __attribute__((weak)) void modlib_remove(const char *) {}
 static char switched[65];   // the last modlib_set_enabled, as "<id> <on>"

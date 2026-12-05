@@ -30,6 +30,7 @@
 #include "fs.h"
 #include "host.h"
 #include "platform/platform.h"
+#include "test_hooks.h"
 
 #define LIST_CAP 4096          // bytes of romfs-enabled.txt
 #define MOD_CAP 32             // enabled mods
@@ -659,6 +660,7 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
     static __thread char one[1026];
     char raw[1024];
     if (!guest_string(path, raw, sizeof raw) || !make_key(raw, one, sizeof one - 1)) return list;
+    if (TEST_HOOKS_ON()) test_romfs_trace(one);   // XCX_ROMFS_TRACE (test_traces.c)
     // A data table is noted even when the game reads its own copy (no mod has it, or no mod is on): the restart line
     // and a merge made ahead then know the game read it.
     if (is_table(one)) note_table(one, romfs_mount_name());

@@ -8,8 +8,10 @@
 // (IMGUI_ENABLE_TEST_ENGINE, tools/build_game.py) test ImGui's TestEngineHookItems flag at each item while the overlay
 // lays out a frame; only a plan with a padpress line sets it. Built with -DXCX_NO_TEST_HOOKS (tools/build_game.py
 // --no-test-hooks), TEST_HOOKS_ON() is the constant 0 and the compiler removes every TEST_HOOKS_ON() site, ImGui's
-// hooks are not built, XCX_INI is not read, and the hook functions are left with no callers. test_world_loaded stays in
-// use: the input script's "every ... until world" lines (input.c) are not a test hook and work in every build.
+// hooks are not built, XCX_INI is not read, and the hook functions are left with no callers but two: main.c fnprof_hit
+// calls test_fnrec_hit, reached only while g_fnprof is set, which only the fnrec plan line (never registered there)
+// does; test_world_loaded stays in use: the input script's "every ... until world" lines (input.c) are not a test hook
+// and work in every build.
 // The weather pin's two sites (patch set "weather", recomp/patches-upd.txt) are not TEST_HOOKS_ON() sites: they are the
 // patch sets' own switch test (rt_patch_on), off by default, and the generator writes them into every build, a
 // --no-test-hooks one included.
@@ -73,6 +75,12 @@ int test_hooks_hide_ui_on(void);
 void test_time_init(void);      // time_of_day.c: XCX_TIME_OF_DAY*, plan line "time"
 void test_weather_init(void);   // weather.c, after rt_patches_init: XCX_WEATHER, plan line "weather"
 void test_world_probe_init(void);   // world_probe.c: the camera, the party leader, warp, jump, spots, turn
+void test_traces_init(void);        // test_traces.c: plan lines fnrec and watch
+
+// Debug traces (test_traces.c, docs/testing.md "Debug traces"). main.c fnprof_hit forwards every lifted function's
+// entry here while a plan's fnrec window has g_fnprof set (cpu.h FN_ENTER tests that flag at every function entry).
+void test_fnrec_hit(uint64_t addr, uint64_t lr, uint64_t x0);
+void test_romfs_trace(const char *key);   // romfs_mods.c romfs_mod_declines: a path the game looks up (XCX_ROMFS_TRACE)
 // world_probe.c, behind TEST_HOOKS_ON(): every draw's vertex c3 binding (vk_exec_draw.c, the camera)
 void world_probe_note_draw(uint64_t addr, uint64_t size, uint64_t frame);
 

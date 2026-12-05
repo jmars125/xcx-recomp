@@ -9,6 +9,9 @@
 
 void rt_log(const char *fmt, ...) { (void)fmt; }
 void rt_mods_shutdown(void) {}   // the platform file's exit path
+// the test hooks are off here (XCX_ROMFS_TRACE's call sits behind TEST_HOOKS_ON())
+int g_test_hooks;
+void test_romfs_trace(const char *key) { (void)key; }
 
 // No game archive: data tables two mods have are served from the top mod, as when they can't be merged.
 int bdat_merge_serve(const char *mount, const char *key, const BdatModFiles *mods, int n, char *out, size_t cap) {

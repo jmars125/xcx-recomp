@@ -32,6 +32,9 @@ int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *m
     return 0;
 }
 void bdat_merge_next_clear(void) {}
+// the test hooks are off here (XCX_ROMFS_TRACE's call sits behind TEST_HOOKS_ON())
+int g_test_hooks;
+void test_romfs_trace(const char *key) { (void)key; }
 
 // no xcx.ini: merging automatically stays off
 #include "../runtime/cfg.h"
