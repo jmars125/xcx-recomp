@@ -3,6 +3,7 @@
 CFG_ROW("VK_VALIDATION", "performance", "0", "0|1", RESTART)
 CFG_ROW("VK_DYN_VERTEX", "performance", "", "0|1", RESTART)
 CFG_ROW("VK_DYN_A2C", "performance", "", "0|1", RESTART)
+CFG_ROW("VK_DRAW_BARRIER", "performance", "", "0|1", RESTART)
 CFG_ROW("VK_SUBGROUP_PIN", "performance", "1", "0|1", RESTART)
 CFG_KEY("FEEDBACK")
 CFG_KEY("FEEDBACK_WAR")

@@ -1235,6 +1235,51 @@ static void feedback_written(VkExec *ex, const VkPipeState *s, uint32_t reads) {
     ex->fb_read |= reads;
 }
 
+// ---- draw barriers (XCX_VK_DRAW_BARRIER, issue 220)
+// On RDNA 4 (RX 9070; RADV 26.2 and 26.3, AMD's driver 26.11) patches of grass in the G-buffer pass (seven colour
+// targets and depth) turned black for a frame or two, more often the denser the grass. Draws of a pass may overlap on
+// the GPU, and Vulkan keeps their attachment writes in order without a barrier; the picture was right only when draws
+// of that pass overlapped less: RADV_DEBUG=syncshaders (a wait for idle after each draw), or a new pass before every
+// draw, before every 8th one, or before each draw whose program differs from the previous draw's. A new pass every 64
+// draws did not help, nor one before only the draws that write storage, sample an attachment or sample another image
+// over an attachment's memory, nor the write-after-read barrier after the draws that sample an attachment
+// (feedback_war), nor a game resolution of 1920x1080. Turning colour compression off (RADV_DEBUG=nodcc) made it rarer.
+// A by-region barrier inside the pass (fragment stages only) was enough on RADV 26.2, whose barriers all waited for
+// the earlier fragment work before the next draw began; RADV 26.3 makes such a barrier wait only before the next
+// draw's depth test (radv_cmd_buffer.c radv_dst_stage_to_acquire_point), and the grass flickered again. So the next
+// draw's work before the depth test (its vertex stage, or the binning of its primitives) takes part; what exactly is
+// not known. A by-region barrier may name no earlier stage inside a pass, so the pass ends and begins again instead:
+// its full barrier (vk_exec_pass_begin) makes every later command wait.
+// It goes before every draw of a pass with at least four colour targets (the G-buffer) whose program differs from the
+// previous draw's. Standing in dense grass at grass distance 3, 5160x2160 on the RX 9070 under RADV 26.3: 6.6 ms of GPU
+// time a frame without it, 8.6 ms with it. A by-region barrier that also names the vertex stage as a destination (out
+// of what Vulkan allows inside a pass, but RADV 26.3 then waits before the next draw begins) stopped the flicker too,
+// at 7.7 ms. XCX_VK_DRAW_BARRIER=0/1 forces it off or on; default on RDNA 4.
+enum { DRAW_BARRIER_TARGETS = 4 };
+
+static int draw_barrier_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = cfg_get("XCX_VK_DRAW_BARRIER");
+        on = e && *e ? strcmp(e, "0") != 0 : vk_caps.rdna4;
+        rt_log("vk_exec: draw barriers: %s", on ? "a new pass at each program change in G-buffer passes" : "off");
+    }
+    return on;
+}
+
+// Before the pipeline lookup of a draw with shaders vs and fs (prepare_draw): a new pass when the draw follows another
+// of the open pass, the pass has DRAW_BARRIER_TARGETS colour targets or more and the program changes.
+static void draw_barrier_prepare(VkExec *ex, const GfxShader *vs, const GfxShader *fs) {
+    static uint32_t last_pass;                // pass_serial of the last draw
+    static const GfxShader *last_vs, *last_fs;
+    if (!draw_barrier_on() || !ex->in_pass) return;
+    if (last_pass == ex->pass_serial && ex->pass_ncolor >= DRAW_BARRIER_TARGETS && (vs != last_vs || fs != last_fs)) {
+        vk_exec_pass_end(ex);
+        vk_exec_pass_begin(ex);
+    }
+    last_pass = ex->pass_serial, last_vs = vs, last_fs = fs;
+}
+
 static void tex_info_full(VkExec *ex, const GfxShaderRes *r, uint64_t h, int storage, int separate,
                           VkDescriptorImageInfo *out, VkImage *image);
 
@@ -2297,6 +2342,7 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
         }
     }
     if (vk_dlss_skip_draw(ex)) return 0;   // the game's FXAA scaling, whose target DLSS wrote (vk_dlss.c)
+    draw_barrier_prepare(ex, vs, fs);
     uint32_t fb_reads;
     int fb_war;
     uint32_t fbl = feedback_prepare(ex, fs, &fb_reads, &fb_war);

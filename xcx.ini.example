@@ -318,6 +318,9 @@
 # Dynamic alpha to coverage, 0 or 1. Default: on, except on AMD's driver for RDNA 2 and older (RX 400 to RX 6000),
 # which applies alpha to coverage while the dynamic state says off.
 # vk_dyn_a2c = 1
+# Barrier between draws, 0 or 1: in the scene's G-buffer pass, a draw whose shaders change starts a new pass and waits
+# for the draws before it. Default: on for AMD RDNA 4 (RX 9000), where grass flickered black without it; off elsewhere.
+# vk_draw_barrier = 0
 # Pin the shader subgroup size to 32 when the GPU allows it.
 # vk_subgroup_pin = 1
 
