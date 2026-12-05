@@ -139,7 +139,10 @@ Every guest thread is a host thread. XCX assumes Horizon's scheduler: three appl
   display's peak, stored in the float image. The present takes the window texture and, where it shows the scene, adds
   back what the float image holds above the SDR white (a menu or movie frame, drawn without the tonemap, stays SDR);
   a compute pass turns that into PQ code values in Rec. 2020 for an HDR10 swapchain, which FSR 1 or the blit then
-  scale; the in-game menu is drawn into an RGBA8 image and blended on at the HUD's white. Without an HDR10 surface
+  scale; the in-game menu is drawn into an RGBA8 image and blended on at the HUD's white. The 8-bit picture becomes
+  light through a 2.2 power (`hdr_gamma = 2.2`: the curve the game's grade encodes with, and how SDR displays and a
+  Wayland compositor show SDR), not the piecewise sRGB curve, whose brighter dark tones look washed out next to SDR; the
+  tonemap's highlights use the same curve (`hdr_gamma = srgb` keeps the piecewise one throughout). Without an HDR10 surface
   format (Windows with "Use HDR" off, a compositor without colour management) the swapchain and the tonemap stay SDR.
   `XCX_SHOTS` reads the window texture, so its pictures clip highlights in HDR.
 - Occlusion queries never block the CPU; a result that is not ready counts as visible.

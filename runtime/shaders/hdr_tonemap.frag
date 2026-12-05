@@ -12,7 +12,9 @@
 // Hue correction (hdr.z, XCX_HDR_HUE): the game's per-channel clamp turns bright saturated colours towards white (the
 // sun, flames, lit armour); the extended curve keeps their ratios, so they stay saturated. Above the white the colour
 // moves towards the game's own SDR result at the HDR luminance, by up to hdr.z.
-// hdr.w is 0 while the swapchain is not HDR10: then the pass is the game's.
+// hdr.w is 0 while the swapchain is not HDR10: then the pass is the game's. Else it names the curve between codes and
+// light for the part above the white (XCX_HDR_GAMMA, runtime/vk_hdr.c "The curve"): 1 the piecewise sRGB curve, 2 the
+// 2.2 power, the curve the game's grade itself encodes with. shaders/hdr_encode.comp decodes with the same curve.
 // Approach after TotK Recomp's shaders/hdr_tonemap.frag (MIT), itself after RenoDX's TotK mod by souperman9 and Musa
 // (github.com/clshortfuse/renodx, MIT); the code is ours.
 // Bindings are those of the game's translated shader: vk_hdr.c rewrites them from the original's names.
@@ -43,6 +45,9 @@ vec3 grade(vec3 e) {   // the game's: e is the scene at the exposure gain; the L
     return texture(fp_t_tcb_A, g * k.z + k.w).rgb;
 }
 
+vec3 to_light(vec3 c, bool g22) { return g22 ? pow(max(c, vec3(0.0)), vec3(2.2)) : srgb_decode(c); }
+vec3 to_code(vec3 l, bool g22) { return g22 ? pow(l, vec3(1.0 / 2.2)) : srgb_encode(l); }
+
 void main() {
     vec3 e = texture(fp_t_tcb_8, uv.xy).rgb * fp_c3.v[1].x;
     vec3 sdr = grade(e);
@@ -52,9 +57,10 @@ void main() {
         color = vec4(sdr, 1.0);
         return;
     }
-    vec3 c = srgb_decode(grade(e / m)) * m;
+    bool g22 = support_buffer.hdr.w > 1.5;
+    vec3 c = to_light(grade(e / m), g22) * m;
 
-    vec3 s = srgb_decode(sdr);
+    vec3 s = to_light(sdr, g22);
     const vec3 Y = vec3(0.2126, 0.7152, 0.0722);   // Rec. 709 luminance
     float yc = dot(c, Y), ys = dot(s, Y), hue = clamp(support_buffer.hdr.z, 0.0, 1.0);
     if (hue > 0.0 && ys > 1e-5) c = mix(c, s * (yc / ys), hue * smoothstep(1.0, 2.0, m));
@@ -65,5 +71,5 @@ void main() {
         float r = peak - knee;
         c *= (r > 0.0 ? knee + r * (1.0 - exp(-(top - knee) / r)) : knee) / top;
     }
-    color = vec4(srgb_encode(max(c, vec3(0.0))), 1.0);
+    color = vec4(to_code(max(c, vec3(0.0)), g22), 1.0);
 }

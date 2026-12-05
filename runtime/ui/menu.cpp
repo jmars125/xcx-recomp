@@ -712,6 +712,8 @@ static void tab_display(float scale) {
     opt_slider("XCX_HDR_GAME_NITS", UI_MENU_HDR_GAME, 80, 500, UI_MENU_HDR_GAME_DESC, 5, "%.0f");
     opt_slider("XCX_HDR_UI_NITS", UI_MENU_HDR_UI, 80, 500, UI_MENU_HDR_UI_DESC, 5, "%.0f");
     opt_slider("XCX_HDR_HUE", UI_MENU_HDR_HUE, 0, 100, UI_MENU_HDR_HUE_DESC, 5, "%.0f %%");
+    static const UiTextId gamma[] = {UI_MENU_HDR_GAMMA_22, UI_MENU_HDR_GAMMA_SRGB};
+    opt_choice("XCX_HDR_GAMMA", UI_MENU_HDR_GAMMA, gamma, 2, UI_MENU_HDR_GAMMA_DESC);
     opt_group(UI_MENU_OVERLAY_GROUP);
     static const UiTextId perf[] = {UI_MENU_PERF_OFF, UI_MENU_PERF_FPS, UI_MENU_PERF_FULL};
     opt_choice("XCX_PERF_OVERLAY", UI_MENU_PERF_OVERLAY, perf, 3, UI_MENU_PERF_OVERLAY_DESC);

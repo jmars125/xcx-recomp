@@ -42,12 +42,15 @@
 # colour management; without it the picture stays SDR). The game's tonemap keeps highlights up to hdr_peak_nits (your
 # display's peak); hdr_game_nits is the picture's white (paper white, 203 is the HDR reference) and hdr_ui_nits the
 # HUD's and the menu's. hdr_hue (0 to 100) is how far bright colours turn towards white as they do in SDR. hdr is read
-# at start, the others at once. brightness above still sets the game's exposure in HDR.
+# at start, the others at once. brightness above still sets the game's exposure in HDR. hdr_gamma is the curve that
+# turns the game's SDR colours into light: 2.2 (a 2.2 power, as SDR monitors and the Wayland desktop show them) or
+# srgb (the piecewise sRGB curve, which lifts dark tones).
 # hdr = 0
 # hdr_peak_nits = 1000
 # hdr_game_nits = 203
 # hdr_ui_nits = 203
 # hdr_hue = 50
+# hdr_gamma = 2.2
 
 # Performance overlay in the top right corner: off, fps, or full (frame rate, mean and longest frame time). F2
 # (while no button is bound to it) or F10 cycles the modes in game, as do both stick clicks (L3 + R3) on a controller.

@@ -1,8 +1,16 @@
 // HDR output (XCX_HDR=1): an HDR10 swapchain (Rec. 2020 primaries, PQ) and a game picture with highlights above the
 // SDR white. Settings: XCX_HDR (read at start), XCX_HDR_PEAK_NITS (the display's peak), XCX_HDR_GAME_NITS (the
-// picture's white, "paper white"), XCX_HDR_UI_NITS (the HUD's and this menu's white) and XCX_HDR_HUE (how far bright
-// colours turn towards white as in SDR), the four read when the settings change. With XCX_HDR=0 nothing here runs and
-// the present is what it was.
+// picture's white, "paper white"), XCX_HDR_UI_NITS (the HUD's and this menu's white), XCX_HDR_HUE (how far bright
+// colours turn towards white as in SDR) and XCX_HDR_GAMMA (the curve that turns the 8-bit picture into light), the five
+// read when the settings change. With XCX_HDR=0 nothing here runs and the present is what it was.
+//
+// The curve: the game's colours are graded for SDR displays, which show an 8-bit code as a 2.2 power, and so does a
+// Wayland compositor for an SDR window (KWin's ColorDescription::sRGB is gamma 2.2). The piecewise sRGB curve gives the
+// same mid-tones and highlights but dark codes up to 8 times the light (code 0.02), which lifts the shadows and makes
+// the HDR picture look washed out next to SDR. The game's own grade works in 2.2 too: it encodes the scene with a 1/2.2
+// power before its LUT. XCX_HDR_GAMMA=2.2 (the default) uses the 2.2 power wherever a code becomes light or light a
+// code: the tonemap's highlights, the present's decode of the picture and of those highlights, and the menu. srgb
+// keeps the piecewise curve in all of them.
 //
 // The game's picture (docs/architecture.md, "HDR"). The game's tonemap pass scales the r11g11b10f scene by its exposure
 // gain, clamps it to 0..1 and grades it through a 16x16x16 LUT, writing the result back into the same image; FXAA then
@@ -58,7 +66,7 @@ void vk_hdr_off(void) { g_wanted = 0; }
 
 // The nits and the hue, read again when the settings change. The replay (every draw's support buffer) and the present
 // thread read them: an update fills the snapshot not in use and then publishes it.
-typedef struct { float peak, game, ui, hue; } Nits;
+typedef struct { float peak, game, ui, hue, gamma22; } Nits;   // gamma22: 1 for XCX_HDR_GAMMA=2.2, 0 for srgb
 static struct { unsigned seen; int cur; Nits snap[2]; PlatMutex lock; } N = {.seen = ~0u, .lock = PLAT_MUTEX_INIT};
 
 static Nits nits(void) {
@@ -71,6 +79,7 @@ static Nits nits(void) {
             n->game = fmaxf((float)cfg_double("XCX_HDR_GAME_NITS"), 80.0f);
             n->ui = fmaxf((float)cfg_double("XCX_HDR_UI_NITS"), 80.0f);
             n->hue = fminf(fmaxf((float)cfg_double("XCX_HDR_HUE"), 0.0f), 100.0f) / 100.0f;
+            n->gamma22 = strcmp(cfg_value("XCX_HDR_GAMMA"), "srgb") ? 1.0f : 0.0f;
             __atomic_store_n(&N.cur, !N.cur, __ATOMIC_RELEASE);
             __atomic_store_n(&N.seen, v, __ATOMIC_RELEASE);
         }
@@ -89,7 +98,9 @@ void vk_hdr_support(float out[4]) {
     out[0] = n.game / n.ui;                              // the picture's white against the HUD's
     out[1] = n.peak > n.game ? n.peak / n.game : 1.0f;   // the peak against the picture's white
     out[2] = n.hue;                                      // hue correction of highlights (hdr_tonemap.frag)
-    out[3] = vk_hdr_active() ? 1.0f : 0.0f;              // 0: the game's own tonemap, for an SDR swapchain
+    // 0: the game's own tonemap, for an SDR swapchain; else the curve between codes and light: 1 piecewise sRGB, 2 the
+    // 2.2 power (XCX_HDR_GAMMA)
+    out[3] = vk_hdr_active() ? (n.gamma22 > 0.5f ? 2.0f : 1.0f) : 0.0f;
 }
 
 // ---- 1. the tonemap shader
@@ -493,7 +504,7 @@ VkImage vk_hdr_encode(VkCommandBuffer cb, unsigned slot, VkImage src, VkFormat f
     // without a scene (a menu or movie frame) the window texture is the picture, at the HUD's white
     struct { int32_t offset[2], size[2]; float p[4], q[4]; } pc = {
         {crop[0], crop[1]}, {crop[2], crop[3]}, {n.ui, n.peak, decode ? 1.0f : 0.0f, n.game / n.ui},
-        {scene ? 1.0f : 0.0f, 0, 0, 0}};
+        {scene ? 1.0f : 0.0f, n.gamma22, 0, 0}};
     vkCmdPushConstants(cb, H.enc_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
     vkCmdDispatch(cb, ((uint32_t)crop[2] + 7) / 8, ((uint32_t)crop[3] + 7) / 8, 1);
     barrier(cb, src, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, CS, 0, ALL, 0);
@@ -594,7 +605,8 @@ void vk_hdr_ui_compose(VkCommandBuffer cb, VkImageView dst_view, VkFormat fmt, u
     VkWriteDescriptorSet wr = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 0, .descriptorCount = 1,
                                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
     rec_push(H.push, cb, VK_PIPELINE_BIND_POINT_GRAPHICS, H.ui_layout, 0, 1, &wr);
-    float pc[4] = {nits().ui, 0, 0, 0};
+    Nits n = nits();
+    float pc[4] = {n.ui, n.gamma22, 0, 0};
     vkCmdPushConstants(cb, H.ui_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
     vkCmdDraw(cb, 3, 1, 0, 0);
     vkCmdEndRendering(cb);
