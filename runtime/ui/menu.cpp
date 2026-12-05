@@ -2220,16 +2220,109 @@ static void perf_gpu_once(const MenuTarget *t) {
                     (float)(vram >> 20));
 }
 
+// The perf log (a test hook, test_hooks.h): XCX_PERF_LOG=1, or a perf stepper run (perf_step.c), writes one line a
+// second to the log, the full overlay's numbers (perfmon.c; perf_tick runs that sampling while the log is on, whatever
+// the overlay shows) plus the 99th
+// percentile frame time of the last frames. Each line ends with "| set ..." naming the settings that change what is
+// measured (object detail range and mode, crowd and grass distance, and the setting the perf stepper steps when it is
+// another); when that tag changes the log gets a "perflog: mark set ..." line at once, so a reader can start a new
+// stretch there. The perf stepper (perf_step.c) keeps its own copy of the lines for its report.
+static uint64_t g_perflog_last_ns;
+static int g_perf_mon;                   // the sampling perfmon_mode runs: the overlay's mode, or 2 while the log is on
+static char g_perflog_tag[192];
+static unsigned g_perflog_tag_ver = ~0u;
+static bool g_perflog_on;                // the log is on: perf_tick runs the full sampling while it is
+
+// XCX_PERF_LOG (read once: test keys come from the environment, which does not change) or a perf stepper run on.
+static bool perf_log_wanted(void) {
+    static int key = -1;
+    if (key < 0) key = test_key_set("XCX_PERF_LOG");
+    return key || rt_perf_step_status(NULL, 0);
+}
+
+static void perf_log_tag(char *out, size_t n) {
+    const char *lod = cfg_value("XCX_OBJECT_LOD_RANGE"), *mode = cfg_value("XCX_OBJECT_LOD_MODE");
+    const char *crowd = cfg_value("XCX_CROWD_DISTANCE"), *grass = cfg_value("XCX_GRASS_DISTANCE");
+    int at = snprintf(out, n, "lod=%s mode=%s crowd=%s grass=%s", lod && *lod ? lod : "0", mode && *mode ? mode : "auto",
+                      crowd && *crowd ? crowd : "1", grass && *grass ? grass : "1");
+    const char *step = rt_perf_step_setting();   // e.g. "XCX_REPLAY_ASYNC"
+    if (step && at > 0 && (size_t)at < n && strcasecmp(step, "XCX_OBJECT_LOD_RANGE") && strcasecmp(step, "XCX_OBJECT_LOD_MODE") &&
+        strcasecmp(step, "XCX_CROWD_DISTANCE") && strcasecmp(step, "XCX_GRASS_DISTANCE")) {
+        const char *v = cfg_value(step);
+        char key[64];
+        snprintf(key, sizeof key, "%s", step + 4);
+        for (char *k = key; *k; k++) *k = (char)tolower((unsigned char)*k);
+        snprintf(out + at, n - (size_t)at, " %s=%s", key, v && *v ? v : "-");
+    }
+}
+
+static void perf_log_tick(uint64_t now) {
+    if (g_perf_mon != 2) return;
+    static const char *step_seen;   // the stepped setting the tag was made with (a measure-only run sets nothing)
+    const char *step = rt_perf_step_setting();
+    if (cfg_version() != g_perflog_tag_ver || step != step_seen) {   // a setting changed: mark it when the tag moved
+        g_perflog_tag_ver = cfg_version();
+        step_seen = step;
+        char tag[sizeof g_perflog_tag];
+        perf_log_tag(tag, sizeof tag);
+        if (strcmp(tag, g_perflog_tag)) {
+            if (g_perflog_tag[0]) rt_log("perflog: mark set %s", tag);
+            snprintf(g_perflog_tag, sizeof g_perflog_tag, "%s", tag);
+        }
+    }
+    if (g_perflog_last_ns && now - g_perflog_last_ns < 1000000000ull) return;
+    g_perflog_last_ns = now;
+    PerfStats s;
+    perfmon_snapshot(&s);
+    float p99 = 0;   // over about the last second's frames, as the average and the worst are (perfmon.c frames_summary)
+    if (s.fps > 0) rt_perf_step_frames(&s, (int)(s.fps + 0.5f), NULL, &p99, NULL);
+    const char *lod = cfg_value("XCX_OBJECT_LOD_RANGE");
+    float an = 0, am = 0, ab = 0, ag = 0;   // Auto's range in effect, logged as "now" (-1 when Fixed)
+    if (!rt_objlod_status(&an, &am, &ab, &ag)) an = -1;
+    char line[640];
+    snprintf(line, sizeof line,
+             "perflog: lod %s now %.0f busy %.2f | fps %.1f avg %.2f p99 %.2f max %.2f ms | gpu %.2f present %.2f replay %.2f pipe %.2f ms | "
+             "cpu %.0f%% game %.0f%% | gpuload %.0f%% game %.0f%% %.0f W %.0f MHz %.0f C | vram %.0f MB | ram %.0f MB | set %s",
+             lod && *lod ? lod : "0", an, ab, s.fps, s.frame_ms_avg, p99, s.frame_ms_max, s.gpu_ms, s.present_ms, s.replay_ms,
+             s.pipe_wait_ms, s.cpu_total_pct, s.cpu_game_pct, s.gpu_pct, s.gpu_game_pct, s.gpu_power_w, s.gpu_clock_mhz,
+             s.gpu_temp_c, s.vram_used_mb, s.ram_game_mb, g_perflog_tag);
+    rt_log("%s", line);
+    rt_perf_step_sample(line, &s, p99);
+}
+
+// Every frame with the hooks on (perf_tick): turns the log on or off (the next perf_tick picks the sampling again)
+// and writes its line once a second.
+static void perf_log_frame(uint64_t now) {
+    bool log = perf_log_wanted();
+    if (log != g_perflog_on) g_perflog_on = log, g_perf_ver = ~0u;
+    if (log) perf_log_tick(now);
+}
+
+// While a perf stepper run is on, a box at the top left says which value is in effect and what comes next (not
+// while the hooks hide the UI: XCX_HIDE_UI, the plan's hideui).
+static void perf_step_draw(float scale) {
+    char b[192];
+    if (test_hooks_hide_ui_on() || !rt_perf_step_status(b, sizeof b)) return;   // hidden with the UI, as the plan's box
+    ImDrawList *dl = g_open.load(std::memory_order_relaxed) ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList();
+    float fs = ImGui::GetFontSize() * 0.72f, pad = 6 * scale;
+    ImVec2 sz = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, 0, b);
+    ImVec2 p(12 * scale, 12 * scale);
+    dl->AddRectFilled(p, ImVec2(p.x + sz.x + pad * 2, p.y + sz.y + pad * 2), IM_COL32(0, 0, 0, 150), 4 * scale);
+    dl->AddText(ImGui::GetFont(), fs, ImVec2(p.x + pad, p.y + pad), IM_COL32(140, 220, 255, 240), b);
+}
+
 static void perf_tick(uint64_t now, const MenuTarget *t) {
+    if (TEST_HOOKS_ON()) perf_log_frame(now);
     if (cfg_version() != g_perf_ver) {
         g_perf_ver = cfg_version();
         int m = perf_mode_of(cfg_value("XCX_PERF_OVERLAY"));
-        if (m != g_perf_mode) {
-            g_perf_last_ns = 0, g_perf_text[0] = 0;
-            if (m == 2) perf_gpu_once(t);
-            perfmon_mode(m);
+        int mon = g_perflog_on ? 2 : m;   // the perf log needs the full sampling
+        if (m != g_perf_mode) g_perf_last_ns = 0, g_perf_text[0] = 0;
+        if (mon != g_perf_mon) {
+            if (mon == 2) perf_gpu_once(t);
+            perfmon_mode(mon);
         }
-        g_perf_mode = m;
+        g_perf_mode = m, g_perf_mon = mon;
     }
     if (g_perf_mode != 1) return;
     uint64_t d = now - g_perf_last_ns;
@@ -3142,7 +3235,7 @@ static void plan_after_frame(bool open, const char **shot) {
 }
 
 static void perf_draw(const MenuTarget *t, float scale) {
-    if (TEST_HOOKS_ON()) plan_draw(scale);
+    if (TEST_HOOKS_ON()) plan_draw(scale), perf_step_draw(scale);
     if (g_perf_mode == 2) return perf_full_draw(t, scale);
     float w = (float)t->width;
     if (!g_perf_mode || !g_perf_text[0]) return;
@@ -3205,8 +3298,9 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
             g_tab_request = 0;
             set_open(1);
             open = true;
-        } else if (!g_perf_mode && prep_pct < 0 && !(TEST_HOOKS_ON() && plan_in_step())) {
-            // nothing to show (no overlay, no preparation progress, no test plan box): the overlay alone costs nothing
+        } else if (!g_perf_mode && prep_pct < 0 && !(TEST_HOOKS_ON() && (plan_in_step() || rt_perf_step_status(NULL, 0)))) {
+            // nothing to show (no overlay, no preparation progress, no test plan or perf stepper box): the overlay alone
+            // costs nothing
             if (TEST_HOOKS_ON()) plan_after_frame(false, shot);   // a plan's pictures and quit, also before any step
             return 0;
         }

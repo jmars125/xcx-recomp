@@ -14,7 +14,10 @@
 // patch sets' own switch test (rt_patch_on), off by default, and the generator writes them into every build, a
 // --no-test-hooks one included.
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
+
+#include "perfmon.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -73,6 +76,14 @@ int test_hooks_hide_ui_on(void);
 void test_time_init(void);      // time_of_day.c: XCX_TIME_OF_DAY*, plan line "time"
 void test_weather_init(void);   // weather.c, after rt_patches_init: XCX_WEATHER, plan line "weather"
 void test_world_probe_init(void);   // world_probe.c: the camera, the party leader, warp, jump, spots, turn
+void test_perf_init(void);          // perf_step.c: the perf stepper, plan lines "perf" and "perfstep"
+// perf_step.c, for the perf log (ui/menu.cpp perf_log_tick): each perflog line with its numbers; the stepped setting
+// ("XCX_...", NULL with no run on) for the line's tag; the stepper box's text (0 with no run on; out may be NULL); the
+// average, 99th percentile and worst of the newest frame times (how many there were)
+void rt_perf_step_sample(const char *line, const PerfStats *s, float p99);
+const char *rt_perf_step_setting(void);
+int rt_perf_step_status(char *out, size_t n);
+int rt_perf_step_frames(const PerfStats *s, int want, float *avg, float *p99, float *max);
 // world_probe.c, behind TEST_HOOKS_ON(): every draw's vertex c3 binding (vk_exec_draw.c, the camera)
 void world_probe_note_draw(uint64_t addr, uint64_t size, uint64_t frame);
 

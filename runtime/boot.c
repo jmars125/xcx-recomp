@@ -469,6 +469,7 @@ void rt_boot(void) {
         test_weather_init();
         test_time_init();
         test_world_probe_init();   // the camera, the party leader, warp, jump, spots, turn
+        test_perf_init();          // the perf stepper, plan lines "perf" and "perfstep"
     }
     voice_lang_init();
     cheats_start();
