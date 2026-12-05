@@ -18,6 +18,13 @@
 //   scenario=<n>                 the story's progress (16-bit value 1)
 //   flag:<bits>:<index>=<value>  bits 1, 2, 4, 8, 16 or 32; a mission's state is flag:2:<its index>
 //   accept=<mission id>          adds the mission (FLD_questlist row) to the accepted list unless it is there
+//   data:<hex offset>:u8|u16|u32=<value>   writes a field of the game data object (main+0x1DC1408, flag_store.h
+//                                GAME_DATA) itself, at that offset (below GAME_DATA_SIZE, a multiple of the width),
+//                                such as a character's level or a count the store does not hold; the value decimal
+//                                or 0x hex. data:<hex offset>:u8|=<value> (also u16|=, u32|=) sets those bits and
+//                                keeps the others. A plain write of memory: what reads the field later sees it,
+//                                nothing is told it changed. The 2.0.0 game only: on another build they are left
+//                                out (logged), as the object's address is that build's
 // xcx-db's tools/state_for.py writes such a file for a mission step, with each mission's index looked up.
 //
 // When: each time a save loads, once the store is quiet again, before the field reads it. A thread compares the store
@@ -40,16 +47,21 @@
 #include "host.h"
 #include "platform/platform.h"
 
+extern const char rt_game_name[];
+
 #define POLL_MS 20
 #define QUIET_LOOKS 2          // looks without a load before the file is applied
 #define TRACE_MAX 32
 #define MAX_SETTINGS (0x2000 + ACCEPTED_MAX + 16)   // every 2-bit value and a full accepted list (tools/state_log.py)
-#define DUMP_SIZE 0xB0000u
+#define DUMP_SIZE GAME_DATA_SIZE
 #define DUMP_MS 10000
 #define QUEST_MANAGER 0x1DFC440u   // main + this: the quest manager's pointer (main+0xd4020 reads it)
 #define QM_SIZE 0x10000u
 
-typedef struct { uint32_t bits, index, value; } Setting;   // bits 0: accept mission <value>
+#define DATA_BITS 100u   // Setting.bits for a data: line: this plus the width in bytes (plus DATA_OR for |=); index =
+#define DATA_OR 10u      // the offset
+
+typedef struct { uint32_t bits, index, value; } Setting;   // bits 0: accept mission <value>; above DATA_BITS: data:
 typedef struct { uint32_t bits, off, count; } Region;
 
 static const Region regions[] = FLAG_REGIONS;
@@ -76,6 +88,17 @@ static const Region *region_at(uint32_t off) {
 
 static uint32_t field_get(uint32_t word, uint32_t bits, uint32_t shift) {
     return bits == 32 ? word : (word >> shift) & ((1u << bits) - 1);
+}
+
+static int hex_digit(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+
+// A data: line's value: decimal, or hex after 0x; no sign. 0 when there is none.
+static int value_of(const char *s, uint64_t *v, char **end) {
+    int hex = s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
+    if (hex ? !hex_digit(s[2]) || (s[2] == '0' && (s[3] == 'x' || s[3] == 'X')) : !(s[0] >= '0' && s[0] <= '9'))
+        return 0;
+    *v = strtoull(hex ? s + 2 : s, end, hex ? 16 : 10);
+    return 1;
 }
 
 static int parse(const char *path) {
@@ -105,6 +128,37 @@ static int parse(const char *path) {
             st = (Setting){16, 1, (uint32_t)strtoul(p + 9, &end, 0)};
         } else if (!strncmp(p, "accept=", 7)) {
             st = (Setting){0, 0, (uint32_t)strtoul(p + 7, &end, 0)};
+        } else if (!strncmp(p, "data:", 5)) {   // data:<hex offset>:<type>[|]=<value>
+            if (strcmp(rt_game_name, "2.0.0")) {
+                rt_log("dev_state: %s:%d: data lines need the 2.0.0 game, left out: %s", path, line_no, p);
+                bad++;
+                continue;
+            }
+            char *t = NULL;
+            uint64_t off = hex_digit(p[5]) ? strtoull(p + 5, &t, 16) : ~0ull;
+            uint32_t w = 0, ored = 0;
+            end = NULL;
+            if (t && *t == ':') {
+                t++;
+                w = !strncmp(t, "u8", 2) ? 1 : !strncmp(t, "u16", 3) ? 2 : !strncmp(t, "u32", 3) ? 4 : 0;
+                char *eq = w ? t + (w == 1 ? 2 : 3) : NULL;
+                if (eq && eq[0] == '|' && eq[1] == '=') ored = 1, eq++;
+                uint64_t v = 0;
+                if (eq && *eq == '=' && value_of(eq + 1, &v, &end)) {
+                    if ((w < 4 && v >> (w * 8)) || v >> 32 || off >= DUMP_SIZE || DUMP_SIZE - off < w || off % w)
+                        end = NULL;
+                    else st = (Setting){DATA_BITS + (ored ? DATA_OR : 0) + w, (uint32_t)off, (uint32_t)v};
+                }
+            }
+            if (end && !*end) {
+                if (nsettings == MAX_SETTINGS) {
+                    rt_log("dev_state: %s: more than %d settings, the rest are left out", path, MAX_SETTINGS);
+                    break;
+                }
+                settings[nsettings++] = st;
+                continue;
+            }
+            end = NULL;
         } else if (!strncmp(p, "flag:", 5)) {
             st.bits = (uint32_t)strtoul(p + 5, &end, 0);
             if (*end == ':') st.index = (uint32_t)strtoul(end + 1, &end, 0);
@@ -172,6 +226,27 @@ static void apply(uint64_t store) {
         const Setting *st = &settings[i];
         if (!st->bits) {
             changed += accept(data, st->value);
+            continue;
+        }
+        if (st->bits > DATA_BITS) {   // data:<offset>:<type>[|]=<value>
+            uint32_t w = st->bits - DATA_BITS, was = 0, ored = w > DATA_OR;
+            if (ored) w -= DATA_OR;
+            uint64_t a = data + st->index;
+            if (!data || !plat_mem_read(a, &was, w) || !writable(a) || !writable(a + w - 1)) {
+                rt_log("dev_state: data %#x cannot be written", st->index);
+                continue;
+            }
+            // |= in one atomic step, so a bit the game sets meanwhile is kept, as the flag writes' compare-and-swap does
+            if (w == 1) was = ored ? __atomic_fetch_or((uint8_t *)(uintptr_t)a, (uint8_t)st->value, __ATOMIC_SEQ_CST)
+                                   : __atomic_exchange_n((uint8_t *)(uintptr_t)a, (uint8_t)st->value, __ATOMIC_SEQ_CST);
+            else if (w == 2)
+                was = ored ? __atomic_fetch_or((uint16_t *)(uintptr_t)a, (uint16_t)st->value, __ATOMIC_SEQ_CST)
+                           : __atomic_exchange_n((uint16_t *)(uintptr_t)a, (uint16_t)st->value, __ATOMIC_SEQ_CST);
+            else was = ored ? __atomic_fetch_or((uint32_t *)(uintptr_t)a, st->value, __ATOMIC_SEQ_CST)
+                            : __atomic_exchange_n((uint32_t *)(uintptr_t)a, st->value, __ATOMIC_SEQ_CST);
+            uint32_t v = ored ? was | st->value : st->value;
+            if (was != v) changed++;
+            rt_log("dev_state: data %#x (u%u) %u -> %u", st->index, w * 8, was, v);
             continue;
         }
         const Region *r = region_of(st->bits);

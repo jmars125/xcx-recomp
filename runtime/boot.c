@@ -419,6 +419,7 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     fflush(stdout);
     fflush(stderr);
     fs_save_flush();
+    if (TEST_HOOKS_ON()) save_meta_flush();   // XCX_SAVE_META: the dumps still being written
     vk_pipeline_save();   // no-op without the Vulkan back end
     prof_write();
     fflush(stderr);
@@ -469,6 +470,8 @@ void rt_boot(void) {
         test_weather_init();
         test_time_init();
         test_world_probe_init();   // the camera, the party leader, warp, jump, spots, turn
+        test_dev_grant_init();     // XCX_DEV_GRANT
+        test_save_meta_init();     // XCX_SAVE_META
     }
     voice_lang_init();
     cheats_start();

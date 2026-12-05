@@ -108,7 +108,7 @@ game's threads; the save commit only sets a flag.
 - dev_state only writes the values it is given and only adds to the accepted list: load a save that is no further
   along than the reporter's (fewer missions taken or done), or values the reporter's save has at 0 stay as the loaded
   save has them. Other flags (the 1, 4, 8, 16 and 32-bit arrays), levels, funds, the party and the position are read
-  out, not set back.
+  out, not set back by `--dev-state` (a hand-written `data:` line can set such a field: [testing.md](testing.md#game-state)).
 - Between full snapshots the state is the last one plus every change after it. A change line edited by hand goes
   unnoticed until the next full snapshot. A damaged full snapshot falls back to the one before it.
 - A muted value is seen at its last written value until the next summary, full snapshot, or minute of stillness.

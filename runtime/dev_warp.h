@@ -11,7 +11,14 @@ enum { DEV_WARP_NEAR = 1, DEV_WARP_MAP_JUMP = 2, DEV_WARP_FAST_TRAVEL = 3 };
 int dev_warp_request(uint32_t zone, const float p[3], float rot);   // a world position (|x|, |y|, |z| <= 1e5), facing
                                                                      // rot degrees (NAN: as now); zone 0: not given
 int dev_warp_request_skip(uint32_t skip_travel_id);      // the game's fast travel to a skip travel (jump) id, 1-65535
-int dev_warp_pending(void);                              // 1 while a request waits for the frame hook
+int dev_warp_pending(void);                              // 1 while a request waits for the frame hook, or a hold
+// Another part of the runtime changes the party's state itself (the dev grant's list and its ride, a map jump of the
+// game's): requests are refused and dev_warp_pending says 1 until dev_warp_release, so a plan's warp waits for it. 1
+// held; 0 a request is already waiting or being made; -1 XCX_DEV_WARP is set (its warp after the first load would meet
+// the move).
+int dev_warp_hold(void);
+void dev_warp_release(void);
+int dev_warp_held(void);   // 1 while held
 int dev_warp_cancel(void);                               // drops a request still waiting; 1 if one was dropped
 int dev_warp_last_move(void);                            // DEV_WARP_* the last request made; 0 until it is made
 int dev_warp_available(void);                            // 1 on the 2.0.0 game, the one build with the frame hook

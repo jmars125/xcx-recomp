@@ -43,6 +43,7 @@ void rt_load_menu_update(uint64_t menu);   // load_menu.c: the main menu's Data 
 int rt_load_menu_handler(Cpu *c);
 int rt_load_menu_label(Cpu *c);
 void rt_dev_warp_frame(Cpu *c);         // dev_warp.c: makes XCX_DEV_WARP's and requested warps, on the game thread
+void dev_grant_frame(Cpu *c);           // dev_grant.c: XCX_DEV_GRANT's grants, from rt_dev_warp_frame behind TEST_HOOKS_ON()
 int rt_render_job(Cpu *c);                 // render_lists.c: the render job and its command lists against the slot flip
 void rt_render_list_open(Cpu *c);
 void rt_render_list_close(Cpu *c);

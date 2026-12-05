@@ -6,6 +6,7 @@
 #define STORE_PTR 0x1F94DF8u     // main + this: [[[it] + 8]] is the flag store
 #define STORE_SIZE 0x7800u       // the 32-bit array's length is not known; 1024 values are kept to
 #define GAME_DATA 0x1DC1408u     // main + this: the game data object's pointer
+#define GAME_DATA_SIZE 0xB0000u  // the object's bytes that can be read (the page after them is not mapped)
 #define ACCEPTED 0x95728u        // game data + this: u16 mission ids in the order accepted, the mission log's list
 #define ACCEPTED_MAX 4000u
 #define ACCEPTED_COUNT 0x97668u  // game data + this: u32, the list's length

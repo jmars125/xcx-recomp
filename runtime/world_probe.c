@@ -257,6 +257,7 @@ static int wait_ready(const char *what) {
     rt_log("menu: test %s: NOT moved (the field was not ready after 60 s: %s)", what,
            !test_world_loaded() ? "not in the world"
            : JP.on              ? "a jump still landing"
+           : dev_warp_held()    ? "the dev grant still running"
            : dev_warp_pending() ? "a warp still waiting"
            : !present_since     ? "no party leader"
                                 : "the camera not near the leader");

@@ -73,6 +73,11 @@ int test_hooks_hide_ui_on(void);
 void test_time_init(void);      // time_of_day.c: XCX_TIME_OF_DAY*, plan line "time"
 void test_weather_init(void);   // weather.c, after rt_patches_init: XCX_WEATHER, plan line "weather"
 void test_world_probe_init(void);   // world_probe.c: the camera, the party leader, warp, jump, spots, turn
+void test_dev_grant_init(void);     // dev_grant.c: XCX_DEV_GRANT, a Skell, flight, items, named settings, ride
+void test_save_meta_init(void);     // save_meta.c: XCX_SAVE_META*, plan line "meta"
+// save_meta.c, behind TEST_HOOKS_ON() (fs_host.c, a save written): the next present dumps the game data object
+void save_meta_committed(void);
+void save_meta_flush(void);   // ... and at the run's end (boot.c), behind TEST_HOOKS_ON(): the dumps still queued
 // world_probe.c, behind TEST_HOOKS_ON(): every draw's vertex c3 binding (vk_exec_draw.c, the camera)
 void world_probe_note_draw(uint64_t addr, uint64_t size, uint64_t frame);
 

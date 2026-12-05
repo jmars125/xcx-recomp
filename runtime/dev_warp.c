@@ -49,6 +49,7 @@
 #include "dev_warp.h"
 #include "host.h"
 #include "platform/platform.h"
+#include "test_hooks.h"
 
 extern const char rt_game_name[];
 
@@ -89,6 +90,7 @@ static volatile int setting_on;  // XCX_DEV_WARP's thread runs: requests are ref
 enum { GO_SETTING = 1, GO_CLAIM = 2, GO_REQUEST = 4, GO_BUSY = 8 };
 static volatile int go;
 static volatile int last_move;   // DEV_WARP_* of the last request's move, 0 until the frame hook made it
+static volatile int held;        // dev_warp_hold: another move of the party's (the dev grant's ride) is under way
 static struct { int mode; uint32_t zone, skip; float target[3], rot; } req;   // a request's move (written under GO_CLAIM)
 
 static int available(void) { return !strcmp(rt_game_name, "2.0.0"); }
@@ -216,7 +218,9 @@ static int warp_position(Cpu *c, uint32_t z, const float to[3], int any_zone, fl
 }
 
 // Entry hook of the game's frame update. Everything the game's functions may change is put back for the update.
+// The dev grant (dev_grant.c, a test hook) runs its calls from here too.
 void rt_dev_warp_frame(Cpu *c) {
+    if (TEST_HOOKS_ON()) dev_grant_frame(c);
     int g = __atomic_load_n(&go, __ATOMIC_ACQUIRE), want = GO_REQUEST;
     if (!(g & GO_SETTING) &&
         !(g == GO_REQUEST && __atomic_compare_exchange_n(&go, &want, GO_BUSY, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)))
@@ -338,8 +342,14 @@ static int request(int m, uint32_t z, uint32_t skip, const float p[3], float rot
         return 0;
     }
     int free_slot = 0;
-    if (!__atomic_compare_exchange_n(&go, &free_slot, GO_CLAIM, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    if (!__atomic_compare_exchange_n(&go, &free_slot, GO_CLAIM, 0, __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE)) {
         rt_log("dev_warp: another warp is waiting, refused");
+        return 0;
+    }
+    // claim, then look at the hold; dev_warp_hold sets the hold, then looks at the claim: one of the two sees the other
+    if (__atomic_load_n(&held, __ATOMIC_SEQ_CST)) {
+        __atomic_store_n(&go, 0, __ATOMIC_RELEASE);
+        rt_log("dev_warp: another move of the party (the dev grant's ride) is under way, refused");
         return 0;
     }
     req.mode = m, req.zone = z, req.skip = skip, req.rot = rot;
@@ -363,7 +373,21 @@ int dev_warp_request(uint32_t z, const float p[3], float rot) {
 
 int dev_warp_request_skip(uint32_t skip) { return skip && skip <= 0xFFFF && request(MODE_SKIP, 0, skip, NULL, 0.0f); }
 
-int dev_warp_pending(void) { return (__atomic_load_n(&go, __ATOMIC_ACQUIRE) & (GO_CLAIM | GO_REQUEST | GO_BUSY)) != 0; }
+static int move_waiting(void) { return (__atomic_load_n(&go, __ATOMIC_SEQ_CST) & (GO_CLAIM | GO_REQUEST | GO_BUSY)) != 0; }
+
+int dev_warp_pending(void) { return move_waiting() || __atomic_load_n(&held, __ATOMIC_ACQUIRE); }
+
+int dev_warp_hold(void) {
+    if (setting_on) return -1;
+    __atomic_store_n(&held, 1, __ATOMIC_SEQ_CST);
+    if (!move_waiting()) return 1;
+    __atomic_store_n(&held, 0, __ATOMIC_RELEASE);
+    return 0;
+}
+
+void dev_warp_release(void) { __atomic_store_n(&held, 0, __ATOMIC_RELEASE); }
+
+int dev_warp_held(void) { return __atomic_load_n(&held, __ATOMIC_ACQUIRE); }
 
 int dev_warp_cancel(void) {
     int waiting = GO_REQUEST;
