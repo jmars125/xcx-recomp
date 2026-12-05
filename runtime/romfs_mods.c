@@ -653,6 +653,9 @@ static uint32_t world_loads;    // world files loaded after a title file: one pe
 int romfs_mods_at_title(void) { return __atomic_load_n(&at_title, __ATOMIC_RELAXED); }
 uint32_t romfs_mods_world_loads(void) { return __atomic_load_n(&world_loads, __ATOMIC_RELAXED); }
 
+static int (*claim_also)(const char *key);
+void romfs_mods_claim_also(int (*claims)(const char *key)) { __atomic_store_n(&claim_also, claims, __ATOMIC_RELEASE); }
+
 uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
     maybe_reload();
     // One entry, then the empty string that ends the list. Thread-local: the archive walks it right away on this thread.
@@ -684,7 +687,15 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
         const char *mount = romfs_mount_name();
         if (!lookup(one, host, sizeof host, mount && *mount ? mount : NULL)) return list;
     } else if (!lookup(one, NULL, 0, NULL)) {
-        return list;
+        int (*also)(const char *) = __atomic_load_n(&claim_also, __ATOMIC_ACQUIRE);   // romfs_mods_claim_also
+        if (!also || !also(one)) return list;
+        // claimed each time its panel opens: logged a few times on a count of its own, so a long session keeps the
+        // mods' own claim lines
+        static uint32_t also_logs;
+        if (__atomic_fetch_add(&also_logs, 1, __ATOMIC_RELAXED) < 6)
+            rt_log("romfs mods: %s served for mod regions", one);
+        one[strlen(one) + 1] = 0;
+        return (uint64_t)(uintptr_t)one;
     }
     one[strlen(one) + 1] = 0;
     if (__atomic_fetch_add(&claim_logs, 1, __ATOMIC_RELAXED) < 64) rt_log("romfs mods: %s from a mod", one);
