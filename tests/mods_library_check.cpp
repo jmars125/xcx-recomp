@@ -45,6 +45,10 @@ __attribute__((weak)) int romfs_mods_auto_merge(void) { return 0; }
 __attribute__((weak)) void romfs_mods_set_auto_merge(int) {}
 __attribute__((weak)) int romfs_game_in_world(void) { return 0; }
 __attribute__((weak)) void modlib_reread_enabled(void) {}
+// runtime/map_overlay.c's Mods tab lines: no map pieces in this test
+__attribute__((weak)) int map_overlay_state(void) { return 0; }
+__attribute__((weak)) int map_overlay_line(int, char *, size_t, int *) { return 0; }
+__attribute__((weak)) int map_overlay_changed(void) { return 0; }
 __attribute__((weak)) int rt_restart_game(void) { return 0; }
 __attribute__((weak)) int rt_restart_started(void) { return 0; }
 __attribute__((weak)) int bdat_merge_mod_lines(const char *, int, char (*)[320], int *, int) { return 0; }

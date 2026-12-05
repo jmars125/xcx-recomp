@@ -29,6 +29,7 @@
 #include "cfg.h"
 #include "fs.h"
 #include "host.h"
+#include "map_overlay.h"
 #include "platform/platform.h"
 
 #define LIST_CAP 4096          // bytes of romfs-enabled.txt
@@ -671,6 +672,13 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
     } else if (!strcmp(one, "gimmick/world_info.bin") || !strncmp(one, "map/mapcoli/", 12)) {
         __atomic_store_n(&in_world, 1, __ATOMIC_RELAXED);
         if (__atomic_exchange_n(&at_title, 0, __ATOMIC_RELAXED)) __atomic_add_fetch(&world_loads, 1, __ATOMIC_RELAXED);
+    }
+    // The world map's files, when an enabled mod has map pieces: served by runtime/map_overlay.c (map_overlay_claims),
+    // ahead of any mod's whole copy, a higher mod's too: a whole header can't be combined with pieces, and the pieces of
+    // every enabled mod (that one's included) are what the served file is built from
+    if (map_overlay_claims(one)) {
+        one[strlen(one) + 1] = 0;
+        return (uint64_t)(uintptr_t)one;
     }
     if (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED)) return list;
     if (is_table(one)) {
