@@ -76,6 +76,20 @@ void test_world_probe_init(void);   // world_probe.c: the camera, the party lead
 // world_probe.c, behind TEST_HOOKS_ON(): every draw's vertex c3 binding (vk_exec_draw.c, the camera)
 void world_probe_note_draw(uint64_t addr, uint64_t size, uint64_t frame);
 
+// What a draw is (test_draw.c): XCX_DRAW_HIDE, XCX_DRAW_CALLERS and the plan line framedump (the frame dump's captures
+// on demand, vk_dump.c). test_draw_init reads the keys at start-up and sets the flags; each site tests TEST_HOOKS_ON()
+// and then its flag.
+extern int g_test_draw_hide;      // XCX_DRAW_HIDE has hashes
+extern int g_test_draw_callers;   // XCX_DRAW_CALLERS: 1 instanced draws, 2 every draw
+void test_draw_init(void);
+// vk_exec_draw.c prepare_draw, per replayed draw: 1 when the draw's vertex or fragment shader (GfxShader, gfx.h) or its
+// program's guest code (prog_t, nvn_obj.h) has a hash XCX_DRAW_HIDE names: the draw is skipped.
+struct GfxShader;
+int test_draw_hidden(const struct GfxShader *vs, const struct GfxShader *fs, const void *prog);
+// nvn_api_cmd.c draw_caller, per recorded draw the mode tallies: the game's return address and the two above it on the
+// frame-pointer chain (0 where the chain ends), the vertex or index count, the instances (-1 for an indirect draw).
+void test_draw_caller(const uint64_t lr[3], int32_t count, int32_t inst);
+
 // A picture of the presented frame a hook asks for (a saved spot's): boot.c rt_frame_presented writes it, without the
 // menu's overlay.
 void test_hooks_shot(const char *path);

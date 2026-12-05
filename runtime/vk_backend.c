@@ -30,6 +30,7 @@
 #include "vk_exec.h"
 #include "vk_dlss.h"
 #include "platform/platform.h"
+#include "test_hooks.h"
 
 #define WEAK __attribute__((weak))
 
@@ -120,6 +121,7 @@ static void present_image(const tex_t *t, const int crop[4], uint64_t at_ns, uin
     vk_mvsurvey_frame();
     vk_mvprev_frame();
     vk_mem_census(frame);
+    if (TEST_HOOKS_ON() && vk_dump_hotkey) vk_dump_poll(frame);   // XCX_DUMP_HOTKEY: a capture on demand (vk_dump.c)
     if (vk_dump_armed) vk_dump_present(frame);
     __atomic_store_n(&gfx_counters.validation_errors, (uint64_t)vk_validation_errors_total(), __ATOMIC_RELAXED);
     const VkTexImage *img = vk_texture_get(t);

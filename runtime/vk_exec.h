@@ -170,8 +170,22 @@ void vk_exec_frame_log(const tex_t *presented, uint64_t frame);
 // textures, samplers) and images.txt (per image value statistics). The hooks run only when vk_dump_armed is set.
 extern int vk_dump_armed;
 void vk_dump_init(void);                 // reads the environment; vk_exec_record's first call
+// Captures on demand (test hook, XCX_DUMP_HOTKEY=1): vk_dump_poll, every present behind TEST_HOOKS_ON() (vk_backend.c
+// present_image), starts a capture when Ctrl+F12 went down or a plan asked; vk_dump_capture_request asks (0: the run is
+// not in that mode).
+extern int vk_dump_hotkey;   // XCX_DUMP_HOTKEY: set once by vk_dump_init (the first record), before the first present
+void vk_dump_poll(uint64_t frame);
+int vk_dump_capture_request(void);
+// The FNV-1a hash of a shader's SPIR-V, as passes.txt prints it (XCX_DRAW_HIDE matches it, test_draw.c).
+uint64_t vk_dump_spirv_hash(const GfxShader *s);
 void vk_dump_pass_end(VkExec *ex);       // after vkCmdEndRendering
-void vk_dump_draw(VkExec *ex, const VkPipeState *s, VkPipeline p, const VkPipeInfo *info);   // after a draw's binds
+// After a draw's binds: count its vertex or index count, inst its instances (0 for an indirect draw), ind an indirect
+// draw's argument address (else 0).
+void vk_dump_draw(VkExec *ex, const VkPipeState *s, VkPipeline p, const VkPipeInfo *info, uint32_t count, uint32_t inst,
+                  uint64_t ind);
+// The FNV-1a hash and length of a program's guest code for one NVN stage (vk_exec_draw.c), the hash the Effects rows
+// match draws by: it stays when our shader translation changes. 0 when the program has no such stage.
+int vk_exec_guest_hash(const prog_t *p, int nvn_stage, uint64_t *h, uint32_t *len);
 // vk_ao.c (XCX_AO): the Ambient occlusion row. Pass begins (the scene depth), the game's occlusion draws (kind 1 the
 // occlusion with its projection, 2 and 3 its blurs; 1 = skip the draw), the lighting's descriptor for the game's
 // occlusion target while Strong ran (vk_ao_swap_image), per present.

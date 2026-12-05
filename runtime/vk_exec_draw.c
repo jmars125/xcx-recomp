@@ -2002,6 +2002,14 @@ static uint64_t guest_fnv(const uint8_t *p, uint32_t n) {
     return h;
 }
 
+int vk_exec_guest_hash(const prog_t *p, int nvn_stage, uint64_t *h, uint32_t *len) {
+    const uint8_t *ctl, *code;
+    *h = 0, *len = 0;
+    if (!p || !find_stage(p, nvn_stage, &ctl, &code, len)) return 0;
+    *h = guest_fnv(code, *len);
+    return 1;
+}
+
 // The game's draws the Effects rows look for, recognised by the FNV-1a hash of each program's guest shader code (2.0.0),
 // not of our translation, which changes with the translator. One table and one memo for all of them, so a program is
 // hashed once, whichever row asks first. A miss (another game version) only leaves the game's own draw.
@@ -2223,7 +2231,9 @@ static int light_copy(VkExec *ex, float scale, VkDescriptorBufferInfo *out) {
 }
 
 // Pass, shaders, pipeline, fixed state and resources for a draw. 0: the draw is skipped.
-static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
+// inst and ind only go to the frame dump: the draw's instance count (direct draws), and an indirect draw's argument
+// address (0 for a direct draw).
+static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart, uint32_t inst, uint64_t ind) {
     if (ex->render_disabled) return 0;
     cb_res(ex);
     dummies_init();
@@ -2274,9 +2284,12 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
     }
     if (!vs || (has_fs && !fs)) return 0;
     if (has_fs && rain_droplets_hidden(ex)) return 0;   // the camera rain droplets, when the setting hides them
-    if (TEST_HOOKS_ON() && __atomic_load_n(&g_test_hide_ui, __ATOMIC_RELAXED) && ex->color[0].tex &&
-        test_hooks_ui_hidden(ex->color[0].tex->mem) && hide_ui_skips(ex))
-        return 0;   // XCX_HIDE_UI
+    if (TEST_HOOKS_ON()) {   // one test for both
+        if (g_test_draw_hide && test_draw_hidden(vs, has_fs ? fs : NULL, ex->prog)) return 0;   // XCX_DRAW_HIDE
+        if (__atomic_load_n(&g_test_hide_ui, __ATOMIC_RELAXED) && ex->color[0].tex &&
+            test_hooks_ui_hidden(ex->color[0].tex->mem) && hide_ui_skips(ex))
+            return 0;   // XCX_HIDE_UI
+    }
     int fx_ovr = 0;   // the Effects rows: a c3 copy bound for this draw (Bloom's, the lighting's floor)
     VkDescriptorBufferInfo fx_info = {0};
     if (has_fs) {
@@ -2401,7 +2414,7 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
     if ((fbl & ex->fb_dirty) || fb_war) feedback_barrier(ex);
     feedback_written(ex, &s, fb_reads);
     bind_vertex_buffers(ex);
-    if (vk_dump_armed) vk_dump_draw(ex, &s, p, info);
+    if (vk_dump_armed) vk_dump_draw(ex, &s, p, info, (uint32_t)count, inst, ind);
     if (vk_hdr_track) vk_hdr_draw(ex, info);
     vk_exec_oq_draw(ex);
     return 1;
@@ -3307,9 +3320,10 @@ static void bind_index(VkExec *ex, const void *data, uint64_t bytes, VkIndexType
 
 static void op_draw(VkExec *ex, const p_draw *d) {
     c0_binst = (uint32_t)d->base_instance;
-    if (d->count <= 0 || !prepare_draw(ex, d->prim, d->count, 0)) return;
+    uint32_t inst = d->instances > 0 ? (uint32_t)d->instances : 1;
+    if (d->count <= 0 || !prepare_draw(ex, d->prim, d->count, 0, inst, 0)) return;
     vk_exec_frame.draws++;
-    uint32_t inst = d->instances > 0 ? (uint32_t)d->instances : 1, first = (uint32_t)d->first, n = (uint32_t)d->count;
+    uint32_t first = (uint32_t)d->first, n = (uint32_t)d->count;
     if (d->prim == NVN_DRAW_PRIMITIVE_QUADS && n >= 4) {   // quads become two triangles each
         uint32_t q = n / 4;
         uint32_t *ix = malloc(sizeof *ix * 6 * q);
@@ -3359,7 +3373,8 @@ static void op_draw_idx(VkExec *ex, const p_draw_idx *d) {
     static const uint32_t isize[3] = {1, 2, 4};
     if (d->itype < 0 || d->itype > 2) return warn_once(W_INDEX, "index type %d is unknown: draw skipped", d->itype);
     int restart = restart_for(ex, d->prim, d->itype);
-    if (d->count <= 0 || !prepare_draw(ex, d->prim, d->count, restart)) return;
+    uint32_t inst = d->instances > 0 ? (uint32_t)d->instances : 1;
+    if (d->count <= 0 || !prepare_draw(ex, d->prim, d->count, restart, inst, 0)) return;
     vk_exec_frame.draws++;
     uint64_t bytes = (uint64_t)d->count * isize[d->itype];
     VkMemSpan sp;
@@ -3384,8 +3399,7 @@ static void op_draw_idx(VkExec *ex, const p_draw_idx *d) {
         }
         bind_index(ex, ix, sizeof *ix * 6 * q, VK_INDEX_TYPE_UINT32);
         free(ix);
-        vkCmdDrawIndexed(ex->cb, 6 * q, d->instances > 0 ? (uint32_t)d->instances : 1, 0, d->base_vertex,
-                         (uint32_t)d->base_instance);
+        vkCmdDrawIndexed(ex->cb, 6 * q, inst, 0, d->base_vertex, (uint32_t)d->base_instance);
         ex->recorded++;
         return;
     }
@@ -3410,8 +3424,7 @@ static void op_draw_idx(VkExec *ex, const p_draw_idx *d) {
         vk_mem_count(sp.cls, VK_MUSE_IB, bytes);
         VK_MEM_BOUND(sp);
     }
-    vkCmdDrawIndexed(ex->cb, (uint32_t)d->count, d->instances > 0 ? (uint32_t)d->instances : 1, 0, d->base_vertex,
-                     (uint32_t)d->base_instance);
+    vkCmdDrawIndexed(ex->cb, (uint32_t)d->count, inst, 0, d->base_vertex, (uint32_t)d->base_instance);
     ex->recorded++;
     if (d->itype != NVN_INDEX_TYPE_UNSIGNED_BYTE) mvobj_draw(ex, d, sp.buffer, sp.offset);
 }
@@ -3428,7 +3441,7 @@ static void op_draw_idx_ind(VkExec *ex, const p_draw_idx_ind *d) {
         return warn_once(W_INDIRECT, "indirect draw arguments at %#llx are not backed or not aligned: draws skipped", (unsigned long long)d->ind);
     if (!vk_mem_resolve(d->ibuf, 1, &ib) || ib.offset % (d->itype == NVN_INDEX_TYPE_UNSIGNED_SHORT ? 2 : 4))
         return warn_once(W_INDEX, "index buffer %#llx is not backed or not aligned: indirect draws skipped", (unsigned long long)d->ibuf);
-    if (!prepare_draw(ex, d->prim, 0x7fffffff, restart_for(ex, d->prim, d->itype))) return;
+    if (!prepare_draw(ex, d->prim, 0x7fffffff, restart_for(ex, d->prim, d->itype), 0, d->ind)) return;
     vk_exec_frame.draws++;
     VK_MEM_USE(ip);
     VK_MEM_USE(ib);

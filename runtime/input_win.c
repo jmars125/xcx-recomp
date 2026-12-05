@@ -195,6 +195,11 @@ int input_flight_key(void) {
     return w && w == GetForegroundWindow() && key_down(VK_F8);
 }
 
+int input_dump_key(void) {
+    HWND w = gfx_window_handle();
+    return w && w == GetForegroundWindow() && key_down(VK_CONTROL) && key_down(VK_F12);
+}
+
 // ---- input_wsys.h
 int ikb_foreground(void) {
     HWND w = gfx_window_handle();
