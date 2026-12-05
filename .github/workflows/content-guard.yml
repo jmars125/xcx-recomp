@@ -14,10 +14,11 @@ jobs:
           python-version: "3.12"
       - run: python tools/check_content.py
       # Day length's clock arithmetic on a simulated game clock (runtime/day_length.h through tests/day_length_check.c),
-      # Battle music's rule on a simulated battle director and music manager (tests/battle_music_check.c)
+      # Battle music's rule on a simulated battle director and music manager (tests/battle_music_check.c),
+      # the Enemy Index filter list grown by mod region checkboxes (runtime/region_book.h through tests/region_book_check.c)
       # and every settings description in every menu language fitting the menu's description pane. The runner's clang;
       # a skip for want of it fails (it would be a pass that tested nothing). No game files.
-      - name: Day length, battle music and menu text tests
+      - name: Day length, battle music, Enemy Index and menu text tests
         env:
           XCX_CLANG: clang
           XCX_REQUIRE_CLANG: "1"
@@ -25,6 +26,7 @@ jobs:
           clang --version
           python tests/day_length_test.py -v
           python tests/battle_music_test.py -v
+          python tests/region_book_test.py -v
           python tests/menu_text_test.py -v
           python tests/cfg_rows_test.py -v
           python tests/release_tools_test.py -v

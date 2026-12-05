@@ -116,7 +116,8 @@ class HookSites(unittest.TestCase):
             def __init__(self, *offsets):
                 self.sites = {'main': {o: None for o in offsets}}
         for off in (regions.SITE, regions.SEG_INIT, sorted(regions.SLOT_SITES)[0], sorted(regions.LOOP_SKIPS)[0],
-                    sorted(regions.INTEL_COUNT_STORES)[0], regions.INTEL_FILL_CALL):
+                    sorted(regions.INTEL_COUNT_STORES)[0], regions.INTEL_FILL_CALL, regions.BOOK_LIST, regions.BOOK_MATCH,
+                    regions.BOOK_ZONE, regions.BOOK_LABEL):
             with self.assertRaises(ValueError, msg=hex(off)):
                 regions.validate_patches(Table(off))
         regions.validate_patches(Table(0x100))   # elsewhere: fine

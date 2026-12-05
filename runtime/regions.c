@@ -17,6 +17,7 @@
 // it is used, else the answer stays "none". The base game has no table by that name, so without such a mod nothing
 // changes. XCX_REGION_TABLES=0 turns the lookup off.
 #include "regions.h"
+#include "region_book.h"
 #include "cfg.h"
 #include "host.h"
 #include <stdio.h>
@@ -133,23 +134,36 @@ static uint32_t region_slot_of(uint32_t id) {
     return id < 256 && far_vslot[id] ? far_vslot[id] : id;
 }
 
+// Region id (not slot number) -> whether it is a mod region: its slot got a mod hex table at the world load. An id of
+// 24 or more without a far slot is none, even where region_slot_of hands it back and a far region's slot has that
+// number.
+static int is_mod_region(uint32_t id) {
+    return id < REGION_SLOTS ? is_mod(id) : id < 256 && far_vslot[id] && is_mod(far_vslot[id]);
+}
+
 static int table_exists(Cpu *c, const char *base, uint32_t id) {
     char name[40];
     snprintf(name, sizeof name, "%s%u", base, id);
     return rt_call(c, TABLE_BY_HASH, 1, (uint64_t)name_hash(name)) != 0;
 }
 
-// Which far regions exist: decided once a boot, where the guest state is whole, so the game's table lookup can run
-// (the loaded data doesn't change): at the entry of the manager's maker (main+0x3fcb0c, region_seg_create) and of its
-// init (region_far_setup). Only once the game's data is loaded (FLD_FieldNameList is found). The hooks inside functions
-// only read what this decided; they never call into the game.
-static void far_setup(Cpu *c) {
+static int tables_off(void) {   // XCX_REGION_TABLES=0: no table lookups at all
     static int off = -1;
     if (off < 0) {
         const char *v = cfg_get("XCX_REGION_TABLES");
         off = v && !strcmp(v, "0");
     }
-    if (off) {   // switched off: decided at once, without a call into the game
+    return off;
+}
+
+// Which far regions exist: decided once a boot, where the guest state is whole, so the game's table lookup can run
+// (the loaded data doesn't change): at the entry of the manager's maker (main+0x3fcb0c, region_seg_create) and of its
+// init (region_far_setup). Only once the game's data is loaded (FLD_FieldNameList is found). The hooks after that go by
+// what this decided, and with no mod region they return at once. Those that need one of a mod region's tables call the
+// game's lookup: the call hooks at the call they stand in for, and the Enemy Index filter's after hooks through
+// call_inside, which keeps every guest register.
+static void far_setup(Cpu *c) {
+    if (tables_off()) {   // switched off: decided at once, without a call into the game
         far_ready = 1;
         return;
     }
@@ -1198,5 +1212,112 @@ int region_mi_row(Cpu *c) {
         if (!logged) { logged = 1; rt_log("regions: Region Intel (Map tab): mod region %u in row %u", region_id(region), row); }
     }
     c->x[0] = 1;
+    return 1;
+}
+
+// ---- Enemy Index filter ----
+// The Enemy Index's filter (X, then the funnel) has a "Region Found" section of six checkboxes: the five continents and
+// Other, which matches any zone that isn't a continent, so a mod region's enemies list under Other. Each mod region (one
+// whose slot got a mod hex table at the world load, is_mod_region, as for the panels) that has a BTL_EnBookZone
+// row of its own (ZoneID = the region; not 0, not a continent, not 20) gets a checkbox labeled with the region's name
+// (FLD_FieldNameList, as the enemy's info line "Region Found"), before Other, and Other no longer takes its enemies. A
+// zone with a BTL_EnBookZone row but no hexagons is not a mod region and stays under Other, so without mod regions the
+// filter is the game's. How the screen is built is in runtime/region_book.h. The game keeps the checks by position in
+// main+0x2723218, so they stay in place as long as the mod set does; whether that block stays out of the save has not
+// been traced. Decided once a boot, when the filter first opens (after a world load, so far_setup has run).
+#define BOOK_CELL (MAIN_BASE + 0x3ddbcc)       // x0 = table, x1 = column name, w2 = row id -> the cell
+#define BOOK_ZONE_NAME (MAIN_BASE + 0x17a8a15) // the game's own "ZoneID" column name string
+#define BOOK_ENEMIES 0x70                      // the book's enemy table, whose ZoneID the matcher reads
+#define BOOK_ENEMY_ROW 0x68                    // the matcher's frame: the enemy's row id
+#define BOOK_SET_STRING (MAIN_BASE + 0x55f548) // x0 = layout, x1 = node name, x2 = string: the node's text
+
+static int book_ready;
+static uint8_t book_zone[256];                 // 1: the zone has a checkbox of its own (only once the list is grown)
+static uint8_t *book_list;                     // the grown list (guest-visible), 0: the game's list stays
+static volatile int book_label_logged;
+
+// A guest call from inside a game function (after hooks): every guest register is kept, and the callee's frames go
+// well below the function's own (sp = its real stack pointer, which the hook passes).
+static uint64_t call_inside(Cpu *c, uint64_t sp, uint64_t fn, int n, uint64_t a0, uint64_t a1, uint64_t a2) {
+    uint64_t x[32], keep_sp = c->sp, nzcv = c->nzcv;
+    __uint128_t v[32];
+    memcpy(x, c->x, sizeof x);
+    memcpy(v, c->v, sizeof v);
+    c->sp = (sp - 0x400) & ~15ull;
+    uint64_t r = rt_call(c, fn, n, a0, a1, a2);
+    memcpy(c->x, x, sizeof x);
+    memcpy(c->v, v, sizeof v);
+    c->sp = keep_sp;
+    c->nzcv = nzcv;
+    return r;
+}
+
+static void book_setup(Cpu *c, uint64_t sp, uint64_t list) {
+    if (!far_ready) return;   // no world loaded yet (the filter opens in the field): asked again at the next open
+    book_ready = 1;
+    if (!mod_regions || tables_off() || !list) return;   // no mod region: no call into the game
+    uint64_t t = call_inside(c, sp, TABLE_BY_HASH, 1, (uint64_t)name_hash("BTL_EnBookZone"), 0, 0);
+    if (!t) {
+        rt_log("regions: Enemy Index filter: no BTL_EnBookZone table; the filter stays the game's");
+        return;
+    }
+    uint8_t want[256] = {0}, ids[256];
+    uint32_t rows = LD32(t + 0xc), first = LD32(t + 0x10);   // as the game's cell read finds them
+    for (uint32_t r = 0; r < rows; r++) {
+        uint32_t zone = (uint32_t)call_inside(c, sp, BOOK_CELL, 3, t, BOOK_ZONE_NAME, (uint64_t)(first + r)) & 0xffff;
+        if (book_zone_ok(zone) && is_mod_region(zone)) want[zone] = 1;
+    }
+    int n = 0;
+    for (int z = 0; z < 256; z++)
+        if (want[z]) ids[n++] = (uint8_t)z;
+    if (!n) return;
+    size_t size = book_size((const uint8_t *)(uintptr_t)list), room = size + (size_t)n * BOOK_REC;
+    if (!size) {
+        rt_log("regions: Enemy Index filter: %d mod region(s) with BTL_EnBookZone rows, but the game's list has no end "
+               "record; the filter stays the game's", n);
+        return;
+    }
+    uint8_t *out = mem_kernel_alloc(room, 16);   // never 0: an exhausted kernel region is fatal
+    if (!book_grow((const uint8_t *)(uintptr_t)list, ids, n, out, room)) {
+        mem_kernel_free(out, room);
+        rt_log("regions: Enemy Index filter: %d mod region(s) with BTL_EnBookZone rows, but the game's list has no "
+               "Region Found section to add them to", n);
+        return;
+    }
+    book_list = out;
+    for (int i = 0; i < n; i++) book_zone[ids[i]] = 1;
+    rt_log("regions: Enemy Index filter: %d mod region checkbox(es) in Region Found", n);
+}
+
+uint64_t region_book_list(Cpu *c, uint64_t sp, uint64_t list) {
+    if (!book_ready) book_setup(c, sp, list);
+    return book_list ? (uint64_t)(uintptr_t)book_list : list;
+}
+
+uint64_t region_book_match(Cpu *c, uint64_t sp, uint64_t book, uint64_t code, uint64_t matched) {
+    int region = book_code_region(code);
+    if (region < 0 || !book_zone[region] || !book) return matched;
+    uint64_t enemies = LD64(book + BOOK_ENEMIES);
+    if (!enemies) return matched;
+    uint32_t zone = (uint32_t)call_inside(c, sp, BOOK_CELL, 3, enemies, BOOK_ZONE_NAME, LD32(sp + BOOK_ENEMY_ROW)) & 0xff;
+    return zone == (uint32_t)region ? 1 : matched;
+}
+
+uint64_t region_book_other_zone(uint64_t code, uint64_t zone) {
+    return code == BOOK_OTHER && book_zone[zone & 0xff] ? 2 : zone;   // 2 (Primordia): in the continents, so not Other
+}
+
+int region_book_label(Cpu *c) {
+    int region = c->x[2] ? book_label_region(LD64(c->x[2] + 8)) : -1;
+    if (region < 0 || !book_zone[region]) return 0;
+    uint64_t layout = c->x[0], node = c->x[1], sp = c->sp;
+    c->sp = (sp - 0x40) & ~15ull;                  // room for the name string
+    uint64_t str = c->sp;
+    c->x[8] = str;
+    rt_call(c, RW_NAME, 1, (uint64_t)region);
+    rt_call(c, BOOK_SET_STRING, 3, layout, node, str);
+    rt_call(c, RW_FREE_STR, 1, str);
+    c->sp = sp;
+    if (!book_label_logged) { book_label_logged = 1; rt_log("regions: Enemy Index filter: checkbox for region %d", region); }
     return 1;
 }
