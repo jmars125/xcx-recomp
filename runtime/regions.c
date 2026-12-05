@@ -139,10 +139,13 @@ static int table_exists(Cpu *c, const char *base, uint32_t id) {
     return rt_call(c, TABLE_BY_HASH, 1, (uint64_t)name_hash(name)) != 0;
 }
 
+static void sets_setup(Cpu *c);
+
 // Which far regions exist: decided once a boot, where the guest state is whole, so the game's table lookup can run
-// (the loaded data doesn't change): at the entry of the manager's maker (main+0x3fcb0c, region_seg_create) and of its
-// init (region_far_setup). Only once the game's data is loaded (FLD_FieldNameList is found). The hooks inside functions
-// only read what this decided; they never call into the game.
+// (the loaded data doesn't change): at the entry of the manager's maker (main+0x3fcb0c, region_seg_create), of its init
+// (region_far_setup) or of the field object manager's region change (region_sets_ready), whichever comes first.
+// Only once the game's data is loaded (FLD_FieldNameList is found). The hooks inside functions only read what this
+// decided; they never call into the game.
 static void far_setup(Cpu *c) {
     static int off = -1;
     if (off < 0) {
@@ -165,6 +168,7 @@ static void far_setup(Cpu *c) {
         vslot_far[slot] = (uint8_t)id;
     }
     if (far_count) rt_log("regions: %u far region(s), slots %u..%u", far_count, EXT_FIRST, EXT_FIRST + far_count - 1);
+    sets_setup(c);
 }
 
 // The game's table lookups clobber guest registers, and these run at a function's entry with its arguments live.
@@ -186,6 +190,11 @@ static void names_saved(Cpu *c) {
 }
 
 void region_seg_create(Cpu *c) {
+    if (!far_ready) far_setup_saved(c);
+}
+
+// The field object manager can change its region before the segment manager is made.
+void region_sets_ready(Cpu *c) {
     if (!far_ready) far_setup_saved(c);
 }
 
@@ -287,6 +296,21 @@ static uint32_t bdat_cell(uint64_t t, uint32_t r, uint32_t col) {
     uint32_t s = size[LD8(t + LD32(t + 24) + 3 * col) % 14];
     uint64_t p = t + LD32(t + 32) + (uint64_t)r * LD32(t + 36) + off;
     return s == 1 ? LD8(p) : s == 2 ? LD16(p) : LD32(p);
+}
+
+// The mod regions' sets (runtime/region_sets.c): FLD_RegionSet<id>, one row, the set's number in column 1 (an integer).
+static void sets_setup(Cpu *c) {
+    for (uint32_t id = 1; id < 256; id++) {
+        if (id < REGION_SLOTS ? !(own_regions >> id & 1) : !far_vslot[id]) continue;
+        char name[40];
+        snprintf(name, sizeof name, "FLD_RegionSet%u", id);
+        uint64_t t = rt_call(c, TABLE_BY_HASH, 1, (uint64_t)name_hash(name));
+        if (!t) continue;
+        uint32_t type = LD32(t + 8) > 1 && LD32(t + 12) ? LD8(t + LD32(t + 24) + 3) : 0;
+        if (type >= 1 && type <= 6) region_set_add(id, bdat_cell(t, 0, 1));
+        else rt_log("regions: %s has no row or no integer in column 1: not used", name);
+    }
+    region_sets_publish();
 }
 
 // ---- Probe reveals across regions ----

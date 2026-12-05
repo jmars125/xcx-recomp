@@ -17,9 +17,10 @@ code paths with its own data.
   that group in every enemy's info; prefer 23 or a far region. The code takes a `SEG_TerminalZone<id>` for any id below
   24 the game has no hexagon table for (0, 1, 8, 9, 11, 12 and 17-23), but only 20 and 23 have been tried; what
   hexagons on the others do is unknown.
-- **24 to 255 ("far regions")**: ids past the game's list. Each gets a segment slot of its own past the game's 24, so
-  every far region has its own hexagons, survey rate and survey rewards. The game's code treats a region past 24 as
-  "not a field"; for a far region it counts as one, so its wrecks, enemies and collection points spawn.
+- **24 to 255 ("far regions")**, apart from 80, 90 and 100, which the game's own field object rows use: ids past the
+  game's list. Each gets a segment slot of its own past the game's 24, so every far region has its own hexagons, survey
+  rate and survey rewards. The game's code treats a region past 24 as "not a field"; for a far region it counts as one,
+  so its wrecks and enemies spawn. Collection points need a region set (below).
 
 ## What the game must find
 
@@ -45,11 +46,34 @@ reads rows by id in the data the game loaded, whatever put them there ([installe
   (integer columns: the site in column 3, up to 6 hexagon ids after it) that name a data probe site and hexagons of this
   region to uncover when a probe is installed there, after the game's own list for that site. A site that lies in one
   region can uncover hexagons of a neighboring far region this way.
+- **Field objects** (optional): `FLD_RegionSet<id>` and the files it names, see "Region sets" below. Without it the
+  region loads no collection points, treasure boxes, sounds or locations of its own.
 - **Panel rows**: for the panels below, menu layouts with a row for each mod region (the game's layouts have exactly as
   many rows as it fills).
 
+## Region sets
+
+The game loads its field objects (collection points, treasure boxes and so on) per region: entering a region loads the
+files its row in `gimmick/world_info.bin` names, and a collection point appears only in the region it was loaded for. A
+far region has no row there (80, 90 and 100 do, which is why they are not for mods). A mod region names a set instead,
+which the objects' loading and lookups use in place of any row of the game's, and a mod needs no copy of that file:
+
+- **`FLD_RegionSet<id>`**: one row with the set's number in column 1 (an integer, 20000 to 59999; pick one no other mod
+  uses). Regions that name the same number share the set, for example an island and the water around it: to the field
+  objects they are one region.
+- **The files**, in `gimmick/<number>/`, each optional: `arrangement_itempopdata.gimk` (collection points),
+  `arrangement_tboxpopdata.gimk` (treasure boxes), `arrangement_sepopdata.gimk` (sounds) and
+  `arrangement_locationdata.gimk` (locations). Their layout is the game's. They are looked for among the
+  enabled mods' loose files; the log says so when a set has none.
+
+A collection point's items come from the list its label names (`FLD_Litemlist<zone>`, with the zone beside the label),
+so they don't depend on the region.
+
 ## What the game then does
 
+- **Field objects**: entering the region loads its set, wherever the party comes from, and its collection points appear;
+  the neighboring regions' go once the party is far enough from them (250 m on the continents, 400 m over the open
+  sea), as at any other border.
 - **Segments tab**: the region's hexagons and markers, with its name and survey rate. For ids 20 and 23 the minimap
   also outlines the current hexagon (not for a far region: see Limits).
 - **Survey rate**: the region has its own rate, and Mira's total counts it like every other region with hexagons (the
@@ -59,7 +83,8 @@ reads rows by id in the data the game loaded, whatever put them there ([installe
   a row or entry for each mod region, in id order (on the Segments tab before Mira's row), as many as the mod's layout
   has rows for.
 - **Region Discovered** banner, wrecks, enemies, data probes and the survey reward pop-up work in the region as in the
-  game's own.
+  game's own. Wrecks and enemies a mod adds to a continent's own files are there while that continent's objects are
+  loaded (see Limits).
 
 ## Setting
 
@@ -69,10 +94,10 @@ is not looked for and the game runs as without this feature. Read once a boot.
 ## How it works
 
 The code generator (`recomp/regions.py`) adds hooks to the 2.0.0 build's main module, each site checked against the
-instruction it expects when the code is generated; `runtime/regions.c` answers them. Which regions are the mods' own
-is decided once a boot, when the game's data is loaded and the segment manager is made: a table lookup by name for
-ids 0-23 without a game table and for every id 24-255. From then on the hooks only read that decision; with no mod
-region every hook returns what the game had.
+instruction it expects when the code is generated; `runtime/regions.c` answers them. Which regions are the mods' own is
+decided once a boot, when the game's data is loaded and the segment manager is made or the field objects get their first
+region, whichever comes first: a table lookup by name for ids 0-23 without a game table and for every id 24-255. From
+then on the hooks only read that decision; with no mod region every hook returns what the game had.
 
 - The segment manager's init asks a fixed switch for each region's hexagon table; for a mod region the hook supplies
   `SEG_TerminalZone<id>`. The manager is allocated bigger when there are far regions, with one slot each after the
@@ -86,14 +111,23 @@ region every hook returns what the game had.
   rows get widgets.
 - The field-region test (`region > 24` means "no field") answers 0 for a far region; the discovery flag of a far
   region comes from its `flg`; a probe install also uncovers the hexagons its site names in `SEG_ProbeListZone<id>`.
+- Region sets: the game's table of region rows holds 32, 31 of them its own, and the loader has no bounds check. A mod
+  region's row is kept outside the table (`runtime/region_sets.c`). The functions that load and free a set are given
+  it, and so are the three calls that ask for the row of an object's region; the field's script, its effects and the
+  region-wide sound a row can name, which read the same table, keep the game's answer (the sound objects of a set's
+  `sepopdata` file are loaded). A region that shares a set counts as the set's first region wherever the field objects'
+  code reads the current region.
 
 ## Cost
 
-- No mod region: one table lookup per possible id (about 245) at the segment manager's creation, once a boot, about
-  0.05 ms in all on a desktop CPU; every hook is a comparison that returns the game's value. With `region_tables = 0`
-  not even the lookups run.
+- No mod region: one table lookup per possible id (about 245) once a boot (see How it works), about 0.05 ms in all on a
+  desktop CPU; every hook is a comparison that returns the game's value. With `region_tables = 0` not even the lookups
+  run.
 - With mod regions: the panels and the Segments tab do the game's own work for each extra region. The segment manager
   is 0x2510 bytes bigger per far region, plus one slot it skips (the 25th would overlap its own fields).
+- Region sets: one more table lookup per mod region once a boot, 1620 bytes per set, and four checks for a mod's file
+  once a boot and whenever a set is about to be loaded. A collection point's update makes one or two short calls into
+  the runtime, with or without sets.
 
 ## Limits
 
@@ -101,6 +135,12 @@ region every hook returns what the game had.
 - A mod that gives hexagons to id 20 or 23 uses the game's own discovery flag (6168 or 6171): entering the region sets
   it in the game's save itself, and it stays there after the mod is removed. That is harmless, as the game has no
   hexagons there.
+- A set holds the four kinds of objects above. Enemies are not among them: they need tables of their own and memory the
+  game sizes from its own rows.
+- The game keeps two sets loaded: the region's and the last one before it. What a mod adds to a continent's own files
+  inside its region is gone once that continent's set has been replaced; put it in the region's set.
+- A mod region without a set (and without a row of the game's: 23 has an empty one) loads nothing and keeps the last
+  two regions' objects loaded. Collection points among them don't appear there.
 - Which regions are mod regions is decided once a boot: a mod with regions switched on or off while the game runs takes
   effect at the next start (as its data tables do).
 - In a far region the minimap shows the land but no outline of the current hexagon; the Segments tab, the survey

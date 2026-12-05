@@ -2,6 +2,7 @@
 // is recomp/regions.py).
 #pragma once
 #include "cpu.h"
+#include "region_sets.h"
 #include <stdint.h>
 
 // Called by the generated C right after the segment manager asked the game's region -> hex table switch for region
@@ -133,5 +134,6 @@ uint64_t region_mi_max(uint64_t list, uint64_t vanilla);
 int region_mi_row(Cpu *c);
 // At the entry of main+0x1823e8 ("region past 24": not a field region): a far region answers 0 (1 returned).
 int region_field_test(Cpu *c);
+void region_sets_ready(Cpu *c);   // at a function's entry: decides the mod regions and their sets, once a boot
 // The discovery flag to set on entering region (the game's 6148 + id in vanilla): a far region's FLD_FieldNameList flg.
 uint64_t region_flag(Cpu *c, uint64_t region, uint64_t vanilla);
