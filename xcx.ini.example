@@ -52,6 +52,9 @@
 # Performance overlay in the top right corner: off, fps, or full (frame rate, mean and longest frame time). F2
 # (while no button is bound to it) or F10 cycles the modes in game, as do both stick clicks (L3 + R3) on a controller.
 # perf_overlay = off
+# Size of the performance overlay in percent (50 to 125). Lower it to fit the full panel in an ultrawide sidebar.
+# Changes while the game runs take effect at once.
+# perf_overlay_scale = 100
 
 [graphics]
 # Console mode reported to the game: docked or handheld. Handheld also makes the controller the handheld one. Read at

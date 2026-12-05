@@ -205,6 +205,9 @@ int probe_cfg(void) {
           "meta: the game's anisotropy is the live default");
     m = cfg_meta("PERF_OVERLAY");
     CHECK(m && EQ(m->def, "off") && EQ(m->values, "off|fps|full") && m->live, "meta: perf_overlay is live, off by default");
+    m = cfg_meta("PERF_OVERLAY_SCALE");
+    CHECK(m && EQ(m->def, "100") && EQ(m->values, "50..125") && m->live,
+          "meta: perf_overlay_scale is live, 100 percent by default");
     m = cfg_meta("VOICE_LANG");
     CHECK(m && EQ(m->def, "") && EQ(m->values, "ja|en") && m->live, "meta: voice_lang is automatic (unset) by default, ja|en, live");
     m = cfg_meta("DAY_LENGTH");   // day_length.c: 24 real minutes is the game's own day

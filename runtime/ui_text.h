@@ -31,6 +31,7 @@ typedef enum {
     UI_MENU_PRESENT_IN_USE,   // "in use: %s" under the value when the swapchain got another mode than the setting
     UI_MENU_GPU, UI_MENU_GPU_DESC, UI_MENU_GPU_AUTO,
     UI_MENU_PERF_OVERLAY, UI_MENU_PERF_OVERLAY_DESC, UI_MENU_PERF_OFF, UI_MENU_PERF_FPS, UI_MENU_PERF_FULL,
+    UI_MENU_PERF_SCALE, UI_MENU_PERF_SCALE_DESC,
     UI_PERF_LINE_FPS,
     UI_MENU_PICTURE_GROUP,    // Display: group heading over Picture fit and Brightness
     UI_MENU_OVERLAY_GROUP,    // Display: group heading over the performance overlay row

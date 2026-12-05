@@ -169,6 +169,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_PERF_OVERLAY_DESC] = "Frame rate in the top right corner. Full adds frame times with a graph, CPU, GPU and "
                                   "memory load, temperatures and the render thread's waits. F2 or F10 cycles the modes.",
     [UI_MENU_PERF_OFF] = "Off", [UI_MENU_PERF_FPS] = "FPS", [UI_MENU_PERF_FULL] = "Full",
+    [UI_MENU_PERF_SCALE] = "Performance overlay scale",
+    [UI_MENU_PERF_SCALE_DESC] = "Size of the performance overlay. Lower it to fit the full panel in an ultrawide sidebar.",
     // printf format of the overlay line in FPS mode: the frame rate
     [UI_PERF_LINE_FPS] = "%.0f fps",
     [UI_MENU_PICTURE_GROUP] = "Picture", [UI_MENU_OVERLAY_GROUP] = "Overlay", [UI_MENU_QUALITY_GROUP] = "Image quality",
@@ -723,6 +725,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                   "загрузку ЦП, GPU и памяти, температуры и ожидания потока отрисовки. F2 или F10 переключают "
                                   "режимы.",
     [UI_MENU_PERF_OFF] = "Выкл.", [UI_MENU_PERF_FPS] = "FPS", [UI_MENU_PERF_FULL] = "Полный",
+    [UI_MENU_PERF_SCALE] = "Масштаб индикатора производительности",
+    [UI_MENU_PERF_SCALE_DESC] = "Размер индикатора производительности. Уменьшите его, чтобы полный индикатор поместился "
+                                "в боковой полосе на широком экране.",
     [UI_PERF_LINE_FPS] = "%.0f к/с",
     [UI_MENU_PICTURE_GROUP] = "Изображение", [UI_MENU_OVERLAY_GROUP] = "Индикатор",
     [UI_MENU_QUALITY_GROUP] = "Качество изображения",
@@ -1169,6 +1174,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_PERF_OFF] = "关",
     [UI_MENU_PERF_FPS] = "FPS",
     [UI_MENU_PERF_FULL] = "完整",
+    [UI_MENU_PERF_SCALE] = "性能叠加层缩放",
+    [UI_MENU_PERF_SCALE_DESC] = "调整性能叠加层的大小。调低后，完整面板可放入超宽屏幕的侧边区域。",
     [UI_PERF_LINE_FPS] = "%.0f FPS",
     [UI_MENU_PICTURE_GROUP] = "画面",
     [UI_MENU_OVERLAY_GROUP] = "叠加层",
