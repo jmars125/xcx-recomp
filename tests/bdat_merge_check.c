@@ -46,10 +46,16 @@ int main(int argc, char **argv) {
         BdatInput base = {0}, mods[64] = {{0}};
         static BdatJson json[64][256];
         int n = 0;
+        const uint8_t *ids = NULL;   // --ids=FILE: the numbers handed out, per mod ({mod: [entry, ...]})
+        size_t ids_n = 0;
         base.name = "game";
         if (!(base.data = slurp(argv[2], &base.size))) return 1;
         for (int a = 4; a < argc; a++) {
             const char *p = argv[a], *eq = strchr(p, '=');
+            if (!strncmp(p, "--ids=", 6)) {
+                if (!(ids = slurp(p + 6, &ids_n))) return 1;
+                continue;
+            }
             if (!eq) return 1;
             char *name = malloc((size_t)(eq - p) + 1);
             memcpy(name, p, (size_t)(eq - p));
@@ -79,6 +85,7 @@ int main(int argc, char **argv) {
                 mods[k].size = sz;
             }
         }
+        for (int k = 0; ids && k < n; k++) mods[k].ids = bdat_merge_ids_from_json(ids, ids_n, mods[k].name, &mods[k].nids);
         size_t out_n = 0;
         BdatSummary s;
         char why[512];

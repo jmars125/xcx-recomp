@@ -134,7 +134,8 @@ what is in `mods/`:
   of them have are merged instead (`runtime/bdat_merge.c`), table by table and row by row against the game's own
   copy, the higher mod winning where two change the same thing; the rules are in [bdat-merge.md](bdat-merge.md). The
   merged file and a report of every change left out or settled by priority go to `<profile>/bdat-merge/`, and the
-  Mods tab shows them; `tests/bdat_merge_test.py` covers the rules.
+  Mods tab shows them; `tests/bdat_merge_test.py` covers the rules. Content mods' region, flag, reward, site and row
+  numbers are handed out first, so two of them can sit side by side ([mod-ids.md](mod-ids.md)).
 
 Saves are never touched. The game uses a game-file mod's copy the next time it loads the file, so data read at
 start-up (the bdat tables) needs a restart.
