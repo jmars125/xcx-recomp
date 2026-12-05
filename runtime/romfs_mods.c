@@ -20,7 +20,13 @@
 // which then stands in for the top mod's copy. When it can't be merged, the top mod's copy is served as before (or,
 // with only JSON tables, the game's own copy). The game reads them only at start-up, so a list changed later can be
 // merged ahead for the next start (romfs_mods_premerge).
+//
+// A mod can also ship <id>/romfs/<path>.xpatch, a patch of the game's own copy of <path> (runtime/file_patch.c,
+// docs/file-patches.md). lookup decides between patches and whole copies: the higher mod's file wins whichever kind it
+// is, in one mod the patch wins, and only the top mod's patch is used (the lower ones are kept in the map to be counted
+// in the log). When the patch can't be used, the whole copy below it is served, or the game reads its own.
 #include "romfs_mods.h"
+#include "file_patch.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,6 +64,7 @@ static size_t nfiles;
 static uint64_t files_gen;                 // counts rebuilds, so a merge made for an older map is not kept
 static char order[MOD_CAP][65];            // the enabled mods with a romfs folder, highest priority first
 static int norder;
+static size_t npatches;                    // file patches (<path>.xpatch) in the map: none, no patch lookup per open
 static Merged merged[MERGED_CAP];
 static int nmerged;
 // The data tables the game read at start-up and the mods each was made from, in priority order ("a,b,"), kept across
@@ -118,9 +125,12 @@ static int ends(const char *s, const char *tail) {
     return n > t && !strcmp(s + n - t, tail);
 }
 
-// A data table (bdat/....bdat) or a table of one as bdat-toolset JSON (bdat/.../<table>.json).
-static int mergeable(const char *key) {
-    return !strncmp(key, "bdat/", 5) && strlen(key) > 10 && (ends(key, ".bdat") || ends(key, ".json"));
+// Files of which every mod's copy is kept, not only the top one's: a data table (bdat/....bdat) or a table of one as
+// bdat-toolset JSON (bdat/.../<table>.json), which are merged, and a file patch (<path>.xpatch), of which only the top
+// one is used but the lower ones are counted for the log.
+static int keeps_every_copy(const char *key) {
+    return (!strncmp(key, "bdat/", 5) && strlen(key) > 10 && (ends(key, ".bdat") || ends(key, ".json"))) ||
+           ends(key, FILE_PATCH_EXT);
 }
 
 // The mod id of a host path <root>/<id>/romfs/..., into id.
@@ -164,7 +174,7 @@ static void free_file(ModFile *f) {
 
 static int add_file(Walk *w) {
     for (size_t i = 0; i < w->n; i++)   // an earlier mod's file wins; lists are small enough for a scan at rebuild
-        if (!strcmp(w->v[i].key, w->key)) return mergeable(w->key) ? add_alt(&w->v[i], w->host, w->id) : 1;
+        if (!strcmp(w->v[i].key, w->key)) return keeps_every_copy(w->key) ? add_alt(&w->v[i], w->host, w->id) : 1;
     if (w->n == w->cap) {
         size_t cap = w->cap ? w->cap * 2 : 256;
         ModFile *v = realloc(w->v, cap * sizeof *v);
@@ -255,6 +265,10 @@ static void rebuild(const char *list) {
     size_t nold = nfiles;
     files = w.v;
     nfiles = w.n;
+    npatches = 0;
+    for (size_t i = 0; i < w.n; i++) npatches += (size_t)ends(w.v[i].key, FILE_PATCH_EXT);
+    size_t table_patches = 0;
+    for (size_t i = 0; i < w.n; i++) table_patches += (size_t)ends(w.v[i].key, ".bdat" FILE_PATCH_EXT);
     files_gen++;
     memcpy(order, ids, sizeof order);
     norder = mods;
@@ -262,6 +276,7 @@ static void rebuild(const char *list) {
     int ngone = nmerged;
     memcpy(gone, merged, sizeof gone);
     nmerged = 0;
+    file_patch_forget();   // patched files too, before any lookup sees the new map: the next open uses its patches
     plat_mutex_unlock(&lock);
     for (int i = 0; i < ngone; i++) {
         free(gone[i].key);
@@ -270,6 +285,9 @@ static void rebuild(const char *list) {
     for (size_t i = 0; i < nold; i++) free_file(&old[i]);
     free(old);
     rt_log("romfs mods: %d mod%s, %zu file%s", mods, mods == 1 ? "" : "s", w.n, w.n == 1 ? "" : "s");
+    if (table_patches)   // lookup puts patches only on files that aren't data tables
+        rt_log("romfs mods: %zu file patch(es) of data tables not used: data tables are merged instead (bdat-merge.md)",
+               table_patches);
 }
 
 // Reads romfs-enabled.txt again when CHECK_MS passed, and rebuilds when it changed. One thread checks at a time;
@@ -553,6 +571,15 @@ static void note_table(const char *key, const char *mount) {
 
 static int is_table(const char *key) { return !strncmp(key, "bdat/", 5) && ends(key, ".bdat"); }
 
+// Where the mod of a host path stands in the priority list (0 = top); norder for none. Under lock.
+static int rank_of(const char *host) {
+    char id[80];
+    id_of(host, id, sizeof id);
+    for (int i = 0; i < norder; i++)
+        if (!strcmp(order[i], id)) return i;
+    return norder;
+}
+
 // The host path of the mod file for key (lowercase, no leading '/'), copied to out; 0 when no enabled mod has it.
 // mount (the RomFS mount name; NULL when only asking whether a mod has the file) lets a data table be merged.
 static int lookup(const char *key, char *out, size_t cap, const char *mount) {
@@ -564,6 +591,29 @@ static int lookup(const char *key, char *out, size_t cap, const char *mount) {
     if (table) {
         json_range(key, &lo, &hi);
         for (size_t i = lo; i < hi; i++) nj += (size_t)is_json_of(files[i].key, strlen(key) - 4);
+    }
+    if (!table && npatches) {
+        // A file patch (<key>.xpatch, docs/file-patches.md): the top mod's patch put on the game's own copy, unless a
+        // higher mod has the whole file
+        char pk[1100];
+        ModFile *pf = (size_t)snprintf(pk, sizeof pk, "%s" FILE_PATCH_EXT, key) < sizeof pk ? find(pk) : NULL;
+        if (pf && (!f || rank_of(pf->host) <= rank_of(f->host))) {
+            // made here also when asked only whether a mod has the file (the archive's claim): a file claimed must
+            // then open, and one that can't be patched is left to a lower mod's whole copy or the game's own
+            char host[ROMFS_MOD_PATH_CAP], id[80], got[ROMFS_MOD_PATH_CAP] = "";
+            int lower = pf->nalts > 1 ? pf->nalts - 1 : 0;
+            snprintf(host, sizeof host, "%s", pf->host);
+            id_of(pf->host, id, sizeof id);
+            if (f) snprintf(got, sizeof got, "%s", f->host);
+            plat_mutex_unlock_shared(&lock);
+            char made[ROMFS_MOD_PATH_CAP];
+            if (file_patch_serve(key, host, id, lower, made, sizeof made)) snprintf(got, sizeof got, "%s", made);
+            if (!got[0]) return 0;
+            if (!out) return 1;
+            if (strlen(got) >= cap) return 0;
+            strcpy(out, got);
+            return 1;
+        }
     }
     if (!f && !nj) {
         plat_mutex_unlock_shared(&lock);
@@ -653,6 +703,9 @@ static uint32_t world_loads;    // world files loaded after a title file: one pe
 int romfs_mods_at_title(void) { return __atomic_load_n(&at_title, __ATOMIC_RELAXED); }
 uint32_t romfs_mods_world_loads(void) { return __atomic_load_n(&world_loads, __ATOMIC_RELAXED); }
 
+static int (*claim_also)(const char *key);
+void romfs_mods_claim_also(int (*claims)(const char *key)) { __atomic_store_n(&claim_also, claims, __ATOMIC_RELEASE); }
+
 uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
     maybe_reload();
     // One entry, then the empty string that ends the list. Thread-local: the archive walks it right away on this thread.
@@ -684,7 +737,15 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
         const char *mount = romfs_mount_name();
         if (!lookup(one, host, sizeof host, mount && *mount ? mount : NULL)) return list;
     } else if (!lookup(one, NULL, 0, NULL)) {
-        return list;
+        int (*also)(const char *) = __atomic_load_n(&claim_also, __ATOMIC_ACQUIRE);   // romfs_mods_claim_also
+        if (!also || !also(one)) return list;
+        // claimed each time its panel opens: logged a few times on a count of its own, so a long session keeps the
+        // mods' own claim lines
+        static uint32_t also_logs;
+        if (__atomic_fetch_add(&also_logs, 1, __ATOMIC_RELAXED) < 6)
+            rt_log("romfs mods: %s served for mod regions", one);
+        one[strlen(one) + 1] = 0;
+        return (uint64_t)(uintptr_t)one;
     }
     one[strlen(one) + 1] = 0;
     if (__atomic_fetch_add(&claim_logs, 1, __ATOMIC_RELAXED) < 64) rt_log("romfs mods: %s from a mod", one);

@@ -100,6 +100,9 @@ what is in `mods/`:
 - A map mod's pieces, `map/ma9990.pieces/` (`pieces.txt` and the chunk files it names), are installed as they come
   and put together with the game's map by the game at start-up. The layout check counts them as the game's when
   `map/ma9990.wismhd` is a game file, so they are named as map pieces, not as files the game lacks.
+- A file patch, `<path>.xpatch` ([file-patches.md](file-patches.md)), is installed as it comes and put on the game's
+  own copy of `<path>` when the game opens it. The layout check counts it as the game's when `<path>` is a game file,
+  so a mod of only patches is placed as surely and its patches are named as file patches.
 - `python -m installer.mods --dest DIR install ID --file A --file B` installs a library entry from downloaded files
   from a console, as the window does.
 - Archives: zip through Python's `zipfile`, RAR 4 and 5 through `bin/xcx-unpack` (`installer/unpack.c` over the RAR
@@ -139,9 +142,10 @@ what is in `mods/`:
 Saves are never touched. The game uses a game-file mod's copy the next time it loads the file, so data read at
 start-up (the bdat tables) needs a restart.
 
-Game-file mods keep their own flags and survey reward marks in a file next to each save slot, never in the game's
-save: [mod-state.md](mod-state.md). A game-file mod can also add map regions of its own, with hexagons, a survey rate,
-rewards and rows in the survey panels: [regions.md](regions.md).
+Game-file mods keep their own flags and survey reward marks in a file next to each save slot, never in the game's save:
+[mod-state.md](mod-state.md). A game-file mod can also add map regions of its own, with hexagons, a survey rate, rewards
+and rows in the survey panels: [regions.md](regions.md). A file of the game's archive that a mod changes only a little
+can ship as a patch of the game's copy instead of the whole file: [file-patches.md](file-patches.md).
 
 The game's F1 menu has the same manager on its **Mods** tab (`runtime/mod_library.c`: WinHTTP downloads on Windows,
 curl on Linux, `runtime/mod_zip.c` unpacks), with the same checks and folder layout. Both write

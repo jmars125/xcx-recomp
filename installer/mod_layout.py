@@ -8,7 +8,8 @@ or loose at the top ("bdat/common.bdat"). plan() reads such an archive the way a
   2. No romfs folder, and the install's game files are known (installer/game_paths.py): try every folder of the
      archive as the top of the game's folders and keep the one under which the most files are files of the game. A
      bdat table as JSON, bdat/<file>/<Table>.json, counts when bdat/<file>.bdat is a game file: the game merges such
-     tables into that file at start-up (runtime bdat merge), so a mod of only tables is placed as surely.
+     tables into that file at start-up (runtime bdat merge), so a mod of only tables is placed as surely. So does a
+     file patch, <path>.xpatch, when <path> is a game file (runtime file patches, docs/file-patches.md).
      Sure when at least one file matched. Two folders side by side that match as well as each other are two
      versions of the mod in one archive: the player picks one (LayoutError 'layout.several' with the choices, then
      plan(..., top=choice)).
@@ -28,6 +29,7 @@ KNOWN_TOP = {'bdat', 'chr', 'sound', 'movie'}
 DOC_SUFFIXES = {'.txt', '.md', '.pdf', '.rtf', '.doc', '.docx', '.htm', '.html', '.url', '.nfo', '.ini', '.json',
                 '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.mp4', '.zip', '.rar', '.7z'}
 MAP_HEADER = 'map/ma9990.wismhd'   # the game's map header, which a mod's map pieces change
+FILE_PATCH_EXT = '.xpatch'          # a file patch of a game file (runtime/file_patch.h FILE_PATCH_EXT)
 SHOWN = 12   # names a note lists before "and N more"
 
 
@@ -63,9 +65,15 @@ class Plan:
         return sorted(g for g in self.files.values() if is_map_piece(g))
 
     @property
+    def file_patches(self):
+        """File patches (<path>.xpatch, as tools/file_patch.py writes them): installed as they come, put on the game's
+        own copy of <path> when the game opens it, never game files of their own."""
+        return sorted(g for g in self.files.values() if is_file_patch(g))
+
+    @property
     def new_files(self):
-        """The added files that are not JSON tables or map pieces."""
-        return [g for g in self.added if not is_table_json(g) and not is_map_piece(g)]
+        """The added files that are not JSON tables, map pieces or file patches."""
+        return [g for g in self.added if not is_table_json(g) and not is_map_piece(g) and not is_file_patch(g)]
 
 
 def is_table_json(game_path):
@@ -81,17 +89,28 @@ def is_map_piece(game_path):
     return len(parts) == 3 and parts[0] == 'map' and parts[1] == 'ma9990.pieces' and parts[2] != ''
 
 
+def is_file_patch(game_path):
+    """A file patch, <path>.xpatch, which the game puts on its own copy of <path>. The suffix is matched in any case, as
+    the game finds it. Not one of a data table (bdat/....bdat.xpatch): the game merges those tables instead and leaves
+    such a patch unused, so it is named with the files the game lacks."""
+    low = game_path.lower()
+    return (low.endswith(FILE_PATCH_EXT) and len(low) > len(FILE_PATCH_EXT)
+            and not low.endswith('.bdat' + FILE_PATCH_EXT))
+
+
 def table_target(game_path):
     """The bdat file a JSON table belongs to: 'bdat/us/common_ms/X.json' -> 'bdat/us/common_ms.bdat'."""
     return game_path.rsplit('/', 1)[0] + '.bdat'
 
 
 def in_game(game_path, game):
-    """Whether a path is a game file, a JSON table of one, or a map piece of the game's map."""
+    """Whether a path is a game file, a JSON table of one, a map piece of the game's map, or a patch of a game
+    file."""
     if not game:
         return False
     return (game_path in game or is_table_json(game_path) and table_target(game_path) in game
-            or is_map_piece(game_path) and MAP_HEADER in game)
+            or is_map_piece(game_path) and MAP_HEADER in game
+            or is_file_patch(game_path) and game_path[:-len(FILE_PATCH_EXT)] in game)
 
 
 def is_title_id(name):
@@ -279,6 +298,8 @@ def describe(p, cat):
         lines.append(cat('layout.bdat_json', count=len(p.tables)))
     if p.map_pieces:
         lines.append(cat('layout.map_pieces', count=len(p.map_pieces)))
+    if p.file_patches:
+        lines.append(cat('layout.file_patches', count=len(p.file_patches)))
     for reason in ('exefs', 'doc', 'outside'):
         left = [name for name, why in p.left_out if why == reason]
         if left:
@@ -289,4 +310,4 @@ def describe(p, cat):
 def needs_confirm(p):
     """Whether the player should see the plan before anything is written: anything but a plain romfs archive whose
     files are all the game's."""
-    return p.how not in ('romfs', 'loader') or bool(p.new_files) or bool(p.tables) or bool(p.map_pieces) or any(why == 'outside' for _, why in p.left_out)
+    return p.how not in ('romfs', 'loader') or bool(p.new_files) or bool(p.tables) or bool(p.map_pieces) or bool(p.file_patches) or any(why == 'outside' for _, why in p.left_out)

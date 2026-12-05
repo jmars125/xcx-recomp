@@ -1,6 +1,7 @@
-"""runtime/romfs_mods.c's "what changed since start-up" (tests/romfs_mods_check.c): mod files are looked at only after
-a list change and when the Mods tab asks, one look serves every row, bdat_merge_auto waits until the files stay put,
-and a merge made ahead isn't made again and again.
+"""runtime/romfs_mods.c's "what changed since start-up" and its file patch rules (tests/romfs_mods_check.c): mod files
+are looked at only after a list change and when the Mods tab asks, one look serves every row, bdat_merge_auto waits
+until the files stay put, a merge made ahead isn't made again and again, and between file patches and whole copies the
+higher mod's file wins.
 
     python tests/romfs_mods_test.py        (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>)
 """
@@ -46,6 +47,13 @@ class RomfsModsTest(unittest.TestCase):
             for mid in ('a', 'b'):
                 (mods / mid / 'romfs' / 'bdat').mkdir(parents=True)
                 (mods / mid / 'romfs' / 'bdat' / 'x.bdat').write_text(f"{mid}'s copy")
+            # file patches against whole copies (the check's file_patch_serve stands in for the real one)
+            for rel in ('a/f/whole.bin', 'b/f/whole.bin.xpatch', 'a/f/p.bin.xpatch', 'b/f/p.bin', 'a/f/both.bin',
+                        'a/f/both.bin.xpatch', 'a/f/two.bin.xpatch', 'b/f/two.bin.xpatch', 'a/f/fail.bin.xpatch',
+                        'b/f/fail.bin', 'a/f/failonly.bin.xpatch'):
+                mid, rest = rel.split('/', 1)
+                (mods / mid / 'romfs' / rest).parent.mkdir(parents=True, exist_ok=True)
+                (mods / mid / 'romfs' / rest).write_text(rel)
             (mods / 'romfs-enabled.txt').write_text('a\nb\n')
             run = subprocess.run([str(exe)], env=dict(os.environ, XCX_MOD_DIR=str(mods)), capture_output=True,
                                  text=True, timeout=60)

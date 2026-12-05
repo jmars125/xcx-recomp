@@ -56,7 +56,8 @@ jobs:
           # fails the job.
           "$XCX_CLANG" --version
           for t in tests/mods_archive_test.py tests/mods_library_test.py tests/mods_manager_test.py \
-                   tests/mod_state_test.py tests/hook_sites_test.py tests/cheats_state_test.py; do
+                   tests/mod_state_test.py tests/hook_sites_test.py tests/cheats_state_test.py \
+                   tests/region_layout_test.py; do
             python "$t" -v 2>&1 | tee test.log
             test "${PIPESTATUS[0]}" -eq 0
             if grep -E "\.\.\. skipped|skipped=" test.log; then echo "::error::$t skipped tests"; exit 1; fi

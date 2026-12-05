@@ -40,6 +40,11 @@ void cfg_set(const char *name, const char *value) { (void)name; (void)value; }
 int cfg_save(void) { return 1; }
 
 const char *romfs_mount_name(void) { return "rom"; }
+void file_patch_forget(void) {}
+int file_patch_serve(const char *key, const char *patch_host, const char *mod, int lower, char *out, size_t cap) {
+    (void)key, (void)patch_host, (void)mod, (void)lower, (void)out, (void)cap;
+    return 0;   // no file patches in this test
+}
 
 int main(int argc, char **argv) {
     normalise();

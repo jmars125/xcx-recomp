@@ -135,6 +135,30 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(any('bdat-toolset' in line for line in lines))
         self.assertTrue(mod_layout.needs_confirm(p))
 
+    def test_file_patches(self):
+        # patches (<path>.xpatch) are named as file patches rather than as files the game lacks, as JSON tables are;
+        # a patch of a data table is not one (the game merges tables instead)
+        g = game('bdat/common.bdat', 'script/jp/tev025301.sb', 'gimmick/world_info.bin')
+        p = mod_layout.plan(members('fix/romfs/script/jp/tev025301.sb.xpatch',
+                                    'fix/romfs/gimmick/world_info.bin.XPATCH', 'fix/romfs/script/jp/nothere.sb.xpatch',
+                                    'fix/romfs/bdat/common.bdat.xpatch'), g)
+        self.assertEqual(p.file_patches, ['gimmick/world_info.bin.XPATCH', 'script/jp/nothere.sb.xpatch',
+                                          'script/jp/tev025301.sb.xpatch'])
+        self.assertEqual(p.new_files, ['bdat/common.bdat.xpatch'])
+        en = json.loads((ROOT / 'installer' / 'text' / 'en.json').read_text(encoding='utf-8'))
+        lines = mod_layout.describe(p, lambda i, **k: en[i].format(**k))
+        self.assertTrue(any('3 of these are file patches' in line for line in lines))
+        self.assertTrue(mod_layout.needs_confirm(p))
+        # without a romfs folder the patches alone place the mod, under the folder above the game's own
+        p = mod_layout.plan(members('MyMod/script/jp/tev025301.sb.xpatch', 'MyMod/readme.txt'), g)
+        self.assertEqual((p.how, p.top, p.matched), ('matched', 'MyMod', 1))
+        self.assertEqual(p.file_patches, ['script/jp/tev025301.sb.xpatch'])
+        # a patch of a file the game doesn't have is no evidence: such an archive is only guessed, for the player to
+        # confirm
+        p = mod_layout.plan(members('MyMod/script/jp/nothere.sb.xpatch'), g)
+        self.assertEqual((p.how, p.matched), ('guessed', 0))
+        self.assertTrue(mod_layout.needs_confirm(p))
+
     def test_map_pieces(self):
         # a map mod as pieces: pieces.txt and its chunks under map/ma9990.pieces/, named as map pieces rather than as
         # files the game lacks; the folder in any case; files deeper in the folder or in another .pieces folder are
