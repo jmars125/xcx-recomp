@@ -45,6 +45,8 @@ __attribute__((weak)) int romfs_mods_auto_merge(void) { return 0; }
 __attribute__((weak)) void romfs_mods_set_auto_merge(int) {}
 __attribute__((weak)) int romfs_game_in_world(void) { return 0; }
 __attribute__((weak)) void modlib_reread_enabled(void) {}
+// runtime/mod_ids.c's Mods tab lines: no numbers handed out in this test
+__attribute__((weak)) int mod_ids_status(int, char *, size_t, int *) { return 0; }
 __attribute__((weak)) int rt_restart_game(void) { return 0; }
 __attribute__((weak)) int rt_restart_started(void) { return 0; }
 __attribute__((weak)) int bdat_merge_mod_lines(const char *, int, char (*)[320], int *, int) { return 0; }

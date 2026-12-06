@@ -27,12 +27,13 @@
 #include <zstd.h>
 
 #include "fs.h"
+#include "mod_ids.h"
 #include "host.h"
 #include "romfs_mods.h"
 #include "sha256.h"
 #include "platform/platform.h"
 
-#define VERSION "bdat-merge 7"   // part of the cache name: a change to the merge rules makes new files
+#define VERSION "bdat-merge 8"   // part of the cache name: a change to the merge rules makes new files
 #define LOG_NOTES 20             // event lines in the log per merge; the report file has all of them
 #define STATUS_CAP 48
 #define STATUS_EVENTS 8          // left-out and caveat lines per merge in the Mods tab; the report has all
@@ -559,9 +560,20 @@ static int cached_ok(const char *file) {
     return ok;
 }
 
+// The numbers a mod was given (runtime/mod_ids.c), as they go into both cache keys: another hand-out, another merge.
+static void hash_ids(Sha256 *s, const BdatId *ids, int n) {
+    for (int i = 0; i < n; i++) {
+        uint32_t v[6] = {ids[i].kind, ids[i].has_local, ids[i].local, ids[i].number, ids[i].table, (uint32_t)ids[i].nrefs};
+        sha256_update(s, v, sizeof v);
+        sha256_update(s, ids[i].name, strlen(ids[i].name) + 1);
+        if (ids[i].nrefs) sha256_update(s, ids[i].refs, (size_t)ids[i].nrefs * 2 * sizeof *ids[i].refs);
+    }
+    sha256_update(s, "|", 1);
+}
+
 // The quick key as 32 hex digits in out; 0 when a file can't be seen (then there's no quick check).
 static int quick_key(const char *key, const uint8_t *stored, size_t stored_n, const BdatModFiles *mods, int n,
-                     char out[33]) {
+                     BdatId *const *ids, const int *nids, char out[33]) {
     Sha256 s;
     uint8_t d[32];
     uint64_t g[2] = {xxh64(stored, stored_n), stored_n};
@@ -575,6 +587,7 @@ static int quick_key(const char *key, const uint8_t *stored, size_t stored_n, co
         else if (!quick_file(&s, mods[k].full)) return 0;
         for (int x = 0; x < mods[k].njson; x++)
             if (!quick_file(&s, mods[k].json[x])) return 0;
+        hash_ids(&s, ids[k], nids[k]);
     }
     sha256_final(&s, d);
     hex(d, 16, out);
@@ -684,7 +697,8 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
     uint8_t *data[64] = {0};
     uint64_t size[64] = {0};
     BdatJson *json[64] = {0};
-    int njson[64] = {0};
+    int njson[64] = {0}, nids[64] = {0};
+    BdatId *ids[64] = {0};
     char label[64][160];
     for (int k = 0; k < n; k++) label_of(mods[k].id, label[k], sizeof label[k]);
     for (int k = 1; k < n; k++)   // two mods of the same name: the later one also named by its id, so lines stay apart
@@ -707,8 +721,9 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
     snprintf(quick, sizeof quick, "%s/%s.quick", pr.dir, flat);
     for (int k = 0; full < 0 && k < n; k++)
         if (mods[k].full) full = k;   // not merged: the caller serves this mod's whole copy
+    for (int k = 0; k < n; k++) ids[k] = mod_ids_of(mods[k].id, &nids[k]);   // the numbers each was given
     if (!(stored = game_stored(mount, key, &stored_n, why, sizeof why))) goto done;
-    if (quick_key(key, stored, stored_n, mods, n, qkey)) {
+    if (quick_key(key, stored, stored_n, mods, n, ids, nids, qkey)) {
         // "<quick key> <merged file name>": the same inputs as then, and its file still there
         uint64_t qn = 0;
         char *q = (char *)plat_file_read(quick, &qn), *nl = q ? strchr(q, '\n') : NULL;
@@ -735,6 +750,25 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
     for (int k = 0; k < n; k++) {
         char line[260];
         snprintf(line, sizeof line, "mod: %s %s", mods[k].id, label[k]);
+        add_line(&notes, line);
+    }
+    for (int k = 0; k < n; k++) {   // the numbers each was given (docs/mod-ids.md), the moved ones by name
+        if (!nids[k]) continue;
+        char line[700];
+        int moved = 0;
+        size_t w = 0;
+        for (int i = 0; i < nids[k]; i++) moved += ids[k][i].has_local && ids[k][i].local != ids[k][i].number;
+        w += (size_t)snprintf(line, sizeof line, "numbers: %s: %d given, %d moved", label[k], nids[k], moved);
+        for (int i = 0, shown = 0; i < nids[k] && w < sizeof line; i++) {
+            const BdatId *e = &ids[k][i];
+            if (!e->has_local || e->local == e->number) continue;
+            if (shown++ == 6) {
+                w += (size_t)snprintf(line + w, sizeof line - w, ", ...");
+                break;
+            }
+            w += (size_t)snprintf(line + w, sizeof line - w, "%s %s \"%.60s\" %u -> %u", shown == 1 ? ":" : ",",
+                                  bdat_id_kind_name(e->kind), e->name, e->local, e->number);
+        }
         add_line(&notes, line);
     }
     // every mod's copies read and hashed (at the same time when there are threads), then taken in priority order as
@@ -775,6 +809,7 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
             sha256_update(&s, json[k][x].stem, strlen(json[k][x].stem) + 1);
             sha256_update(&s, reads->d_json[k][x], 32);
         }
+        hash_ids(&s, ids[k], nids[k]);
     }
     sha256_final(&s, d);
     hex(d, 16, name);
@@ -791,8 +826,9 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
         goto quick_note;
     }
 
-    BdatInput base = {game, game_n, "game", NULL, 0}, in[64];
-    for (int k = 0; k < n; k++) in[k] = (BdatInput){data[k], (size_t)size[k], label[k], json[k], njson[k]};
+    BdatInput base = {game, game_n, "game", NULL, 0, NULL, 0}, in[64];
+    for (int k = 0; k < n; k++)
+        in[k] = (BdatInput){data[k], (size_t)size[k], label[k], json[k], njson[k], ids[k], nids[k]};
     BdatSummary sum;
     bdat_merge_set_parallel(parallel_for);
     if (!(merged = bdat_merge(&base, in, n, &merged_n, &sum, on_note, &notes, why, sizeof why))) goto done;
@@ -821,6 +857,14 @@ quick_note:
         if (w > 0 && (size_t)w < sizeof line) plat_file_write_atomic(quick, line, (size_t)w);
     }
 done:
+    for (int k = 0; !ok && k < n; k++)
+        for (int i = 0; i < nids[k]; i++)
+            if (ids[k][i].has_local && ids[k][i].local != ids[k][i].number) {
+                // the game reads this mod's own numbers here, while the mod state keys it by the numbers given
+                rt_log("bdat merge: %s: %s's numbers that moved are not in the file served (the mod state uses the "
+                       "numbers given)", key, label[k]);
+                break;
+            }
     if (!ok && full >= 0) {
         rt_log("bdat merge: %s: not merged (%s); %s's whole file is used", key, why[0] ? why : "no room for the path",
                label[full]);
@@ -835,6 +879,7 @@ done:
     plat_mutex_unlock(&lock);
     for (int k = 0; k < n; k++) {
         free(data[k]);
+        free(ids[k]);
         for (int x = 0; x < njson[k]; x++) free((void *)json[k][x].data);
         free(json[k]);
         if (reads) {
