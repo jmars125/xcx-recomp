@@ -159,6 +159,15 @@ static uint8_t *game_unpack(uint8_t *p, size_t got, const char *key, size_t *n, 
     return out;
 }
 
+uint8_t *bdat_merge_game_file(const char *mount, const char *key, size_t *n, char *why, size_t cap) {
+    plat_mutex_lock(&lock);   // the archive index is read once and shared
+    size_t sn = 0;
+    uint8_t *p = game_stored(mount, key, &sn, why, cap);
+    uint8_t *r = p ? game_unpack(p, sn, key, n, why, cap) : NULL;
+    plat_mutex_unlock(&lock);
+    return r;
+}
+
 // ---- status lines and events
 
 // What each merge said, for the F1 Mods tab: its status lines and, per mod and file, its changes left out, its

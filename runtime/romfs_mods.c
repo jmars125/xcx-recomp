@@ -21,6 +21,7 @@
 // with only JSON tables, the game's own copy). The game reads them only at start-up, so a list changed later can be
 // merged ahead for the next start (romfs_mods_premerge).
 #include "romfs_mods.h"
+#include "creator_layout.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -672,7 +673,16 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
         __atomic_store_n(&in_world, 1, __ATOMIC_RELAXED);
         if (__atomic_exchange_n(&at_title, 0, __ATOMIC_RELAXED)) __atomic_add_fetch(&world_loads, 1, __ATOMIC_RELAXED);
     }
-    if (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED)) return list;
+    // A file the runtime builds from the game's own copy (runtime/creator_layout.c): served when no mod has the file, with
+    // or without mods, and claimed only once it is made, so the game never opens a rom:/ path with nothing behind it.
+    char built[ROMFS_MOD_PATH_CAP];
+    if (!strcmp(one, CREATOR_LAYOUT_KEY) && (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED) || !lookup(one, NULL, 0, NULL))) {
+        const char *mount = romfs_mount_name();
+        if (!creator_layout_file(one, mount && *mount ? mount : NULL, built, sizeof built)) return list;
+        one[strlen(one) + 1] = 0;
+        return (uint64_t)(uintptr_t)one;
+    }
+    if (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED)) return list;   // no mod installed: nothing below can claim a file
     if (is_table(one)) {
         // A data table is claimed only once there is a file to serve for it: the merge (or the reuse of one made
         // before) runs here, before the game is told to open its rom:/ path. When nothing can be served (the profile
@@ -693,14 +703,16 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
 
 int romfs_mod_file(const char *path, char *out, size_t cap) {
     maybe_reload();
-    if (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED) || !path) return 0;
+    if (!path) return 0;
     char key[1024], mount[64] = "";
     const char *colon = strchr(path, ':');
     if (colon && (size_t)(colon - path) < sizeof mount) {
         memcpy(mount, path, (size_t)(colon - path));
         mount[colon - path] = 0;
     }
-    return make_key(path, key, sizeof key) && lookup(key, out, cap, *mount ? mount : NULL);
+    if (!make_key(path, key, sizeof key)) return 0;
+    if (__atomic_load_n(&nfiles, __ATOMIC_RELAXED) && lookup(key, out, cap, *mount ? mount : NULL)) return 1;
+    return !strcmp(key, CREATOR_LAYOUT_KEY) && creator_layout_file(key, *mount ? mount : NULL, out, cap);   // built from the game's own copy
 }
 
 // ---- switching, for the F1 menu (runtime/mod_library.c) ------------------------------------------------------------------------------------------

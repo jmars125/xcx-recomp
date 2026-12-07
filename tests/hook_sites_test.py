@@ -20,6 +20,8 @@ import hook_checks  # noqa: E402
 import render_lists  # noqa: E402
 import mod_state  # noqa: E402
 import regions  # noqa: E402
+import avatar_beard  # noqa: E402
+import avatar_hair  # noqa: E402
 import romfs_mods  # noqa: E402
 
 BASE = 0x7000000000
@@ -105,6 +107,23 @@ class HookSites(unittest.TestCase):
     def test_mod_state(self):
         self.check(mod_state)
         self.mismatch(mod_state)
+
+    def test_avatar_hair(self):
+        self.check(avatar_hair)
+        self.mismatch(avatar_hair)
+        self.refuses(avatar_hair, avatar_hair.WORDS)
+
+    def test_avatar_beard(self):
+        # the beard's hooks are verified against the hair module's build and hash
+        words = avatar_beard.WORDS
+        self.assertTrue(avatar_beard.verified(FakeModule(avatar_hair, words)))
+        a = sorted(words)[0]
+        with self.assertRaises(ValueError):
+            avatar_beard.verified(FakeModule(avatar_hair, {**words, a: words[a] ^ 1}))
+        other = FakeModule(avatar_hair, words)
+        other.nso.build_id = '0' * 40
+        self.assertFalse(avatar_beard.verified(other))
+        self.refuses(avatar_beard, words)
 
     def test_regions(self):
         self.check(regions)

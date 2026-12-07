@@ -22,6 +22,11 @@ int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *m
     return 1;
 }
 void bdat_merge_next_clear(void) {}
+// No creator hooks: the 8-row layout of the character creator (runtime/creator_layout.c) is not served.
+int creator_layout_file(const char *key, const char *mount, char *out, size_t cap) {
+    (void)key; (void)mount; (void)out; (void)cap;
+    return 0;
+}
 
 static int auto_on;
 int cfg_bool(const char *name) { return !strcmp(name, "XCX_BDAT_MERGE_AUTO") && auto_on; }

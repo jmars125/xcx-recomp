@@ -10,6 +10,8 @@ void input_poll(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_
 // reports nothing; input_block(0) when it closes: nothing until all buttons and stick directions are released.
 void input_poll_ui(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_t *ry);
 void input_block(int on);
+// With input_block(1): 1 lets the right stick through to the game (turning the character), 0 blocks it again.
+void input_block_view(int on);
 // The in-game menu (ui/menu.h): input_menu(1) when it opens (input_poll reports nothing, the cursor is released), (0) when
 // it closes (nothing until every button and stick direction is released). Independent of input_block.
 void input_menu(int open);
@@ -25,6 +27,8 @@ int input_overlay_f2(void);   // F2 steps the overlay as F10 does: 1 while no bu
 typedef struct { int held, fired; uint64_t since; } InputQuitHold;
 int input_quit_gate(InputQuitHold *q, uint64_t now_ns, uint64_t *buttons);
 int input_pad_read(uint64_t *buttons, int32_t *lx, int32_t *ly);
+// The buttons of the game's last poll. Any thread.
+uint64_t input_last_buttons(void);
 // The Controls tab's stick view and calibration: the open gamepad's raw stick axes (lx, ly, rx, ry as SDL reports them,
 // y down) and the sticks the game sees after XCX_STICK_DEADZONE_* and XCX_STICK_CENTER_* (lx, ly, rx, ry, up +y).
 // 0 and zeros without a connected gamepad. Any thread.

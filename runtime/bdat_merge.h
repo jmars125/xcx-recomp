@@ -70,6 +70,11 @@ typedef struct {
 // own copy is written there and served. 0 when nothing is served: the caller serves the top mod's full copy.
 int bdat_merge_serve(const char *mount, const char *key, const BdatModFiles *mods, int n, char *out, size_t cap);
 
+// The game's own copy of a RomFS file (key lowercase, no leading '/'), read from its archive on mount and unpacked, in
+// a new buffer the caller frees; NULL with the reason in why. Other files built from the game's (runtime/creator_layout.c)
+// read through it.
+uint8_t *bdat_merge_game_file(const char *mount, const char *key, size_t *n, char *why, size_t cap);
+
 // The merge bdat_merge_serve would make from mods, made now for the next start (the list changed while the game runs;
 // runtime/romfs_mods.c, romfs_mods_premerge): kept in the same place, so that start uses it without merging, and the
 // files this run serves are kept. What it said goes to the next-start lines and tags (bdat_merge_next_status,

@@ -1,7 +1,7 @@
 # The data table merge's tests on Linux and Windows: the writer's round trip and the merge rules of docs/bdat-merge.md
 # (tests/bdat_merge_test.py, through tests/bdat_merge_check.c built from runtime/bdat_merge.c), and the F1 Mods tab's
 # Mod priority section drawn headless (tests/mods_priority_test.py), romfs_mods.c's "what changed since start-up"
-# (tests/romfs_mods_test.py), the threads' minimum stack (tests/thread_stack_test.py), then a compile of the merge's
+# (tests/romfs_mods_test.py), the creator layout edit on made-up files (tests/creator_layout_test.py), the threads' minimum stack (tests/thread_stack_test.py), then a compile of the merge's
 # game side (runtime/bdat_merge_serve.c and the files below). The tables and mods are made up by the tests; no game
 # files. Windows builds with MSYS2 UCRT64 clang, the mingw target the release's llvm-mingw has; Linux with the runner's
 # clang.
@@ -57,10 +57,12 @@ jobs:
           python tests/bdat_merge_test.py -v
           python tests/mods_priority_test.py -v
           python tests/romfs_mods_test.py -v
+          # the creator's layout edit on made-up files (AddressSanitizer on Linux)
+          python tests/creator_layout_test.py -v
           # plat_thread_new_ex's minimum stack, on the real platform file of each system (tests/thread_stack_check.c)
           python tests/thread_stack_test.py -v
       # The merge's game side (runtime/bdat_merge_serve.c: its threads, the quick check and the cache check; the
-      # archive hook and the mod list in romfs_mods.c; the library's lists in mod_library.c; Restart in main.c) and the
+      # archive hook and the mod list in romfs_mods.c; the creator's layout built from the game's in creator_layout.c; the library's lists in mod_library.c; Restart in main.c) and the
       # platform file it needs file times, file identities and the restart's process start from are built only with
       # the whole game, which these runners don't build; compile them here so a mistake on either system shows.
       # linux.c's one SDL call gets a declaration of its own, since the runner has no SDL3 package.
@@ -75,7 +77,7 @@ jobs:
           printf '#include <stdbool.h>\nbool SDL_SetClipboardText(const char *text);\n' > "$stub/SDL3/SDL_clipboard.h"
           plat=runtime/platform/linux.c
           if [ "$RUNNER_OS" = Windows ]; then plat=runtime/platform/win32.c; fi
-          for f in runtime/bdat_merge_serve.c runtime/romfs_mods.c runtime/mod_library.c runtime/main.c \
+          for f in runtime/bdat_merge_serve.c runtime/romfs_mods.c runtime/creator_layout.c runtime/mod_library.c runtime/main.c \
                    runtime/fs_host.c "$plat"; do
             "$CLANG" -std=gnu11 -fsyntax-only -Wall -Werror=implicit-function-declaration -Iruntime -I"$stub" "$f"
           done
