@@ -45,6 +45,8 @@ jobs:
           # The test skips itself without clang; here that would be a pass that tested nothing.
           "$XCX_CLANG" --version
           python tests/map_overlay_test.py -v
+          python tests/map_place_test.py -v
+          python tests/map_place_coli_test.py -v
           python tests/havok_writer_test.py -v
       - name: Compile the overlay and its callers
         shell: bash
@@ -54,9 +56,9 @@ jobs:
           export PATH="/c/msys64/ucrt64/bin:$PATH"
           # -Wall -Wextra with no warning in the overlay's own files (headers it includes from elsewhere may warn on
           # some compilers; they are not this workflow's to judge)
-          out=$("$CLANG" -std=gnu11 -fsyntax-only -Wall -Wextra -Iruntime runtime/map_overlay.c 2>&1) || { echo "$out"; exit 1; }
+          out=$("$CLANG" -std=gnu11 -fsyntax-only -Wall -Wextra -Iruntime runtime/map_overlay.c runtime/map_place_coli.c 2>&1) || { echo "$out"; exit 1; }
           echo "$out"
-          if grep -q "map_overlay\.[ch]:[0-9]*:[0-9]*: warning" <<< "$out"; then exit 1; fi
+          if grep -q "map_overlay\.[ch]:[0-9]*:[0-9]*: warning\|map_place_coli\.[ch]:[0-9]*:[0-9]*: warning" <<< "$out"; then exit 1; fi
           for f in runtime/romfs_mods.c runtime/fs_host.c; do
             "$CLANG" -std=gnu11 -fsyntax-only -Wall -Werror=implicit-function-declaration -Iruntime "$f"
           done

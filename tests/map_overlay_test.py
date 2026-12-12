@@ -171,7 +171,9 @@ def coli_add(shapes, extra=None, move=(), reshape=()):
 class Game:
     """The made-up map: map header + data and nav header + data, and the archive holding them."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, coli=None, more_coli=()):
+        """coli: the sea-wide collision file (ma00a_grd) when not the made-up one; more_coli: [(name, bytes)] of other
+        collision files."""
         self.dir = folder
         folder.mkdir(parents=True)
         # map data: chunks at 4 KB, then a tail that is not 4 KB long
@@ -230,12 +232,15 @@ class Game:
         files = {'wismhd': self.hd, 'wismda': self.da, 'winvhe': self.vh, 'winvda': self.vd}
         for ext, b in files.items():
             (folder / ('ma9990.' + ext)).write_bytes(b)
-        self.coli = coli_file(coli_data(), COLI_ITEMS, COLI_PATCHES, COLI_ENTRIES)
+        self.coli = coli or coli_file(coli_data(), COLI_ITEMS, COLI_PATCHES, COLI_ENTRIES)
         (folder / 'ma00a_grd.wihkar').write_bytes(self.coli)
+        for name, b in more_coli:
+            (folder / ('%s.wihkar' % name)).write_bytes(b)
         # the archive: an entry nobody asks for first, then the four, then the collision; 16-byte alignment
         entries = [('/other/file.bin', b'x' * 33, 33)] + [('/map/ma9990.' + e, b, len(b) if e.endswith('hd') or
                                                           e.endswith('he') else 0) for e, b in files.items()]
         entries.append(('/map/mapcoli/ma00a_grd.wihkar', self.coli, 0))
+        entries += [('/map/mapcoli/%s.wihkar' % name, b, 0) for name, b in more_coli]
         arh = bytearray(b'arh2' + struct.pack('<III', len(entries), 16, 0))
         ard = bytearray()
         for path, data, un in entries:
@@ -415,7 +420,8 @@ class MapOverlayTest(unittest.TestCase):
             extra = [str(stub / 'sdl_stub.c')]
         subprocess.run([clang(), '-std=gnu11', '-O1', '-Wall',
                         f'-I{stub}', f'-I{rt}', f'-I{rt / "platform"}', *extra, str(ROOT / 'tests/map_overlay_check.c'),
-                        str(rt / 'mod_zip.c'), str(rt / f'platform/{plat}.c'), str(rt / 'platform/common.c'), *libs,
+                        str(rt / 'map_place.c'), str(rt / 'map_place_coli.c'), str(rt / 'mod_zip.c'),
+                        str(rt / f'platform/{plat}.c'), str(rt / 'platform/common.c'), *libs,
                         '-o', str(exe)], check=True)
         cls.exe = exe
         cls.game = Game(cls.tmp / 'game')
@@ -424,9 +430,9 @@ class MapOverlayTest(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def run_check(self, mods, out, touch=None, put=None, extra=None, log=False):
+    def run_check(self, mods, out, touch=None, put=None, extra=None, log=False, game=None):
         out.mkdir(parents=True, exist_ok=True)
-        env = dict(os.environ, GAME=str(self.game.dir), MODS=str(mods), **(extra or {}))
+        env = dict(os.environ, GAME=str((game or self.game).dir), MODS=str(mods), **(extra or {}))
         if touch:
             env['TOUCH'] = str(touch)
         if put:
@@ -641,6 +647,149 @@ class MapOverlayTest(unittest.TestCase):
         self.assertIn('changed 0', out)
         self.assertIn('changed-after 1', out)
 
+
+    def test_placed_models(self):
+        # game models by reference: a top mod serves group 1 with a chunk the place code reads (the place test's), five
+        # mods place its props at one spot (a site, one added group entry, its log line naming four mods and how many
+        # more) and one of them at a second spot 9 km away (a second site), with a line naming a prop the group has no
+        # instance of (left out alone); a mod places from group 0, whose chunk the place code doesn't read (its site
+        # draws nothing: an empty group made from group 1); a last mod's placements would pass the site cap and leave
+        # it out. The overlay must serve what map_pieces.py combine builds.
+        sys.path.insert(0, str(ROOT / 'tests'))
+        import map_place_test as mpt
+        g = self.game
+        mods = self.tmp / 'placed'
+        head = 'xcx-map-pieces 1\nmade-from wismhd %d %016x\n' % (len(g.hd), mp.xxh64(g.hd))
+        chunk = mpt.group_chunk()
+        folders = []
+
+        def mod(name, lines, files=()):
+            d = mods / name / 'romfs' / 'map' / 'ma9990.pieces'
+            d.mkdir(parents=True)
+            (d / 'pieces.txt').write_text(head + ''.join(x + '\n' for x in lines))
+            for fn, data in files:
+                (d / fn).write_bytes(data)
+            folders.append(d)
+        mod('src', ['chunk wismhd group 1 52 place.xbc1 %d' % len(chunk)], [('place.xbc1', xbc1(chunk))])
+        for i in range(1, 6):
+            mod('p%d' % i, ['place wismhd group 1 0 %d 20 -400 30 1 base' % (1000 + 10 * i),
+                            'place wismhd group 1 1 %d 0 -380 90 2 origin' % (1000 + 10 * i)] +
+                (['place wismhd group 1 0 9000 5 9000 0 1 base', 'place wismhd group 1 2 1000 0 -400 0 1 origin']
+                 if i == 1 else []))
+        mod('bad', ['place wismhd group 0 0 -5000 0 -5000 0 1 origin'])
+        mod('many', ['place wismhd group 1 0 %d 0 20000 0 1 origin' % (20000 + 4000 * k) for k in range(15)])
+        (mods / 'romfs-enabled.txt').write_text(''.join(f.parent.parent.parent.name + '\n' for f in folders))
+        out = self.run_check(mods, self.tmp / 'placed-out')
+        heads, layout, report, gsize, built, _ = mp.combine(str(g.dir), [str(f) for f in folders])
+        self.assertIn('p1, p2, p3, p4 and 1 more: 10 models placed from group 1 at (1010, -400) as group 2', report)
+        self.assertIn('p1: 1 model placed from group 1 at (9000, 9000) as group 3', report)
+        self.assertIn('p1: pieces.txt line 6 left out: prop 2 has no instance in this group to place (group 1)', report)
+        bad = [r for r in report if r.startswith('bad: 1 placement from group 0 left out: ')]
+        self.assertEqual(len(bad), 1, report)
+        self.assertTrue(bad[0].endswith('; group 4 draws nothing'), bad)
+        self.assertIn('the empty group built from group 1 (%d bytes)' % len(mp.place_group(chunk, [])[0]), report)
+        self.assertIn('many: map pieces left out: its placements would make more than 16 sites with the mods above '
+                      'it', report)
+        for r in report:
+            if 'placed from group' in r or 'left out' in r or 'draws nothing' in r:
+                self.assertIn('line', out)
+                self.assertTrue(any(ln.endswith(r) for ln in out.splitlines()), (r, out))
+        served = self.tmp / 'placed-out'
+        f = 'wismhd'
+        self.assertEqual((served / 'ma9990.wismhd').read_bytes(), heads[f])
+        data = bytearray(mp.readb(mp.game_file(str(g.dir), mp.DATA[f])))
+        for p, n, m, fn, blob, _ in layout[f]:
+            data.extend(bytes(p - len(data)))
+            data[p:p + n] = blob
+        self.assertEqual((served / 'ma9990.wismda').read_bytes(), bytes(data))
+        c, off = mp.table_at(heads[f], 'group')
+        self.assertEqual(c, 5)   # the game's two, then the three sites
+        site = [blob for p, n, m, fn, blob, _ in layout[f] if fn == 'group-2'][0]
+        d = zlib.decompress(site[48:])
+        self.assertEqual(struct.unpack_from('<I', d, mpt.B + 20)[0], 10)   # the ten placements of the five mods
+        empty = [p for p, n, m, fn, blob, _ in layout[f] if fn == 'empty']
+        self.assertEqual(len(empty), 1)
+        e = heads[f][off + 64 * 4:off + 64 * 5]
+        self.assertEqual((e[:36], struct.unpack_from('<I', e, 52)[0]), (bytes(36), empty[0]))
+
+    def test_placed_collision(self):
+        # game models by reference with their collision: a game whose sea-wide collision file and a region one are the
+        # made-up files of tests/map_place_coli_test.py (bodies at the place test chunk's two instance spots). A top
+        # mod serves group 1 with that chunk; 'outpost' places prop 0 twice (one at twice the size) and prop 1 with
+        # coli lines, prop 0 once without, and prop 2 (no instance: left out, so no collision either); 'bodies' adds a
+        # body of its own to the sea-wide file with a bodies line (in before the placed ones); 'old' names a region file
+        # made for another game version (its models placed without collision); 'noline' names one without a made-from
+        # line (left out whole); 'both' adds bodies to the region file it copies from (the build's own copy is used). The
+        # served collision file must be what map_pieces.py combine builds.
+        sys.path.insert(0, str(ROOT / 'tests'))
+        import map_place_coli_test as mpc
+        import map_place_test as mpt
+        src, dst = mpc.source_file(), mpc.target_file()
+        g = Game(self.tmp / 'game-placed-coli', coli=dst, more_coli=[('ma01a_grd', src)])
+        mods = self.tmp / 'placed-coli'
+        head = 'xcx-map-pieces 1\nmade-from wismhd %d %016x\n' % (len(g.hd), mp.xxh64(g.hd))
+        made = 'made-from mapcoli/ma01a_grd %d %016x\n' % (len(src), mp.xxh64(src))
+        chunk = mpt.group_chunk()
+        folders = []
+
+        def mod(name, lines, files=()):
+            d = mods / name / 'romfs' / 'map' / 'ma9990.pieces'
+            d.mkdir(parents=True)
+            (d / 'pieces.txt').write_text(head + ''.join(x + '\n' for x in lines))
+            for fn, data in files:
+                (d / fn).write_bytes(data)
+            folders.append(d)
+        mod('src', ['chunk wismhd group 1 52 place.xbc1 %d' % len(chunk)], [('place.xbc1', xbc1(chunk))])
+        body = mp.bodies_bytes({'array': 1, 'esize': 176, 'count': 1, 'recs': bytes(176), 'over': [], 'items': [],
+                                'ptrs': [], 'tail': b''})
+        mod('bodies', ['made-from mapcoli/ma00a_grd %d %016x' % (len(dst), mp.xxh64(dst)),
+                       'bodies mapcoli/ma00a_grd b.bin %d' % len(body)], [('b.bin', body)])
+        mod('outpost', [made.strip(),
+                        'place wismhd group 1 0 1000 20 -400 30 1 base coli ma01a_grd',
+                        'place wismhd group 1 0 1100 0 -400 90 2 origin coli ma01a_grd',
+                        'place wismhd group 1 1 1200 0 -400 0 1 origin coli ma01a_grd',
+                        'place wismhd group 1 0 1300 0 -400 0 1 origin',
+                        'place wismhd group 1 2 1400 0 -400 0 1 origin coli ma01a_grd'])
+        mod('old', ['made-from mapcoli/ma01a_grd %d 0123456789abcdef' % len(src),
+                    'place wismhd group 1 1 1500 0 -400 0 1 origin coli ma01a_grd'])
+        mod('noline', ['place wismhd group 1 1 1600 0 -400 0 1 origin coli ma01a_grd'])
+        mod('both', [made.strip(), 'bodies mapcoli/ma01a_grd b.bin %d' % len(body),   # the build's own copy of the file
+                     'place wismhd group 1 1 1700 0 -400 0 1 origin coli ma01a_grd'], [('b.bin', body)])
+        (mods / 'romfs-enabled.txt').write_text(''.join(f.parent.parent.parent.name + '\n' for f in folders))
+        out = self.run_check(mods, self.tmp / 'placed-coli-out', game=g)
+        heads, layout, report, gsize, built, _ = mp.combine(str(g.dir), [str(f) for f in folders])
+        self.assertIn('noline: map pieces left out: pieces.txt has no made-from line for mapcoli/ma01a_grd', report)
+        self.assertIn("old: its placed models' collision from mapcoli/ma01a_grd is left out: made for another game "
+                      "version (its mapcoli/ma01a_grd differs from this game's)", report)
+        self.assertIn('outpost: pieces.txt line 8 left out: prop 2 has no instance in this group to place (group 1)',
+                      report)
+        mine = [r for r in report if r.startswith('outpost: collision for')]
+        self.assertEqual(len(mine), 1, report)
+        self.assertTrue(mine[0].startswith('outpost: collision for 3 placed models: 6 bodies (6 compounds, 4 meshes '
+                                           'copied, '), mine[0])
+        for r in report:
+            if 'collision' in r or 'left out' in r or 'placed from group' in r:
+                self.assertTrue(any(ln.endswith(r) for ln in out.splitlines()), (r, out))
+        self.assertIn('claims-coli 1 0', out)
+        self.assertEqual((self.tmp / 'placed-coli-out' / 'ma00a_grd.wihkar').read_bytes(), built['ma00a_grd'][0])
+        self.assertIn('both: collision for 1 placed model: 2 bodies (2 compounds, 2 meshes copied, ', ' '.join(report))
+        self.assertEqual(built['ma00a_grd'][1:], (1 + 6 + 2, 0, 3))
+        self.assertEqual(built['ma01a_grd'][1:], (1, 0, 1))
+        v = mp.coli_view(built['ma00a_grd'][0])
+        self.assertEqual(v['items'][1][2], 2 + 1 + 6 + 2)   # the game's two bodies, the bodies line's, the placed 6 + 2
+        self.assertIn('line outpost: 0 map entries (0 added), 0 lost to higher mods; 6 collision bodies', out)
+        # make --place writes the made-from line for each collision file the place lines name, once
+        places = self.tmp / 'placed-coli-places.txt'
+        places.write_text('place wismhd group 1 0 1000 20 -400 30 1 base coli ma01a_grd\n'
+                          'place wismhd group 1 1 1200 0 -400 0 1 origin coli ma01a_grd  # a sign\n'
+                          'place wismhd group 1 0 1300 0 -400 0 1 origin\n')
+        made_dir = self.tmp / 'placed-coli-made'
+        r = subprocess.run([sys.executable, str(ROOT / 'tools' / 'map_pieces.py'), 'make', str(made_dir), '--game',
+                            str(g.dir), '--place', str(places)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        txt = (made_dir / 'pieces.txt').read_text()
+        self.assertEqual(txt.count('made-from mapcoli/'), 1, txt)
+        self.assertIn(made, txt)
 
     def test_collision_only_and_a_mod_left_out_later(self):
         # first: collision bodies for the scene root's array, and a map line this game can't take (plan leaves it
