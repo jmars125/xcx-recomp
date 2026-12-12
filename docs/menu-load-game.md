@@ -5,9 +5,9 @@ Save row into a Data row. It opens a list of two rows: Save, which opens the gam
 Load, which opens the game's own Load screen. Confirming a slot there loads that save into the running game. The sub-list
 has nine slots, so seven are left for more Data options.
 
-Status: built and checked on Linux (RADV) with scripted input and screenshots, against the 2.0.0 `main`, on a copy of a
-test profile. Nothing was run on Windows. What was seen, all with the game's own widgets, cursor, sounds and button
-icons:
+Status: built and checked on Linux (RADV) with scripted input and screenshots, against the 2.0.0 `main`, on a copy of
+a test profile. Loading from the menu also runs on Windows. What was seen, all with the game's own widgets, cursor,
+sounds and button icons:
 
 - the menu keeps its eight rows in their order; System keeps its red new-item dot; Data opens a two-row list;
 - Save opens the Save screen, "Save to this slot?" appears for a slot, backing out returns to the list;
@@ -22,10 +22,9 @@ Also checked on Linux, the same way:
 - the save slot pages of PR #204 merged into a scratch copy: Load opens that branch's paged Load screen and a slot
   loads the same way. Both branches add a line to the same places in `recomp/gen.py`, so that merge needs a hand: keep both.
 
-Not checked, and worth checking on Windows: the same menu walk with a keyboard and with a controller; loading from the
-title screen still working (the code does not touch it); the three button icon styles in the Load screen footer (the
-footer is the game's own screen, not drawn here); loading a save from a chapter far from the one being played, with a long
-play time; the mod menu's own row together with the Data row.
+Not checked, and worth checking on Windows: the same menu walk with a keyboard and with a controller; the three button
+icon styles in the Load screen footer (the footer is the game's own screen, not drawn here); loading a save from a
+chapter far from the one being played, with a long play time; the mod menu's own row together with the Data row.
 
 ## What the hooks do
 
@@ -48,12 +47,24 @@ The row table is the game's own data, so the change is made in memory, never in 
 3. Child 1 is the same row with a `this` adjustment of 1. A real menu object is always aligned, so the hook sees the
    marker in the object address and knows the call is for the Load row.
 
-For the Load row the handler hook answers op 6 (choose) by asking the game for the Save and Load screen in load
-mode: the same request the title's Load Game makes (`0x928620`, mode byte 0), made with the scene manager the Save row's
-own handler uses. It answers op 4 (has the request ended?) by asking the original code, and when the request has ended with a
-positive result it starts the field script the title's Continue starts (`fld_continue`, through
-`0x12ebe4`). A cancelled request ends with -1 and starts nothing. Every other op goes to the original code with the real
-object, so the row greys out and shows "cannot do that now" messages exactly like the Save row.
+For the Load row the handler hook answers op 6 (choose) by asking the game for the Save and Load screen in load mode:
+the same request the title's Load Game makes (`0x928620`, mode byte 0), made with the scene manager the Save row's own
+handler uses. It answers op 4 (has the request ended?) by asking the original code, and when the request has ended
+with a positive result it starts the field script the title's Continue starts (`fld_continue`, through `0x12ebe4`).
+Before that it clears what the last map jump left (see below). A cancelled request ends with -1 and starts nothing.
+Every other op goes to the original code with the real object, so the row greys out and shows "cannot do that now"
+messages exactly like the Save row.
+
+### The last map jump
+
+The game keeps the request of its last map jump (`0x1f97d90`, 0x48 bytes): position, world, travel id, flags and the landing
+formation (a `FLD_FormationList` row, -1 for none), which a fast travel sets. The script's `restartGame` (`0x3efa50`,
+through `0xf04a0`) fills a new request from the save, but takes the flags and the formation from the old one. A request
+with a formation puts the party on that formation's spots and writes them over the save's (`0xefa78`). Entering the
+title resets the old request (`0xe9a58`), so the title's Continue and Load Game never see one; without a reset, a load
+from a running game puts the party where the last fast travel landed (#305). The hook therefore sets the same fields to
+the title's values (flags 0, formation -1) right before it starts the script, and only then: a canceled load leaves them
+alone.
 
 ## Labels
 
@@ -69,7 +80,8 @@ so the font, size and colour are the game's. The two texts are in English only, 
 - The main list has exactly eight rows (layout panes, view slots, per-row arrays and the builder's capacity); this
   feature keeps eight and adds a second level to a row that had none. Every sub-list has nine slots: Data uses two.
 - The loaded save replaces the running game through `fld_continue`, as on the title. Anything the title does before its
-  Continue (for example its own fade) is not repeated here; the game's loading screen shows instead.
+  Continue (for example its own fade) is not repeated here, apart from the reset above; the game's loading screen shows
+  instead.
 - A load ended with a positive result in every test (4 for the fourth slot in the list, 1 for the first, which fits
   "the position of the chosen slot"); the code treats every positive result as a load and a negative one as cancelled.
 - A load also tells the mod state (`mod_state_menu_load`, [mod-state.md](mod-state.md)), which then takes the loaded

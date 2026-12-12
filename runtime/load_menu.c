@@ -15,6 +15,7 @@
 // The screen is the one the title's Load Game opens: the request is the one the title makes, with the mode byte 0.
 // The title then starts the saved game by running the field script "fld_continue" once the request ends with a positive
 // result. The menu does the same when the request it made ends the same way (op 4 asks "has the request ended?").
+// Unlike the title, the menu comes from a running game, so it first clears what the last map jump left (below).
 #include "host.h"
 #include "mod_state.h"
 #include <stdatomic.h>
@@ -46,6 +47,13 @@ extern const char rt_game_name[];
 #define RESULT_WORD (MAIN + 0x271fFa0)         // result of the last Save and Load request: 0 none, below 0 cancelled
 #define F_RUN_FIELD_SCRIPT (MAIN + 0x12ebe4)   // (script name): what the title's Continue runs
 #define CONTINUE_SCRIPT (MAIN + 0x1766356)     // "fld_continue"
+#define MAP_JUMP (MAIN + 0x1f97d90)            // the last map jump's request (main+0xefa78 copies it here): the first 0x48
+                                               // bytes of the game state block (state_log.c)
+#define MAP_JUMP_FLAGS 0x31                    // its fields that fld_continue takes over: four flag bytes,
+#define MAP_JUMP_WORD 0x38                     // a word and a byte,
+#define MAP_JUMP_BYTE 0x3c
+#define MAP_JUMP_FORMATION 0x40                // the FLD_FormationList row the party lands on (-1 none), and a flag byte
+#define MAP_JUMP_LAST_FLAG 0x44
 
 static atomic_flag init_lock = ATOMIC_FLAG_INIT;
 static atomic_uintptr_t children;   // the two child rows, process lifetime
@@ -104,6 +112,20 @@ static uint64_t scene_manager(void) {
     return readable(slot, 8) ? LD64(slot) : 0;
 }
 
+// The script's restartGame (main+0x3efa50, through main+0xf04a0) builds a map jump from the save's position, world and
+// travel id, but takes the fields above from the last jump. A fast travel, or another jump with a landing formation, leaves
+// the formation there, and a jump with a formation puts the party on it and writes its spots over the save's
+// (main+0xefa78), so the loaded save would start where the last such jump landed. Entering the title clears the request
+// (main+0xe9a58); this sets the same values. The script may ask its network question before restartGame: the world
+// stands still while that box is up, so no new jump is expected in between.
+static void clear_last_map_jump(void) {
+    ST32(MAP_JUMP + MAP_JUMP_FLAGS, 0);
+    ST32(MAP_JUMP + MAP_JUMP_WORD, 0);
+    ST8(MAP_JUMP + MAP_JUMP_BYTE, 0);
+    ST32(MAP_JUMP + MAP_JUMP_FORMATION, (uint32_t)-1);
+    ST8(MAP_JUMP + MAP_JUMP_LAST_FLAG, 0);
+}
+
 // Entry hook of the Save row's handler. Returns 1 when it has answered the call (the result is in x0).
 int rt_load_menu_handler(Cpu *c) {
     uint64_t self = c->x[0];
@@ -132,6 +154,7 @@ int rt_load_menu_handler(Cpu *c) {
             rt_log("load menu: request ended, result %d", outcome);
             if (outcome > 0 && !memcmp((const void *)(uintptr_t)CONTINUE_SCRIPT, "fld_continue", 13)) {
                 mod_state_menu_load();   // the world loads again for this save, as after the title
+                clear_last_map_jump();
                 rt_call(c, F_RUN_FIELD_SCRIPT, 1, CONTINUE_SCRIPT);
                 rt_log("load menu: started fld_continue");
             }

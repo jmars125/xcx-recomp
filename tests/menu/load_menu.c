@@ -20,6 +20,7 @@ const char rt_game_name[] = TEST_GAME;
 #define RESULT_WORD (MAIN + 0x271fFa0)
 #define SHOW_ROW (MAIN + 0x560464)
 #define SET_TEXT (MAIN + 0x91720c)
+#define MAP_JUMP (MAIN + 0x1f97d90)   // the last map jump's request, 0x48 bytes
 
 // ---- the host services load_menu.c uses
 static int allocs;
@@ -37,6 +38,7 @@ void *mem_kernel_alloc(uint64_t n, uint64_t align) { (void)align; assert(n == 0x
 typedef struct { uint64_t fn, a0, a1, a2, a3; int n; } Call;
 static Call calls[8];
 static int ncalls;
+static int32_t formation_at_script;   // the request's formation when fld_continue started
 static uint64_t ended_answer;   // what the original handler answers to op 4
 uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
     Call *k = &calls[ncalls++];
@@ -45,6 +47,7 @@ uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
     k->a0 = n > 0 ? va_arg(a, uint64_t) : 0; k->a1 = n > 1 ? va_arg(a, uint64_t) : 0;
     k->a2 = n > 2 ? va_arg(a, uint64_t) : 0; k->a3 = n > 3 ? va_arg(a, uint64_t) : 0;
     va_end(a);
+    if (fn == RUN_SCRIPT) formation_at_script = (int32_t)LD32(MAP_JUMP + 0x40);
     for (int i = 0; i < 19; i++) c->x[i] = 0xdead0000 + i;   // a guest call clobbers the caller-saved registers
     c->x[30] = 0xbad;
     return fn == SAVE_HANDLER ? ended_answer : 0;
@@ -72,6 +75,10 @@ static Cpu cpu(uint64_t x0, uint64_t op) {
 int main(void) {
     char here; stack_lo = (uint64_t)(uintptr_t)&here - 0x100000; stack_hi = (uint64_t)(uintptr_t)&here + 0x100000;
     map(MAIN + 0x2762000, 0x2000); map(MAIN + 0x1d54000, 0x1000); map(MAIN + 0x271f000, 0x1000); map(MAIN + 0x1766000, 0x1000);
+    map(MAIN + 0x1f97000, 0x1000);
+    uint8_t *jump = (uint8_t *)MAP_JUMP, travel[0x60];   // as a fast travel leaves it: every byte set, formation 76
+    memset(jump, 0x5a, sizeof travel); ST32(MAP_JUMP + 0x40, 76);
+    memcpy(travel, jump, sizeof travel);
     memcpy((void *)SCRIPT_NAME, "fld_continue", 13);
     uint64_t manager_var = (uint64_t)(uintptr_t)aligned_alloc(16, 64), manager = 0x4d3690000ull;
     ST64(MANAGER_GOT, manager_var); ST64(manager_var, manager);
@@ -129,6 +136,7 @@ int main(void) {
     ncalls = 0; ended_answer = 1; ST32(RESULT_WORD, (uint32_t)-1);   // ended and cancelled: the answer passes, no script
     c = cpu(real + 1, 4);
     assert(rt_load_menu_handler(&c) && c.x[0] == 1 && ncalls == 1 && !menu_loads);
+    assert(!memcmp(jump, travel, sizeof travel));                     // and the running game's last map jump stays
 
     ncalls = 0; ended_answer = 1; ST32(RESULT_WORD, 4);              // ended again with no request of ours pending: no script
     c = cpu(real + 1, 4);
@@ -139,6 +147,11 @@ int main(void) {
     c = cpu(real + 1, 4);
     assert(rt_load_menu_handler(&c) && c.x[0] == 1 && c.x[30] == 0x1234 && ncalls == 2);
     assert(calls[1].fn == RUN_SCRIPT && calls[1].n == 1 && calls[1].a0 == SCRIPT_NAME && menu_loads == 1);   // the mod state told
+    assert(formation_at_script == -1);   // the last fast travel's landing is gone before the script builds its own jump
+    for (int i = 0; i < (int)sizeof travel; i++) {
+        int formation = i >= 0x40 && i < 0x44, cleared = (i >= 0x31 && i < 0x35) || (i >= 0x38 && i < 0x3d) || i == 0x44;
+        assert(jump[i] == (formation ? 0xff : cleared ? 0 : travel[i]));
+    }
     ncalls = 0; c = cpu(real + 1, 4);                                  // and only once
     assert(rt_load_menu_handler(&c) && ncalls == 1 && menu_loads == 1);
 
