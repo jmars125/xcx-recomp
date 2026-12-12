@@ -415,7 +415,7 @@ class MapOverlayTest(unittest.TestCase):
             extra = [str(stub / 'sdl_stub.c')]
         subprocess.run([clang(), '-std=gnu11', '-O1', '-Wall',
                         f'-I{stub}', f'-I{rt}', f'-I{rt / "platform"}', *extra, str(ROOT / 'tests/map_overlay_check.c'),
-                        str(rt / 'mod_zip.c'), str(rt / f'platform/{plat}.c'), str(rt / 'platform/common.c'), *libs,
+                        str(rt / 'map_place.c'), str(rt / 'mod_zip.c'), str(rt / f'platform/{plat}.c'), str(rt / 'platform/common.c'), *libs,
                         '-o', str(exe)], check=True)
         cls.exe = exe
         cls.game = Game(cls.tmp / 'game')
@@ -641,6 +641,70 @@ class MapOverlayTest(unittest.TestCase):
         self.assertIn('changed 0', out)
         self.assertIn('changed-after 1', out)
 
+
+    def test_placed_models(self):
+        # game models by reference: a top mod serves group 1 with a chunk the place code reads (the place test's), five
+        # mods place its props at one spot (a site, one added group entry, its log line naming four mods and how many
+        # more) and one of them at a second spot 9 km away (a second site), with a line naming a prop the group has no
+        # instance of (left out alone); a mod places from group 0, whose chunk the place code doesn't read (its site
+        # draws nothing: an empty group made from group 1); a last mod's placements would pass the site cap and leave
+        # it out. The overlay must serve what map_pieces.py combine builds.
+        sys.path.insert(0, str(ROOT / 'tests'))
+        import map_place_test as mpt
+        g = self.game
+        mods = self.tmp / 'placed'
+        head = 'xcx-map-pieces 1\nmade-from wismhd %d %016x\n' % (len(g.hd), mp.xxh64(g.hd))
+        chunk = mpt.group_chunk()
+        folders = []
+
+        def mod(name, lines, files=()):
+            d = mods / name / 'romfs' / 'map' / 'ma9990.pieces'
+            d.mkdir(parents=True)
+            (d / 'pieces.txt').write_text(head + ''.join(x + '\n' for x in lines))
+            for fn, data in files:
+                (d / fn).write_bytes(data)
+            folders.append(d)
+        mod('src', ['chunk wismhd group 1 52 place.xbc1 %d' % len(chunk)], [('place.xbc1', xbc1(chunk))])
+        for i in range(1, 6):
+            mod('p%d' % i, ['place wismhd group 1 0 %d 20 -400 30 1 base' % (1000 + 10 * i),
+                            'place wismhd group 1 1 %d 0 -380 90 2 origin' % (1000 + 10 * i)] +
+                (['place wismhd group 1 0 9000 5 9000 0 1 base', 'place wismhd group 1 2 1000 0 -400 0 1 origin']
+                 if i == 1 else []))
+        mod('bad', ['place wismhd group 0 0 -5000 0 -5000 0 1 origin'])
+        mod('many', ['place wismhd group 1 0 %d 0 20000 0 1 origin' % (20000 + 4000 * k) for k in range(15)])
+        (mods / 'romfs-enabled.txt').write_text(''.join(f.parent.parent.parent.name + '\n' for f in folders))
+        out = self.run_check(mods, self.tmp / 'placed-out')
+        heads, layout, report, gsize, built, _ = mp.combine(str(g.dir), [str(f) for f in folders])
+        self.assertIn('p1, p2, p3, p4 and 1 more: 10 models placed from group 1 at (1010, -400) as group 2', report)
+        self.assertIn('p1: 1 model placed from group 1 at (9000, 9000) as group 3', report)
+        self.assertIn('p1: pieces.txt line 6 left out: prop 2 has no instance in this group to place (group 1)', report)
+        bad = [r for r in report if r.startswith('bad: 1 placement from group 0 left out: ')]
+        self.assertEqual(len(bad), 1, report)
+        self.assertTrue(bad[0].endswith('; group 4 draws nothing'), bad)
+        self.assertIn('the empty group built from group 1 (%d bytes)' % len(mp.place_group(chunk, [])[0]), report)
+        self.assertIn('many: map pieces left out: its placements would make more than 16 sites with the mods above '
+                      'it', report)
+        for r in report:
+            if 'placed from group' in r or 'left out' in r or 'draws nothing' in r:
+                self.assertIn('line', out)
+                self.assertTrue(any(ln.endswith(r) for ln in out.splitlines()), (r, out))
+        served = self.tmp / 'placed-out'
+        f = 'wismhd'
+        self.assertEqual((served / 'ma9990.wismhd').read_bytes(), heads[f])
+        data = bytearray(mp.readb(mp.game_file(str(g.dir), mp.DATA[f])))
+        for p, n, m, fn, blob, _ in layout[f]:
+            data.extend(bytes(p - len(data)))
+            data[p:p + n] = blob
+        self.assertEqual((served / 'ma9990.wismda').read_bytes(), bytes(data))
+        c, off = mp.table_at(heads[f], 'group')
+        self.assertEqual(c, 5)   # the game's two, then the three sites
+        site = [blob for p, n, m, fn, blob, _ in layout[f] if fn == 'group-2'][0]
+        d = zlib.decompress(site[48:])
+        self.assertEqual(struct.unpack_from('<I', d, mpt.B + 20)[0], 10)   # the ten placements of the five mods
+        empty = [p for p, n, m, fn, blob, _ in layout[f] if fn == 'empty']
+        self.assertEqual(len(empty), 1)
+        e = heads[f][off + 64 * 4:off + 64 * 5]
+        self.assertEqual((e[:36], struct.unpack_from('<I', e, 52)[0]), (bytes(36), empty[0]))
 
     def test_collision_only_and_a_mod_left_out_later(self):
         # first: collision bodies for the scene root's array, and a map line this game can't take (plan leaves it

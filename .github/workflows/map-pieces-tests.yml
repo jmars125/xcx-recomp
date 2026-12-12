@@ -45,6 +45,7 @@ jobs:
           # The test skips itself without clang; here that would be a pass that tested nothing.
           "$XCX_CLANG" --version
           python tests/map_overlay_test.py -v
+          python tests/map_place_test.py -v
           python tests/havok_writer_test.py -v
       - name: Compile the overlay and its callers
         shell: bash
