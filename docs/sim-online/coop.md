@@ -166,7 +166,13 @@ table, the same clash rules and the same log once something hooks them.
   session's run shows which callers came up and who answered. Call it from your own thread: the table can be a few
   hundred lines.
 
-No rows are registered yet, and nothing turns an add-on's session on, so the game's answer stands. Simulated online's
+The native screen hooks are a user of the table (jmars125/xcx-recomp#422): while an add-on's session is on in Online mode
+Co-op or Hybrid with an add-on owning a card, hook 7 (`main+0xc8960`, "in an online squad?", outside the details screen)
+and hook 10 (`main+0xc8908`, "online state ready?") ask it, and the owner `native ui` has one row per named caller: the
+enabled checks of four rows of the main menu's Online submenu (`main+0x838360`, `0x838440`, `0x838448`, `0x838558`,
+`0x838560`, `0x838640`, `0x838648`), each answering yes, each with its reason in the log. The table already takes the
+check as well as the caller, so it needed no change. Hook 7's yes replaces a tail call to `main+0x4dd310`, which is why
+only callers that read no online object have a row; no other caller gets a yes. Simulated online's
 own rows (offline growth, its own buffs' follow-ups) come with the features that need them, and an add-on's rows with
 the add-on. A deny list and an allow list both fit: rows for the callers you name, and the game's
 answer (your provider's) for the rest; or rows that answer up for the callers you name and down for the others you know
