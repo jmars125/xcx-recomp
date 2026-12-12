@@ -39,7 +39,7 @@ static float lib_focus_line_bottom,lib_box_bottom;   // the focused row's line u
 // H the merges' heading, R the restart line, O left out, Y caveat, G grey, N a summary; M the Merge now button, W
 // merging, X the next start's heading, then its lines as above, Z none to merge, S the start-up lines' heading, A the
 // merge-automatically box, D a mod's own lines under its row, E none for it, U Revert to the start-up list, Q Restart
-// now), and the rows' Up buttons
+// now, L a row's unmet requirement), and the rows' Up buttons
 static char prio_lines[64][340],prio_tag[64];static int prio_count;static ImVec2 prio_up_low[32],prio_up_high[32];
 static ImVec2 prio_off_low[32],prio_off_high[32];static bool prio_off_shown[32];   // Turn off buttons; T lines: tags
 static ImVec2 prio_merge_low,prio_merge_high,prio_auto_low,prio_auto_high,prio_undo_low,prio_undo_high,prio_restart_low,prio_restart_high;
@@ -157,6 +157,22 @@ static bool row_title(const char *label,bool selected) {
     return pressed;
 }
 
+// An enabled game-file mod left out for its requirements (romfs_mods_unmet: as the file map decided): the line to show
+// greyed, or NULL. Asked again when the mods change (a capability switched, a mod updated or turned on) and once a
+// second.
+static const char *needs_of(const char *id) {
+    static char ids[128][65],line[128][260];static int n;static double next;static uint32_t gen;
+    double now=ImGui::GetTime();uint32_t g=romfs_mods_generation();
+    if(now>=next||g!=gen||n>=128){n=0;next=now+1.0;gen=g;}   // full: read again (more mods than rows shown at once)
+    for(int i=0;i<n;++i)if(!strcmp(ids[i],id))return line[i][0]?line[i]:nullptr;
+    char why[200];int unmet=romfs_mods_unmet(id,why,sizeof why);
+    snprintf(ids[n],sizeof ids[n],"%s",id);
+    if(unmet==2)snprintf(line[n],sizeof line[n],"%s",menu_text(UI_MODS_NEEDS_BAD));
+    else if(unmet)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_NEEDS),why);
+    else line[n][0]=0;
+    return line[n++][0]?line[n-1]:nullptr;
+}
+
 static void library_row(const ModLibRow &r,int i,int &index,char *picked,size_t cap,bool focus,const char *label) {
     ImGui::PushID(r.id);
     if(row_title(label,i==index)){snprintf(picked,cap,"%s",r.id);index=i;}
@@ -172,7 +188,14 @@ static void library_row(const ModLibRow &r,int i,int &index,char *picked,size_t 
     if(lib_row_count<128)snprintf(lib_rows[lib_row_count++],sizeof lib_rows[0],"%s",label);
 #endif
     UiTextId state=!r.installed?UI_MODS_STATE_AVAILABLE:r.update&&r.in_library?UI_MODS_STATE_UPDATE:r.enabled?UI_MODS_STATE_ON:UI_MODS_STATE_OFF;
-    ImGui::TextDisabled("%s",menu_text(state));keep_row_in_view(id,top,back);ImGui::Spacing();ImGui::PopID();
+    const char *needs=r.installed&&r.enabled&&!strcmp(r.kind,"romfs")?needs_of(r.id):nullptr;
+    if(needs){   // on, but left out: the reason, and an update pending under it (it may drop the requirement)
+        ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",needs);ImGui::PopTextWrapPos();   // the column is narrow
+        if(state==UI_MODS_STATE_UPDATE)ImGui::TextDisabled("%s",menu_text(state));
+    }else{
+        ImGui::TextDisabled("%s",menu_text(state));
+    }
+    keep_row_in_view(id,top,back);ImGui::Spacing();ImGui::PopID();
 }
 
 static char requested_owner[65],requested_page[65];
@@ -292,7 +315,12 @@ static void mod_priority(const ModLibView &v,bool idle) {
 #ifdef XCX_MOD_UI_TESTING
             if(i<32){prio_off_low[i]=ImGui::GetItemRectMin();prio_off_high[i]=ImGui::GetItemRectMax();prio_off_shown[i]=true;}
 #endif
-            ImGui::SameLine();ImGui::Text("%d. %s",i+1,name);PRIO_LINE('P',name);
+            const char *needs=needs_of(ids[i]);
+            ImGui::SameLine();
+            if(needs){   // listed and on, but not loaded: greyed, with what it needs
+                ImGui::TextDisabled("%d. %s",i+1,name);PRIO_LINE('P',name);
+                ImGui::SameLine();ImGui::TextDisabled("%s",needs);PRIO_LINE('L',needs);
+            }else{ImGui::Text("%d. %s",i+1,name);PRIO_LINE('P',name);}
             // the mods behind the restart line: updated, or turned on, since the game read its tables
             if(changed[i]){
                 const char *what=menu_text(changed[i]==1?UI_MODS_CHANGED_UPDATED:UI_MODS_CHANGED_ON);

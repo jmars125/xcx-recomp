@@ -546,6 +546,8 @@ void rt_boot(void) {
     romfs_mods_claim_also(collect_sheets_claims);   // the Collectopedia's picture sheets (runtime/collect_sheets.c)
     cheats_start();
     achievements_start();
+    // the capabilities registered so far (mod_capability_set), for XCX Setup's Mods window (mods/capabilities.txt)
+    mod_capabilities_publish();
     dev_state_start();
     state_log_start();
     dev_warp_start();

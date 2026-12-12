@@ -3,16 +3,21 @@
     python tests/mods_manager_test.py
 """
 import hashlib
+import json
 import io
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import time
+import tracemalloc
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -123,6 +128,140 @@ class ModsTest(unittest.TestCase):
             p = self.dest / 'mods' / rel
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(b'x')
+
+    # ---- mods that need a capability (mod.json "requires"; the game's side: tests/mod_state_test.py)
+
+    def needy(self, mid, manifest, on=True):
+        self.put(f'{mid}/romfs/bdat/a.bdat')
+        (self.dest / 'mods' / mid / 'mod.json').write_text(manifest, encoding='utf-8')
+        if on:
+            mods.set_enabled(self.dest, mid, True)
+
+    def caps(self, text):
+        (self.dest / 'mods' / mods.CAPABILITIES).write_text(text, encoding='utf-8')
+
+    def states(self, index=(), lang='en'):
+        catalog = json.loads((ROOT / 'installer' / 'text' / f'{lang}.json').read_text(encoding='utf-8'))
+        cat = lambda key, **params: catalog[key].format(**params)
+        return {r['id']: mods.state_text(cat, r) for r in mods.status(self.dest, list(index))}
+
+    def test_a_mod_that_needs_a_capability_says_so(self):
+        self.needy('needy', '{"id": "needy", "requires": ["globe", "tides"]}')
+        self.needy('resting', '{"requires": ["globe"]}', on=False)
+        self.needy('plain', '{"id": "plain", "requires": []}')
+        self.needy('broken', '{"requires": "globe"}')
+        # the game never ran (or a build from before capabilities.txt): what each needs, not whether the build has it
+        self.assertEqual(self.states(), {
+            'needy': 'On. Needs: globe, tides', 'resting': 'Off. Needs: globe', 'plain': 'On',
+            'broken': 'On. The requires list in its mod.json is not a list of names'})
+        # the game wrote what it registered: on but left out, in the words of the F1 Mods tab
+        self.caps('# what the build registered\nglobe on\ntides off\n')
+        self.assertEqual(self.states(), {
+            'needy': 'On, not loaded: needs tides', 'resting': 'Off', 'plain': 'On',
+            'broken': 'On, not loaded: the requires list in its mod.json is not a list of names'})
+        self.caps('globe on\ntides on\n')
+        self.assertEqual(self.states()['needy'], 'On')
+        self.caps('# a build that registers none\n')
+        self.assertEqual(self.states()['needy'], 'On, not loaded: needs globe, tides')
+        self.assertEqual(self.states(lang='ru')['needy'], 'Включён, не загружен: нужно globe, tides')
+
+    def test_an_update_shows_under_the_requirement(self):
+        self.needy('needy', '{"requires": ["globe"]}')
+        (self.dest / 'mods' / 'needy' / 'library.ini').write_text('version = 1\n', encoding='utf-8')
+        self.caps('globe off\n')
+        entry = {'id': 'needy', 'name': 'Needy', 'kind': 'romfs', 'version': '2', 'url': 'https://example.invalid/a.zip'}
+        self.assertEqual(self.states([entry])['needy'], 'On, not loaded: needs globe; Update available')
+
+    def test_parts_say_what_they_need_on_their_own_rows(self):
+        self.needy('isle.full', '{"requires": ["globe"]}')
+        self.needy('isle.extra', '{}')
+        self.caps('')
+        entry = {'id': 'isle', 'name': 'Isle', 'kind': 'romfs', 'version': '',
+                 'parts': [{'id': 'full', 'name': 'Full'}, {'id': 'extra', 'name': 'Extra'}]}
+        row = mods.status(self.dest, [entry])[0]
+        self.assertEqual({p['mid']: p['needs'] for p in row['parts']},
+                         {'isle.full': {'names': 'globe', 'bad': False, 'known': True}, 'isle.extra': None})
+        self.assertNotIn('needs', row)
+
+    def test_lua_mods_and_mods_without_mod_json_need_nothing(self):
+        self.put('plain/romfs/x.bin', 'luamod/mod.ini')
+        (self.dest / 'mods' / 'luamod' / 'mod.json').write_text('{"requires": ["globe"]}', encoding='utf-8')
+        rows = {m['id']: m for m in mods.installed(self.dest)}
+        self.assertIsNone(rows['plain']['needs'])
+        self.assertNotIn('needs', rows['luamod'])   # the requirement check is the game-file mods' (romfs_mods.c)
+
+    def test_a_capabilities_file_older_than_the_game_is_not_used(self):
+        # the game rewrites it at each start: one older than the exe is from another build (an update not yet started,
+        # or an older release that never writes it)
+        self.needy('needy', '{"requires": ["globe"]}')
+        self.caps('globe off\n')
+        exe = self.dest / mods.GAME_EXE
+        exe.write_bytes(b'x')
+        caps = self.dest / 'mods' / mods.CAPABILITIES
+        os.utime(caps, (exe.stat().st_mtime - 60,) * 2)
+        self.assertEqual(self.states()['needy'], 'On. Needs: globe')
+        os.utime(caps, (exe.stat().st_mtime + 60,) * 2)   # the game started since
+        self.assertEqual(self.states()['needy'], 'On, not loaded: needs globe')
+
+    def test_a_capabilities_file_from_the_future_is_not_used(self):
+        # not one the game wrote at its last start, and it would stay newer than every exe installed after it
+        self.needy('needy', '{"requires": ["globe"]}')
+        self.caps('globe on\n')
+        caps = self.dest / 'mods' / mods.CAPABILITIES
+        os.utime(caps, (time.time() + 3600,) * 2)
+        self.assertEqual(self.states()['needy'], 'On. Needs: globe')
+        os.utime(caps, (time.time(),) * 2)
+        self.assertEqual(self.states()['needy'], 'On')
+
+    def test_only_regular_files_of_a_sane_size_are_read(self):
+        # the window lists the mods whatever is in the files' places: nothing is opened that could block or fill memory
+        self.needy('needy', '{"requires": ["globe"]}')
+        root = self.dest / 'mods'
+        caps = root / mods.CAPABILITIES
+        line = b'globe on\n'
+        caps.write_bytes(line + b'#' * (mods.CAPABILITIES_MAX - 1 - len(line)))
+        self.assertEqual(mods.read_capabilities(root), {'globe': True})
+        caps.write_bytes(line + b'#' * (mods.CAPABILITIES_MAX - len(line)))   # one byte more
+        self.assertIsNone(mods.read_capabilities(root))
+        self.assertEqual(self.states()['needy'], 'On. Needs: globe')
+        manifest = root / 'needy' / 'mod.json'
+        size = manifest.stat().st_size
+        self.assertIsNotNone(mods.read_regular(manifest, size + 1))
+        self.assertIsNone(mods.read_regular(manifest, size))   # the limit itself is too big, as in plat_file_read
+        # a mod.json is read below plat_file_read's 1 GiB, and takes the memory of its own size, not of the limit
+        tracemalloc.start()
+        try:
+            self.assertEqual(mods.requires_unmet(root / 'needy', {}), (1, ['globe']))
+            self.assertLess(tracemalloc.get_traced_memory()[1], 4 << 20)
+        finally:
+            tracemalloc.stop()
+        sized = lambda n: mock.patch.object(mods.os, 'stat', return_value=mock.Mock(st_mode=stat.S_IFREG, st_size=n))
+        with mock.patch.object(mods, 'open', mock.mock_open(read_data=b'{"requires": ["globe"]}'), create=True) as opened:
+            with sized((1 << 30) - 1):
+                self.assertEqual(mods.requires_unmet(root / 'needy', {}), (1, ['globe']))
+            opened.reset_mock()
+            with sized(1 << 30):
+                self.assertEqual(mods.requires_unmet(root / 'needy', {}), (0, []))
+            opened.assert_not_called()
+        special = [Path.mkdir] + ([os.mkfifo] if hasattr(os, 'mkfifo') else [])   # a folder; on Linux a FIFO too
+        for make in special:
+            for path in (caps, manifest):
+                path.unlink()
+                make(path)
+            with mock.patch.object(mods, 'open', create=True) as opened:   # opening a FIFO would wait for a writer
+                self.assertIsNone(mods.read_capabilities(root))
+                self.assertEqual(mods.requires_unmet(root / 'needy', {}), (0, []))   # as a mod.json that is not there
+                opened.assert_not_called()
+            self.assertEqual(self.states()['needy'], 'On')
+            for path in (caps, manifest):
+                path.rmdir() if path.is_dir() else path.unlink()
+                path.write_bytes(b'x')
+
+    def test_the_capabilities_file_is_read_line_by_line(self):
+        self.put('x/romfs/a.bin')
+        self.assertIsNone(mods.read_capabilities(self.dest / 'mods'))
+        self.caps('# comment\nglobe on\ntides off\nbroken\nmoon maybe\n\n')
+        self.assertEqual(mods.read_capabilities(self.dest / 'mods'), {'globe': True, 'tides': False})
 
     def test_hand_placed_layouts(self):
         # #125: folders unpacked into mods/ as they come are moved to mods/<id>/romfs

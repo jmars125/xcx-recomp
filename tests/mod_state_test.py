@@ -5,6 +5,7 @@ from a script; these tests check the answers and the files. Needs clang (MSYS2 U
 """
 import json
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 FLAG = 0xC000 + 1           # the first mod flag id used here
 REWARD = 0x8000 + 1         # a mod survey reward row's flag_index
 MAP_TRIES = 5               # sessions started per script when the harness can't map the guest addresses (run_script)
+
+sys.path.insert(0, str(ROOT))
+from installer import mods  # noqa: E402  (Setup's reader, compared with the game's)
 
 
 def clang():
@@ -539,6 +543,179 @@ class ModState(unittest.TestCase):
         self.assertEqual(self.answers(out, 'get'), [['1', '2']])
         s = self.state()
         self.assertEqual((s['mods']['reef']['flags'], s['mods']['isle']['flags']), ({'found': 2}, {'seen': 8}))
+
+    # ---- mods that need a capability (mod.json "requires")
+
+    def reef_requires(self, *names):
+        self.mod('reef', {'id': 'reef', 'version': '1', 'regions': [25], 'requires': list(names),
+                          'flags': [{'name': 'found', 'type': 1, 'id': FLAG + 10}]})
+
+    def test_a_requirement_is_met_only_while_its_capability_is_on(self):
+        self.reef_requires('globe')
+        out = self.run_script('needs reef', 'cap globe 1', 'needs reef', 'cap globe 0', 'needs reef', 'needs isle')
+        self.assertEqual(self.answers(out, 'needs'), [['1', 'globe'], ['0', '-'], ['1', 'globe'], ['0', '-']])
+        self.assertEqual(self.answers(out, 'cap'), [['globe', '1'], ['globe', '0']])
+
+    def test_an_unknown_requirement_leaves_the_mod_out_and_is_named(self):
+        self.reef_requires('globe', 'moonlight')
+        out = self.run_script('cap globe 1', 'needs reef')
+        self.assertEqual(self.answers(out, 'needs'), [['1', 'moonlight']])
+        self.reef_requires('Not-A-Name')   # no build registers a name outside the id rule: never met, not echoed
+        out = self.run_script('cap globe 1', 'needs reef')
+        self.assertEqual(out[-1], 'needs 2 -')
+
+    def test_a_requires_that_is_not_a_list_of_names_leaves_the_mod_out(self):
+        # an author's mistake must not load the mod on a build that lacks what it needs
+        for requires in ('"globe"', '["globe", 1]', '{"globe": 1}', '[1]'):
+            self.mod('reef', '{"id": "reef", "version": "1", "requires": %s}' % requires)
+            out = self.run_script('cap globe 1', 'needs reef')
+            self.assertEqual(out[-1], 'needs 2 -', requires)
+        self.mod('reef', '{"id": "reef", "requires": []}')   # an empty list needs nothing
+        out = self.run_script('needs reef')
+        self.assertEqual(self.answers(out, 'needs'), [['0', '-']])
+        # not JSON before it: a requires anywhere in the text counts as not a list; with none, loaded (the mod state
+        # reports the file)
+        self.mod('reef', '{"id": "reef" "requires": ["globe"]}')
+        out = self.run_script('needs reef')
+        self.assertEqual(self.answers(out, 'needs'), [['2', '-']])
+        self.mod('reef', '{"id" "reef", "requires": ["globe"]}')   # a missing colon as well
+        out = self.run_script('needs reef')
+        self.assertEqual(self.answers(out, 'needs'), [['2', '-']])
+        self.mod('reef', '{"id": "reef" "version": "1"}')
+        out = self.run_script('needs reef')
+        self.assertEqual(self.answers(out, 'needs'), [['0', '-']])
+        # a mistake after a requires that was read whole: that requires decides
+        self.mod('reef', '{"id": "reef", "requires": ["globe"], "version": "1",}')
+        out = self.run_script('needs reef', 'cap globe 1', 'needs reef')
+        self.assertEqual(self.answers(out, 'needs'), [['1', 'globe'], ['0', '-']])
+
+    def test_a_byte_order_mark_is_skipped(self):
+        (self.mods / 'reef').mkdir(exist_ok=True)
+        (self.mods / 'reef' / 'mod.json').write_bytes(b'\xef\xbb\xbf{"id": "reef", "requires": ["globe"]}')
+        out = self.run_script('needs reef', 'cap globe 1', 'needs reef')
+        self.assertEqual(self.answers(out, 'needs'), [['1', 'globe'], ['0', '-']])
+
+    def test_every_missing_name_of_a_longer_list_is_named(self):
+        self.reef_requires('globe', 'far-chart', 'moonlight', 'tides')
+        out = self.run_script('cap far-chart 1', 'needs reef', 'cap globe 1', 'cap tides 1', 'needs reef')
+        self.assertEqual([l for l in out if l.startswith('needs ')],
+                         ['needs 1 globe, moonlight, tides', 'needs 1 moonlight'])
+
+    def test_a_capability_with_an_invalid_name_is_refused(self):
+        out = self.run_script('cap Globe 1', 'cap globe! 1', 'cap 9lives 1')
+        self.assertEqual(self.answers(out, 'cap'), [['Globe', '0'], ['globe!', '0'], ['9lives', '0']])
+        self.assertEqual(len([l for l in out if 'not registered: not a valid name' in l]), 3)
+
+    def test_capabilities_past_32_are_logged_and_not_registered(self):
+        out = self.run_script(*[f'cap c{i:02d} 1' for i in range(34)])
+        caps = self.answers(out, 'cap')
+        self.assertEqual(caps[:32], [[f'c{i:02d}', '1'] for i in range(32)])
+        self.assertEqual(caps[32:], [['c32', '0'], ['c33', '0']])
+        self.assertEqual(len([l for l in out if 'not registered: 32 at most' in l]), 2)
+
+    def test_a_capability_registered_off_changes_nothing(self):
+        out = self.run_script('cap globe 0', 'cap globe 0', 'cap globe 1', 'cap globe 1')
+        self.assertEqual([l for l in out if l.startswith('log mods: capability')],
+                         ['log mods: capability globe off', 'log mods: capability globe on'])
+
+    def test_a_mod_whose_requirement_goes_off_keeps_its_state_and_gets_it_back(self):
+        self.reef_requires('globe')
+        self.run_script('cap globe 1', f'set 1 {FLAG + 10} 2', f'set 1 {FLAG} 7', *self.save())
+        self.assertEqual(self.state()['mods']['reef']['flags'], {'found': 2})
+        section = self.state()['mods']['reef']
+        # the capability off: reef is left out as if turned off; its section stays as it was through a save
+        out = self.run_script('cap globe 0', *self.load(), f'get 1 {FLAG + 10}', f'set 1 {FLAG} 8', *self.save(time=1100))
+        self.assertEqual(self.answers(out, 'get'), [['1', '0']])
+        self.assertEqual(self.state()['mods']['reef'], section)
+        # switched off and on again while the game runs: the value is answered again once it is back
+        out = self.run_script('cap globe 1', *self.load(time=1100), f'get 1 {FLAG + 10}', 'cap globe 0', 'present 30',
+                              f'get 1 {FLAG + 10}', 'cap globe 1', 'present 30', f'get 1 {FLAG + 10}')
+        self.assertEqual(self.answers(out, 'get'), [['1', '2'], ['1', '0'], ['1', '2']])
+
+    # ---- what XCX Setup's Mods window reads (installer/mods.py)
+
+    def test_the_capabilities_are_written_for_setup_once_published(self):
+        caps = self.mods / 'capabilities.txt'
+        self.run_script('cap globe 1', 'cap tides 0')
+        self.assertFalse(caps.exists())   # nothing before the boot's registrations are done
+        self.run_script('publish')
+        self.assertEqual(mods.read_capabilities(self.mods), {})   # a build that registers none says so
+        self.run_script('cap globe 1', 'cap tides 0', 'cap moon 1', 'publish')
+        self.assertEqual(mods.read_capabilities(self.mods), {'globe': True, 'tides': False, 'moon': True})
+        # all 32 at their longest, and a 33rd refused: the file holds the 32, each whole
+        names = [f'c{i:02d}' + 'x' * 60 for i in range(33)]
+        self.run_script(*[f'cap {n} {i % 2}' for i, n in enumerate(names)], 'publish')
+        self.assertEqual(mods.read_capabilities(self.mods), {n: bool(i % 2) for i, n in enumerate(names[:32])})
+        # registered or switched after boot: written again
+        self.run_script('cap globe 1', 'publish', 'cap globe 0', 'cap moon 1')
+        self.assertEqual(mods.read_capabilities(self.mods), {'globe': False, 'moon': True})
+        self.assertTrue(caps.read_text().startswith('#'))
+
+    def test_the_capabilities_are_written_into_a_linked_mods_folder_but_make_none(self):
+        # mods moved to another drive: a symbolic link, or on Windows a junction (which needs no rights)
+        link = Path(self.tmp.name) / 'linked'
+        if os.name == 'nt':
+            import _winapi
+            _winapi.CreateJunction(str(self.mods), str(link))
+        else:
+            link.symlink_to(self.mods, target_is_directory=True)
+        self.run_script('cap globe 1', 'publish', env={'XCX_MOD_DIR': str(link)})
+        self.assertEqual(mods.read_capabilities(self.mods), {'globe': True})
+        os.rmdir(link) if os.name == 'nt' else link.unlink()   # the link alone, not what it leads to
+        missing = Path(self.tmp.name) / 'no-mods'
+        out = self.run_script('cap globe 1', 'publish', env={'XCX_MOD_DIR': str(missing)})
+        self.assertFalse(missing.exists())
+        self.assertFalse([line for line in out if 'NOT written' in line])   # not tried, rather than tried and failed
+
+    def test_setup_reads_requires_as_the_game_does(self):
+        # installer/mods.py's requires_unmet is a port of mod_requires_unmet: every verdict and name the same
+        base = ['{"requires": ["globe"]}', '{"requires": ["globe", "tides", "moon"]}', '{"requires": []}', '{}',
+                 '{"requires": "globe"}', '{"requires": ["globe", 1]}', '{"requires": {"globe": 1}}',
+                 '{"requires": ["Globe"]}', '{"requires": ["glob\\u0065"]}', '{"requires": ["%s"]}' % ('a' * 64),
+                 '{"id": "reef" "requires": ["globe"]}', '{"id" "reef", "requires": ["globe"]}',
+                 '{"id": "reef" "version": "1"}', '{"requires": ["globe"], "version": "1",}',
+                 '{"requires": ["moon"], "requires": ["globe"]}', '{"requires": ["globe"], "requires": 5}',
+                 '{"requires": ["globe",]}', '{"a": [[[[1]]]], "requires": ["tides"]}', 'not json',
+                 '{"note": "the \\"requires\\" key", "requires": ["globe"]}', '\ufeff{"requires": ["tides"]}',
+                 '{"x": tru\u0000e, "requires": ["moon"]}', '[]', '',
+                 # as raw bytes: nesting at and past the reader's 32 levels, unterminated text, bytes no name has
+                 b'{"a": ' + b'[' * 32 + b']' * 32 + b', "requires": ["globe"]}',   # 32 levels: read
+                 b'{"a": ' + b'[' * 33 + b']' * 33 + b', "requires": ["globe"]}',   # 33: not JSON, so requires is bad
+                 b'{"requires": ["glo', b'{"requires": ["globe"', b'{"requires": ["globe\\', b'{"requires": ["gl\xffbe"]}',
+                 b'{"requires": ["glob\xc3\xa9"]}', b'{\x0c"requires": ["globe"]}', b'{\x00"requires": ["globe"]}',
+                 b'{"requires":\x0b["tides"]}']
+        # and seeded mutations of them (a byte changed, inserted or dropped, the text cut short), so a change to one
+        # reader alone shows up even where no file above exercises it
+        rng = random.Random(449)
+        fuzz = []
+        for _ in range(300):
+            raw = bytearray(rng.choice(base[:20]).encode('utf-8'))
+            at = rng.randrange(len(raw) + 1)
+            what = rng.randrange(4)
+            if what == 0 and at < len(raw):
+                raw[at] = rng.choice(b'{}[],:" \\aeglors0\x00\xff')
+            elif what == 1:
+                raw.insert(at, rng.choice(b'{}[],:" \\aeglors0\x00\xff'))
+            elif what == 2 and at < len(raw):
+                del raw[at]
+            else:
+                del raw[at:]
+            fuzz.append(bytes(raw))
+        for caps in ({}, {'globe': True}, {'globe': True, 'tides': True, 'moon': False}):
+            script = [f'cap {name} {int(on)}' for name, on in caps.items()]
+            texts = base + fuzz
+            for i, text in enumerate(texts):
+                (self.mods / f'm{i}').mkdir(exist_ok=True)
+                (self.mods / f'm{i}' / 'mod.json').write_bytes(text if isinstance(text, bytes) else text.encode('utf-8'))
+                script.append(f'needs m{i}')
+            game = [line.split(' ', 2)[1:] for line in self.run_script(*script) if line.startswith('needs ')]
+            setup = []
+            for i in range(len(texts)):
+                unmet, lacks = mods.requires_unmet(self.mods / f'm{i}', caps)
+                setup.append([str(unmet), ', '.join(lacks) or '-'])
+            self.assertEqual(len(game), len(texts))
+            for text, g, s in zip(texts, game, setup):
+                self.assertEqual(s, g, (text, caps))
 
     def run_switching(self, lines):
         """run_script with 'off <id>' / 'on <id>' lines that change romfs-enabled.txt between presents."""

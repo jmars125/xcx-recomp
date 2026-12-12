@@ -102,3 +102,26 @@ uint32_t mod_state_loads(void);
 // of mods while the game runs from a load.
 uint32_t mod_state_switches(void);
 int mod_state_current(void);
+
+// ---- Requirements (docs/mod-state.md, "Mods that need a capability")
+// A capability is a name the runtime registers for something a build may or may not have (the mod id rule), on or
+// off. A mod's mod.json may require some ("requires": ["globe"]); a mod whose requirement is unknown to this build or
+// off is left out as if it were turned off (runtime/romfs_mods.c), so its saved state stays dormant and comes back
+// with the capability. Registering one that is on, or switching one, has the mods read again; the call waits for a
+// look at the list that is under way (it walks the mods' files), so call it at boot, before the game opens its first
+// file (data tables and map pieces are read at start-up: a later switch reaches them at the next start), or from a
+// thread that may wait that long. A name that breaks the mod id rule, or past 32 names, is logged and not registered.
+void mod_capability_set(const char *name, int on);
+int mod_capability_on(const char *name);
+// Writes mods/capabilities.txt (each name registered, "on" or "off", a line each) for XCX Setup's Mods window, and
+// again at each later registration or switch. Called once at boot, after the boot's own mod_capability_set calls
+// (runtime/boot.c); nothing is written before it. Every build with it writes the file at each start, with no
+// capability line when it registers none, so Setup can tell such a build from an older one.
+void mod_capabilities_publish(void);
+// 1 when the mod in folder requires a capability that is unknown or off, the names it lacks into why (", " between
+// them); 2 when its "requires" is not a list of names (a string, a number, a name outside the mod id rule), or when
+// the file is not JSON before its requires but names one, why empty. Either way the mod is left out. 0 when it has
+// none or all are on, and when its mod.json is missing or not JSON and names no requires (the mod state reports the
+// file where it reads it). Reads the file each call: the readers of the enabled mods ask romfs_mods_unmet, which keeps
+// the file map's verdicts.
+int mod_requires_unmet(const char *folder, char *why, size_t cap);

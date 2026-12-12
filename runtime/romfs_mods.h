@@ -32,10 +32,16 @@ int rt_world_loaded(void);   // 1 in the world after the title screen; 0 at the 
 uint32_t romfs_mods_scene(void);   // both in one read: romfs_mods_world_loads() * 2 + romfs_mods_at_title()
 // A save loaded from the in-game menu: the next world files are a new load of the world, as after the title.
 void romfs_mods_load_started(void);
-// The enabled mods' ids as this file reads romfs-enabled.txt (valid ids, in order, without repeats; each 65 bytes); how
-// many. A generation bumped whenever the list changed or a mod was updated in place.
+// The enabled mods' ids as this file reads romfs-enabled.txt (valid ids, in order, without repeats; each 65 bytes),
+// without those whose mod.json requires a capability that is unknown or off, or whose requires is not a list of names
+// (mod_requires_unmet); how many.
+// A generation bumped whenever the list changed or a mod was updated in place.
 #define ROMFS_MODS_MAX 32
 int romfs_mods_enabled(char (*ids)[65], int cap);
+// Whether the enabled mod id is left out for its mod.json's requires, as the last rebuild of the file map decided
+// (mod_requires_unmet's answer: 1 with the missing names in why, 2 for a requires that is not a list of names, 0
+// loaded); a mod that rebuild did not look at is asked now.
+int romfs_mods_unmet(const char *id, char *why, size_t cap);
 uint32_t romfs_mods_generation(void);
 // The mods folder (XCX_MOD_DIR, else "mods" beside xcx.exe); NULL when there is none.
 const char *romfs_mods_dir(void);
@@ -79,7 +85,8 @@ int romfs_mods_premerge_state(void);
 // AUTO_MS (romfs_mods.c) is merged ahead as by romfs_mods_premerge, without Merge now. Set saves xcx.ini.
 int romfs_mods_auto_merge(void);
 void romfs_mods_set_auto_merge(int on);
-// The ids of romfs-enabled.txt in order, the top (winning) mod first, into ids; the count.
+// The ids of romfs-enabled.txt in order, the top (winning) mod first, into ids; the count. All of them, those left out
+// for an unmet requirement too (the Mods tab lists those, saying why): what is loaded is romfs_mods_enabled.
 int romfs_mods_priority(char (*ids)[65], int cap);
 // Swaps the mod with the one above it (up) or below it in romfs-enabled.txt; 1 when the list was written, 0 when it
 // could not be (the log says why), -1 when there was nothing to move (the mod is no longer listed, or no mod is on

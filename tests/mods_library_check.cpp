@@ -28,6 +28,11 @@ __attribute__((weak)) int rt_mods_ui_submit(const ModAction *) { return 0; }
 __attribute__((weak)) int rt_mods_ui_intent(const struct ModIntent *) { return 0; }
 __attribute__((weak)) int romfs_mods_priority(char (*)[65], int) { return 0; }
 __attribute__((weak)) int romfs_mods_move(const char *, int) { return 0; }
+__attribute__((weak)) int romfs_mods_unmet(const char *, char *why, size_t cap) {
+    if (why && cap) why[0] = 0;
+    return 0;
+}
+__attribute__((weak)) uint32_t romfs_mods_generation(void) { return 1; }
 __attribute__((weak)) int romfs_mods_tables_changed(void) { return 0; }
 __attribute__((weak)) int bdat_merge_status(int, char *, size_t, int *) { return 0; }
 __attribute__((weak)) int bdat_merge_mod_tag(const char *, char *out, size_t, int *flags) {

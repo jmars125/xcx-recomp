@@ -158,6 +158,10 @@ what is in `mods/`:
   name that is not an id, a zip) gets a line saying why, in the F1 Mods tab and in Setup's Mods window.
   `installer/mods.py` and `runtime/mod_library.c` both carry these rules (`normalise`); `tests/mods_manager_test.py`
   checks they agree.
+- An enabled game-file mod whose `mod.json` requires a capability the build lacks or has off is not loaded; the Mods
+  window's State column says so in the F1 Mods tab's words, from what the game wrote at its last start
+  (`mods/capabilities.txt`), or says what the mod needs when that file is missing or older than the game: [mod-state.md](mod-state.md),
+  "Mods that need a capability".
 - When two game-file mods have the same file, the one higher in `mods/romfs-enabled.txt` wins; a mod turned on goes
   to the top, and the F1 Mods tab's **Mod priority** list moves mods up and down. Data tables (`bdat/*.bdat`) that several
   of them have are merged instead (`runtime/bdat_merge.c`), table by table and row by row against the game's own
