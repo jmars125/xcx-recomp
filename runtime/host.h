@@ -371,7 +371,13 @@ typedef struct {
     int  (*join)(const char *passcode);                // the join card: 1 = joined, 0 = failed, 2 = pending; the passcode the player typed
     int  (*friends)(void);                             // Play with Friends: 1 = session started
     void (*leave)(void);                               // drop the pending create or join: called once when its wait times out (leaving the squad comes later)
+    unsigned flags;                                    // ONLINE_ADDON_* bits; read only when size covers it, 0 for an add-on built without it
+    void (*start)(void);                               // the Start button of the details screen; read only when size covers it and ONLINE_ADDON_DETAILS is set
 } OnlineAddon;
+// flags: the add-on has a details screen. After its create or join answered OK, the game's own details screen opens (when the Online mode
+// routes the card to the add-on); its Start button calls `start` and its Leave button calls `leave`. Bits this build does not know are
+// dropped at registration. Like create, join, friends and leave, `start` runs on the game's UI thread, inside the details screen hook: return at once.
+enum { ONLINE_ADDON_DETAILS = 1 };
 // The longest passcode: what the player may type for join (letters, digits and hyphens, entered with the recomp's own text entry, not the
 // game's keyboard) and what create's buffer holds. One cap for both.
 enum { ONLINE_ADDON_PASSCODE_MAX = 64 };

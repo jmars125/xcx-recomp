@@ -232,6 +232,8 @@ typedef struct {
     int  (*join)(const char *passcode);                // Play in Private Squad: 1 = joined, 0 = failed, 2 = pending
     int  (*friends)(void);                             // Play with Friends: 1 = session started
     void (*leave)(void);                               // the player left the add-on's squad
+    unsigned flags;                                    // ONLINE_ADDON_DETAILS: the add-on has a details screen
+    void (*start)(void);                               // the Start button of the details screen
 } OnlineAddon;
 
 int  online_addon_register(const OnlineAddon *addon);  // at start, before the Online mode applies; 1 = accepted
@@ -250,7 +252,9 @@ What it does:
    returns 0.
 2. **What is kept.** A copy of the struct, read up to `size`: an add-on built with a shorter struct gets the fields it
    lacks as zero (NULL handlers), one built with a longer struct (a later version) is read up to the fields this build
-   knows. `size` must cover `options`, or the call is refused. `name` is kept as a pointer, so it must outlive the run.
+   knows. `size` must cover `options`, or the call is refused. A field is read only when `size` covers it: `flags` and
+   `start` come after `leave`, so an add-on built without them has no details screen. `flags` bits this build doesn't
+   have are left out with a log line, and `start` without `ONLINE_ADDON_DETAILS` is dropped. `name` is kept as a pointer, so it must outlive the run.
    Option bits this build doesn't have are left out, with a log line. So are Play with Friends, Create Private Squad
    and Play in Private Squad when their handler (`friends`, `create`, `join`) is NULL: the card hooks would have
    nothing to call, so such an option stays with the mode's other owner, and the log says which bits went. One add-on
