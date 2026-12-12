@@ -1,4 +1,4 @@
-"""The eight setup steps of docs/installer.md: check, extract, dlc, lift, compile, prepare, dlss, cleanup.
+"""The nine setup steps of docs/installer.md: check, extract, dlc, lift, compile, prepare, dlss, ffx, cleanup.
 
 Extraction runs in this process through tools/extract.py (the package's sibling tools/, which ships with it) and the
 bundled hactool; lift and compile run the bundled Python on recomp/gen.py and tools/build_game.py, whose output goes to
@@ -6,7 +6,8 @@ bundled hactool; lift and compile run the bundled Python on recomp/gen.py and to
 with the bundled clang (hostcheck.c).
 
 Install folder: exefs/, romfs/ (romfs.bin, index.json), aoc/<index>/ (the add-on content's RomFS), profile/, xcx.exe
-and its DLLs, nvngx_dlss.dll (with --dlss), romfs-index.bin, xcx_xlate.exe, xcx.ini, xcx-install.json.
+and its DLLs, nvngx_dlss.dll (with --dlss), the FidelityFX library (with --fsr4) and licenses/, romfs-index.bin,
+xcx_xlate.exe, xcx.ini, xcx-install.json.
 Temp folder (<temp>/<dest name>-<hash>): check/ (ExeFS of both inputs, the host check), gen/ (C), build/ (objects),
 logs/ (kept by the cleanup).
 """
@@ -19,6 +20,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 import urllib.request
@@ -139,6 +141,28 @@ def remove(path):
         shutil.rmtree(path)
     elif path.exists() or path.is_symlink():
         path.unlink()
+
+
+def download(rep, step, url, size, sha256, part):
+    """url into part (a .part name in the temp folder), with step's 'download' progress, checked against the pinned
+    size and SHA-256. Raises OSError (a bad file too) or http.client.HTTPException: a connection cut mid-file raises
+    IncompleteRead, which is not an OSError. A failure leaves no part file behind."""
+    rep.progress(step, 'download', 0, size, 'bytes', force=True)
+    try:
+        part.parent.mkdir(parents=True, exist_ok=True)
+        h, done = hashlib.sha256(), 0
+        with urllib.request.urlopen(url, timeout=60) as r, open(part, 'wb') as f:
+            while block := r.read(1 << 20):
+                f.write(block)
+                h.update(block)
+                done += len(block)
+                rep.progress(step, 'download', min(done, size), size, 'bytes')
+        if done != size or h.hexdigest() != sha256:
+            raise OSError(f'{done} bytes, SHA-256 {h.hexdigest()[:16]}, not the expected file')
+    except BaseException:
+        remove(part)
+        raise
+    return part
 
 
 def replace_file(src, dst):
@@ -1271,31 +1295,183 @@ class Dlss(Step):
             rep.warning('warn.dlss_kept', path=str(target))
             return {'kept': True}
         part = ctx.temp / (DLSS_DLL + '.part')
-        rep.progress('dlss', 'download', 0, DLSS_SIZE, 'bytes', force=True)
         rep.log(f'dlss: {DLSS_URL} (license {DLSS_LICENSE})')
         try:
-            part.parent.mkdir(parents=True, exist_ok=True)
-            h, done = hashlib.sha256(), 0
-            with urllib.request.urlopen(DLSS_URL, timeout=60) as r, open(part, 'wb') as f:
-                while block := r.read(1 << 20):
-                    f.write(block)
-                    h.update(block)
-                    done += len(block)
-                    rep.progress('dlss', 'download', min(done, DLSS_SIZE), DLSS_SIZE, 'bytes')
-            if done != DLSS_SIZE or h.hexdigest() != DLSS_SHA256:
-                raise OSError(f'{done} bytes, SHA-256 {h.hexdigest()[:16]}, not the expected file')
+            download(rep, 'dlss', DLSS_URL, DLSS_SIZE, DLSS_SHA256, part)
             replace_file(part, target)
             remove(part)
-        # urllib's errors, timeouts and a bad file; a connection cut mid-file raises http.client.IncompleteRead,
-        # which is not an OSError
-        except (OSError, http.client.HTTPException) as e:
+        except (OSError, http.client.HTTPException) as e:   # urllib's errors, timeouts, a bad file (download)
             remove(part)
             rep.warning('warn.dlss_download_failed', url=DLSS_URL, detail=str(e)[:300])
             return {'failed': True}
         return {'installed': DLSS_VERSION}
 
 
-# ---- 7. clean up
+# ---- 7. FidelityFX libraries (upscaler = fsr4)
+
+FFX_VERSION = '2.4.0'   # AMD FidelityFX SDK: FSR 4.1.2 and FSR 3.1
+FFX_SDK = f'https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v{FFX_VERSION}/Kits/FidelityFX'
+# name in the install folder: (url, size, SHA-256). The SDK's docs/license.md lists both signed DLLs among the files
+# under its MIT terms; it goes to licenses/ beside them.
+FFX_LOADER = 'amd_fidelityfx_loader_vk.dll'
+FFX_UPSCALER = 'amd_fidelityfx_upscaler_vk.dll'
+FFX_PINS = {
+    FFX_LOADER: (f'{FFX_SDK}/signedbin/{FFX_LOADER}', 39184,
+                 '38a56a01fb3565c0757d9f5c1e4e69de4b65e5f2e5769b323b200dc1f142bab9'),
+    FFX_UPSCALER: (f'{FFX_SDK}/signedbin/{FFX_UPSCALER}', 36135696,
+                   '4a7e895af6e0b615d40a84d59eb8c2b1054ad91cdd0c739567940270d51bdab7'),
+}
+FFX_LICENSE = ('AMD-FidelityFX-SDK-license.md', f'{FFX_SDK}/docs/license.md', 65770,
+               '32357259b965d6a8001e9e508ba60eda6034027c5923a7d226ffbaff813c2bfb')
+
+
+def amd_gpu(host):
+    """An AMD GPU among the host check's Vulkan devices, by name ("AMD Radeon RX 9070 XT", RADV's "AMD Radeon RX
+    7900 XTX (RADV NAVI31)"): the GPUs FSR 4 may run on. Which of them it does run on, the game learns from the
+    library's version list."""
+    return any('AMD' in d['name'].upper() or 'RADEON' in d['name'].upper() for d in (host or {}).get('devices', []))
+
+
+def ffx_windows():
+    """Which library the Ffx step installs: AMD's DLLs (Windows) or fsr4up-vk built here (Linux). A function, so the
+    tests take both paths on either system."""
+    return os.name == 'nt'
+
+
+def fsr4up():
+    """installer/fsr4up.py, which builds fsr4up-vk; None in a release that predates it."""
+    try:
+        from . import fsr4up as m
+    except ImportError:
+        return None
+    return m
+
+
+class Ffx(Step):
+    """With --fsr4 and an AMD GPU (or --fsr4-any-gpu): the FidelityFX library the game loads for upscaler = fsr4,
+    beside it, and its licences in licenses/. Windows: AMD's signed loader and upscaler DLLs from the FidelityFX SDK
+    repository, pinned. Linux: AMD publishes no Linux library, so fsr4up-vk (installer/fsr4up.py) is built here from
+    AMD's pinned upscaler DLL and fsr4up-vk's pinned source archive with the bundled toolchain. Each file is handled
+    on its own: one that is neither the pinned one nor the one the last run installed is the player's and is kept, and
+    the other DLL is still fetched. A failure warns and is tried again on the next run; the game runs on FXAA without
+    the library."""
+
+    id = 'ffx'
+
+    def files(self):
+        """The library files in the install folder."""
+        if ffx_windows():
+            return list(FFX_PINS)
+        m = fsr4up()
+        return [m.FSR4UP_SO if m else 'amd_fidelityfx_upscaler_vk.so']
+
+    def key(self, ctx):   # ffx-2: the record changed ('kept' was True, now the names), so an older one runs again
+        o = ctx.options
+        if not getattr(o, 'fsr4', False) and not getattr(o, 'fsr4_any_gpu', False):
+            return fingerprint('ffx-2', 'off')
+        pins = [FFX_VERSION, *(sha for _, _, sha in FFX_PINS.values()), FFX_LICENSE[3]]
+        if not ffx_windows():
+            m = fsr4up()
+            pins = [FFX_PINS[FFX_UPSCALER][2], FFX_LICENSE[3],
+                    *((m.FSR4UP_COMMIT, m.FSR4UP_SHA256) if m else ('no-builder',))]
+        gate = 'any-gpu' if getattr(o, 'fsr4_any_gpu', False) else 'amd'
+        return fingerprint('ffx-2', 'windows' if ffx_windows() else 'linux', gate, *pins)
+
+    def current(self, ctx, record):
+        # A run skipped for want of an AMD GPU runs again: the GPU is known only once the check ran, after the plan,
+        # and a player may have added one since. Without one that run is a log line.
+        if record.get('failed') or record.get('skipped') or record.get('kept') is True:   # True: see key()
+            return False
+        return all((ctx.dest / n).is_file() for n in (*record.get('files', {}), *record.get('kept', ())))
+
+    def run(self, ctx):
+        o, rep = ctx.options, ctx.reporter
+        # files: the hashes of our files in the folder. It goes into every record below, so whatever this run does, the
+        # next one still knows ours.
+        last = (ctx.record(self.id) or {}).get('files', {})
+        files, kept = {n: sha for n, sha in last.items() if (ctx.dest / n).is_file()}, []
+        forced = getattr(o, 'fsr4_any_gpu', False)
+        if not getattr(o, 'fsr4', False) and not forced:
+            return {'files': files}
+        if not forced and not amd_gpu(getattr(ctx, 'host', None)):
+            # The box is ticked by default, so most players without an AMD GPU never chose it: a log line, no warning
+            rep.log('ffx: no AMD GPU among the Vulkan devices, nothing downloaded')
+            return {'skipped': 'no_amd', 'files': files}
+        try:   # each file in the folder is ours (the hash recorded, or the pin) or else the player's
+            found = {n: file_sha256(ctx.dest / n) for n in self.files() if (ctx.dest / n).is_file()}
+        except OSError as e:   # a file the setup may not read
+            rep.warning('warn.ffx_failed', detail=str(e)[:300])
+            return {'failed': True, 'files': files}
+        for name, sha in found.items():
+            if sha == last.get(name) or name in FFX_PINS and sha == FFX_PINS[name][2]:
+                files[name] = sha
+            else:
+                files.pop(name, None)
+                kept.append(name)
+        for name in kept:
+            rep.warning('warn.ffx_kept', path=str(ctx.dest / name))
+        wanted = [n for n in self.files() if n not in kept]
+        if not wanted:
+            return {'kept': kept, 'files': files}
+        work = ctx.temp / 'ffx'
+        try:
+            # The licence first: a site that fails there has not cost a download of the libraries or a build
+            lic = download(rep, 'ffx', *FFX_LICENSE[1:], work / (FFX_LICENSE[0] + '.part'))
+            built = self.fetch_windows(ctx, work, wanted, files) if ffx_windows() else self.build_linux(ctx, work)
+            (ctx.dest / 'licenses').mkdir(parents=True, exist_ok=True)
+            replace_file(lic, ctx.dest / 'licenses' / FFX_LICENSE[0])
+            for name, path in built.items():   # last: a failure above leaves the old ones in place
+                replace_file(path, ctx.dest / name)
+                files[name] = file_sha256(path)
+        except (OSError, http.client.HTTPException) as e:   # downloads (download), the build, a DLL the game holds
+            rep.warning('warn.ffx_failed', detail=str(e)[:300])
+            return {'failed': True, 'files': files}
+        finally:
+            remove(work)
+        return {'installed': FFX_VERSION, 'kept': kept, 'files': files}
+
+    def fetch_windows(self, ctx, work, wanted, files):
+        """The wanted DLLs into work/; {install name: path}. Not one in place with the pinned hash."""
+        out = {}
+        for name in wanted:
+            url, size, sha = FFX_PINS[name]
+            if files.get(name) == sha:
+                continue
+            ctx.reporter.log(f'ffx: {url}')
+            out[name] = download(ctx.reporter, 'ffx', url, size, sha, work / (name + '.part'))
+        return out
+
+    def build_linux(self, ctx, work):
+        """fsr4up-vk built from AMD's upscaler DLL and its source archive (installer/fsr4up.py build) and its notices
+        into licenses/; {install name: path}."""
+        m = fsr4up()
+        if not m:
+            raise OSError('this release has no fsr4up-vk builder (installer/fsr4up.py)')
+        rep, lay = ctx.reporter, ctx.layout
+        url, size, sha = FFX_PINS[FFX_UPSCALER]
+        rep.log(f'ffx: {url}; fsr4up-vk {m.FSR4UP_URL}')
+        dll = download(rep, 'ffx', url, size, sha, work / (FFX_UPSCALER + '.part'))
+        src = download(rep, 'ffx', m.FSR4UP_URL, m.FSR4UP_SIZE, m.FSR4UP_SHA256, work / 'fsr4up-vk.tar.gz.part')
+        # Its licence files must be there before anything is built: the library does not go out without them
+        with tarfile.open(src) as t:
+            names = set(t.getnames())
+        for name in m.LICENSE_FILES:
+            if f'fsr4up-vk-{m.FSR4UP_COMMIT}/{name}' not in names:
+                raise OSError(f'the fsr4up-vk archive has no {name}')
+        rep.progress('ffx', 'build', force=True)
+        # work/build: a folder of its own, since build() empties the folder it gets (the downloads stay in work/)
+        so = m.build(dll, src, work / 'build', work / 'out', cxx=lay.llvm / 'bin' / 'clang++',
+                     sysroot=lay.sysroot or Path('/'),
+                     vk_include=lay.deps / 'include' if lay.deps else Path('/usr/include'), python=lay.python,
+                     log=lambda line: rep.log(f'ffx: {line}'))
+        # fsr4up-vk's licence and its notices for the AMD code and data it carries, from the sources build() unpacked
+        (ctx.dest / 'licenses').mkdir(parents=True, exist_ok=True)
+        for name in m.LICENSE_FILES:
+            replace_file(work / 'build' / 'src' / name, ctx.dest / 'licenses' / f'fsr4up-vk-{name}')
+        return {m.FSR4UP_SO: so}
+
+
+# ---- 8. clean up
 
 class Cleanup(Step):
     id = 'cleanup'
@@ -1313,10 +1489,10 @@ class Cleanup(Step):
         rep.progress('cleanup', 'temp', force=True)
         for stale in dest.glob('update-merge-*'):
             remove(stale)
-        for name in ('gen', 'build', 'check', 'dlc'):
+        for name in ('gen', 'build', 'check', 'dlc', 'ffx'):
             remove(ctx.temp / name)
         return {}
 
 
 def all_steps():
-    return [Check(), Extract(), Dlc(), Lift(), Compile(), Prepare(), Dlss(), Cleanup()]
+    return [Check(), Extract(), Dlc(), Lift(), Compile(), Prepare(), Dlss(), Ffx(), Cleanup()]

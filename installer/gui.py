@@ -283,6 +283,11 @@ class App:
         self.bind_text(dlss, 'text', 'ui.dlss')
         dlss.pack(anchor='w', pady=(8, 0))
         self.label(f, 'ui.dlss_help', wraplength=600, justify='left').pack(anchor='w', padx=(22, 0))
+        self.fsr4_var = tk.BooleanVar(value=True)
+        fsr4 = ttk.Checkbutton(f, variable=self.fsr4_var)
+        self.bind_text(fsr4, 'text', 'ui.fsr4')
+        fsr4.pack(anchor='w', pady=(8, 0))
+        self.label(f, 'ui.fsr4_help', wraplength=600, justify='left').pack(anchor='w', padx=(22, 0))
         self.update_hint = ttk.Label(f, wraplength=620, justify='left')
         self.update_hint.pack(anchor='w', pady=(8, 0))
         self.extracted_hint.pack(anchor='w', pady=(8, 0))
@@ -369,7 +374,7 @@ class App:
     def form(self):
         return Form(base=self.vars['base'].get(), update=self.vars['update'].get(), dlc=self.vars['dlc'].get(),
                     keys=self.vars['keys'].get(), lang=self.selected_lang(), dest=self.vars['dest'].get(),
-                    dlss=self.dlss_var.get(), prepare_shaders=self.prepare_var.get(),
+                    dlss=self.dlss_var.get(), fsr4=self.fsr4_var.get(), prepare_shaders=self.prepare_var.get(),
                     prepare_again=self.again_var.get())
 
     def refresh_form(self):
@@ -667,7 +672,7 @@ class App:
 # ---- self test ---------------------------------------------------------------------------------------------------
 
 SAMPLE_START = {'type': 'start', 'release': 'selftest', 'mode': 'install', 'dest': 'Z:/selftest/XCX', 'log': 'D:\\log.txt',
-                'steps': ['check', 'extract', 'lift', 'compile', 'prepare', 'dlss', 'cleanup']}
+                'steps': ['check', 'extract', 'lift', 'compile', 'prepare', 'dlss', 'ffx', 'cleanup']}
 SAMPLE_RUN = [
     SAMPLE_START,
     {'type': 'plan', 'run': ['check', 'extract'], 'skip': {}},

@@ -287,6 +287,11 @@ def used_sysroot_files(out, llvm, sysroot, rtlib_build):
     files.update(p for p in [*inc.glob('*.h'), *arch.glob('*.h')] if p.is_file())
     for d in (arch / 'bits', arch / 'sys', arch / 'gnu', arch / 'asm', inc / 'linux', inc / 'asm-generic'):
         files.update(p for p in d.rglob('*') if p.is_file() or p.is_symlink())
+    # libstdc++'s headers whole (12.6 MB, 1.6 MB packed): the game compiles no C++ at install time, but the setup's
+    # FidelityFX step builds fsr4up-vk's C++ library on the player's machine (installer/fsr4up.py build), and a newer
+    # fsr4up-vk pin may read other headers than today's
+    for d in (inc / 'c++', arch / 'c++'):
+        files.update(p for p in d.rglob('*') if p.is_file() or p.is_symlink())
     # The C runtime whole, for PIE links (hostcheck) as well as the game's: lld's trace names the libraries a link
     # script loads but not the script (libc.so, libm.so, libgcc_s.so), and clang's GCC detection needs the crt objects
     lib = sysroot / 'usr' / 'lib' / 'x86_64-linux-gnu'

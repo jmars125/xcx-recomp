@@ -82,6 +82,11 @@ def main(argv=None):
     ap.add_argument('--verify', action='store_true', help='hash every kept file, also those this release made')
     ap.add_argument('--dlss', action='store_true', help="download NVIDIA's nvngx_dlss.dll (NVIDIA RTX SDK license) next "
                                                       'to the game, for upscaler = dlss')
+    ap.add_argument('--fsr4', action='store_true', help="with an AMD GPU: download AMD's FidelityFX libraries (MIT) "
+                                                      'next to the game for upscaler = fsr4; on Linux build fsr4up-vk '
+                                                      'from them')
+    ap.add_argument('--fsr4-any-gpu', action='store_true', help='--fsr4 whatever the GPU (a test: the library present '
+                                                              'on a GPU without FSR 4)')
     ap.add_argument('--prepare-shaders', nargs='?', const='now', default='now',
                     choices=CHOICES,
                     help="the game's shaders: now (a minute or two; the default, as in the window), background (while "

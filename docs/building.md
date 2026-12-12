@@ -163,6 +163,12 @@ One build at a time per work folder; a second one waits.
   replaces as `xcx.exe.release` (`xcx.release` on Linux) unless it is a dev build itself: renaming it back restores the
   release's exe, and the next setup run restores the rest (`romfs-index.bin`, the cheat status, the DLLs).
 
+  A dev build has no FidelityFX step (`installer/steps.py` `Ffx`): `upscaler = fsr4` finds its library beside the exe
+  only if the setup put it there. `--install` copies the exe into a game folder the setup made and leaves the library
+  the setup fetched or built there in place. For an exe elsewhere (`build\dev\...`), point `XCX_FFX_LIB` at the
+  library (Windows: the setup's `amd_fidelityfx_loader_vk.dll`, which finds the upscaler DLL beside itself or beside the
+  exe, so copy both; Linux: its `amd_fidelityfx_upscaler_vk.so`), or copy it beside the exe.
+
   The release's shader translator stays in the folder, and a change to a runtime shader needs `tools\build_shaders.py`
   (MSYS2's `glslc`) first. The setup's record of the install (`xcx-install.json`) is left alone: its exe hash no longer
   matches, so the next setup run compiles the release's code again (the folder's `xcx-build.json` then still describes

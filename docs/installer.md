@@ -25,6 +25,11 @@ The install folder (`main.c` `portable_paths()` reads this layout; it stays port
 <install folder>/
   xcx.exe, SDL3.dll, libopus-0.dll, xcx_xlate.exe
   nvngx_dlss.dll                 NVIDIA DLSS, downloaded by the setup's DLSS step when the player keeps it ticked
+  amd_fidelityfx_loader_vk.dll, amd_fidelityfx_upscaler_vk.dll   AMD FidelityFX (FSR 4) for upscaler = fsr4,
+                                 downloaded by the setup's FidelityFX step on an AMD GPU (Linux:
+                                 amd_fidelityfx_upscaler_vk.so, fsr4up-vk built there by that step)
+  licenses/                      AMD-FidelityFX-SDK-license.md, with them; on Linux also fsr4up-vk-LICENSE and
+                                 fsr4up-vk-THIRD_PARTY_NOTICES.md
   xcx.ini                       language; the other keys as commented defaults (xcx.ini.example)
   exefs/, romfs/                 extracted from the player's files
   profile/                       saves; xcx.exe takes the profile/ next to it before the path baked in at
@@ -243,7 +248,33 @@ Setup's look (`installer/theme.py`) takes the colors of the F1 menu (`runtime/ui
    the library; NGX loads it from the folder of xcx.exe for `upscaler = dlss`. A DLSS library already in the folder (a
    newer one the player put there) is kept. Without an RTX GPU the step only logs and does nothing; a failed download
    warns, the game runs without DLSS, and the next run of the setup tries again.
-7. **Clean up** the temp folder (generated C and objects, about 1.3 GB).
+7. **FidelityFX** (the window's tick box "Get AMD FSR 4 for AMD Radeon graphics cards", on by default, or `--fsr4`;
+   `steps.py`, `Ffx`): the library the game loads for `upscaler = fsr4`, into the install folder. The release carries
+   nothing from AMD; the step fetches it as the DLSS step fetches NVIDIA's. It runs only when the name of one of the
+   Vulkan devices the check found contains "AMD" or "Radeon" (which of them FSR 4 runs on, the game learns from the
+   library); otherwise it writes one log line and does nothing, and checks again on every setup run, so a GPU added
+   later gets it. `--fsr4-any-gpu` (command line only) runs it on any GPU, to test the game with the library on a GPU
+   without FSR 4.
+   - Windows: download AMD's signed `amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll` from the
+     FidelityFX SDK repository at tag v2.4.0 (`Kits/FidelityFX/signedbin`, about 36 MB) and check each one's size
+     and SHA-256; one already there with the pinned hash is not downloaded again.
+   - Linux: AMD ships no Linux library, so the step builds one: fsr4up-vk's `amd_fidelityfx_upscaler_vk.so`, an
+     implementation of the same API that carries AMD's FSR 4 shaders and network data. It downloads AMD's upscaler DLL
+     (as on Windows) and fsr4up-vk's source archive at a pinned commit (both checked by size and SHA-256), reads the
+     DLL as data with fsr4up-vk's `tools/setup.py` (the setup's own Python, `-I`: nothing in the DLL runs) and compiles
+     the library with the setup's clang against its sniper sysroot (`installer/fsr4up.py`). On a Ryzen 5 7600X the
+     build takes about 10 s, plus the downloads (about 36 MB for the DLL, 0.1 MB for the source), and needs about
+     200 MB of temporary space. Nothing from the system is used.
+   The SDK's licence (both DLLs are under its MIT terms), downloaded first, goes to the folder's `licenses/` as
+   `AMD-FidelityFX-SDK-license.md`; on Linux fsr4up-vk's `LICENSE` and `THIRD_PARTY_NOTICES.md` (its notices for the
+   AMD code and data it carries) go there as `fsr4up-vk-LICENSE` and `fsr4up-vk-THIRD_PARTY_NOTICES.md`, and the build
+   does not start when the archive lacks them. The libraries are put in place last, so a failed download or build leaves
+   the old ones. A library in the folder that is neither the pinned one nor what the last run installed is the player's:
+   it is kept, with a warning, and the other DLL is still fetched. A failed download or build warns: the game runs
+   without FSR 4 (the upscaler setting keeps the game's FXAA and the log says why), and the next run of the setup
+   tries again. The step's key is the option and the pins, so a release with new ones fetches again; a library
+   deleted from the folder comes back on the next run.
+8. **Clean up** the temp folder (generated C and objects, about 1.3 GB).
 
 A canceled or failed setup resumes from the last finished step (`xcx-install.json`).
 
@@ -348,7 +379,8 @@ installer/, recomp/, tools/, data/, licenses/, THIRD_PARTY_NOTICES.md, xcx.ini.e
 python/               python-build-standalone 3.14 (with tkinter) + the installer's packages; a .pth puts the folder,
                       tools/ and recomp/ on sys.path
 llvm/                 LLVM 23 (clang, lld, llvm-ar) and llvm/sysroot: the files of the Steam Runtime 3 "sniper" SDK the
-                      game's compile and link read (about 130 files)
+                      game's compile and link read, and libstdc++'s headers (815 files, 12.6 MB) for the FidelityFX
+                      step's C++ build of fsr4up-vk
 runtime/              libxcxrt.a, libxcxrt-v2.a, headers, the install-side sources, xcx.png; deps/ with
                       the Vulkan headers, VMA and a static zstd
 bin/                  xcx_xlate, hactool, ninja, libSDL3.so.0, xcx-unpack (RAR mods)
