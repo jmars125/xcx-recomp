@@ -15,8 +15,9 @@
 
 // Rows 0 to MESSAGE_POOL_ROWS - 1 are the pool for message windows (spare rows of the main message table that no native screen of
 // ours shows); MESSAGE_TOAST_ROW is the text of the game's red "not available offline" toast, which a mod may borrow while it shows a
-// toast of its own.
-enum { MESSAGE_POOL_ROWS = 3, MESSAGE_ROWS = 4, MESSAGE_TOAST_ROW = 3, MESSAGE_TEXT_MAX = 75, MESSAGE_TOAST_MAX = 46,
+// toast of its own, and MESSAGE_LABEL_ROW is the Details screen's timer label, which a mod may borrow while that screen is open. The
+// timer's own text is a pane the adapter fills directly (ONLINE_ADDON_STATUS_MAX characters fit its width).
+enum { MESSAGE_POOL_ROWS = 3, MESSAGE_ROWS = 5, MESSAGE_TOAST_ROW = 3, MESSAGE_LABEL_ROW = 4, MESSAGE_TEXT_MAX = 75, MESSAGE_TOAST_MAX = 46,
        MESSAGE_ORIGINAL_MAX = 128 };
 enum { MESSAGE_TABLE_MAIN, MESSAGE_TABLE_NOTICE, MESSAGE_TABLES };
 
@@ -35,6 +36,7 @@ typedef struct { uint8_t table; uint32_t id, length; uint64_t hash; } MessageRow
         {MESSAGE_TABLE_MAIN, 0x12eb, 102, 0x17632301ee125364ull},  /* spare row 1: a friends-list notice about another player's squad */ \
         {MESSAGE_TABLE_MAIN, 0x12ec, 75, 0xaaec100989bf0914ull},   /* spare row 2: a friends-list notice about the squad and blocked players */ \
         {MESSAGE_TABLE_NOTICE, 0x23e, 46, 0xba0c098abb359378ull},  /* the toast row: shown through the game's toast request 0x241 */ \
+        {MESSAGE_TABLE_MAIN, 0x12f1, 13, 0xe1b54f9756897a58ull},   /* the Details screen's timer label (read by the screen itself) */ \
     }
 #ifdef XCX_MOD_TESTING
 // Test builds keep one copy of the shapes and rows, so a test can describe synthetic tables for the adapter: the translation unit that
@@ -130,6 +132,16 @@ static inline int message_text_holds(const uint8_t *at, const char *original, si
 static inline int message_text_toast_valid(const char *text) {
     size_t n = text ? strlen(text) : 0;
     if (!n || n > MESSAGE_TOAST_MAX) return 0;
+    for (size_t i = 0; i < n; i++)
+        if ((unsigned char)text[i] < 0x20 || (unsigned char)text[i] > 0x7e) return 0;
+    return 1;
+}
+
+// A text for the Details screen's timer label (1 to ONLINE_ADDON_LABEL_MAX printable ASCII characters) or its timer pane (1 to
+// ONLINE_ADDON_STATUS_MAX).
+static inline int message_text_short_valid(const char *text, size_t max) {
+    size_t n = text ? strlen(text) : 0;
+    if (!n || n > max) return 0;
     for (size_t i = 0; i < n; i++)
         if ((unsigned char)text[i] < 0x20 || (unsigned char)text[i] > 0x7e) return 0;
     return 1;

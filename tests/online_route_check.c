@@ -45,10 +45,12 @@ static int fake_join(const char *passcode) { return !strcmp(passcode, "ABC123");
 static int fake_friends(void) { return 1; }
 static int left;
 static void fake_leave(void) { left++; }
+static int started;
+static void fake_start(void) { started++; }
 
 static const unsigned PRIVATE = 1u << OPT_FRIENDS | 1u << OPT_CREATE | 1u << OPT_PASSCODE;
 static OnlineAddon fake(void) {
-    OnlineAddon a = {sizeof(OnlineAddon), "test add-on", PRIVATE, fake_create, fake_join, fake_friends, fake_leave};
+    OnlineAddon a = {sizeof(OnlineAddon), "test add-on", PRIVATE, fake_create, fake_join, fake_friends, fake_leave, 0, NULL};
     return a;
 }
 
@@ -135,6 +137,32 @@ int main(void) {
     CHECK(got && got->size == sizeof(OnlineAddon));
     CHECK(online_route_apply() == 0);
     for (int o = 0; o < OPT_COUNT; o++) CHECK(online_owner(o) == (o == OPT_QUICK ? OWN_EXT : OWN_GAME));
+
+    // flags and start come after leave: an add-on built without them reads as no details screen, one built with them keeps both, a start
+    // handler without the flag is dropped and a flag this build doesn't have is left out.
+    reset("coop");
+    a = fake();
+    a.size = (unsigned)(offsetof(OnlineAddon, leave) + sizeof a.leave);
+    a.flags = ONLINE_ADDON_DETAILS, a.start = fake_start;
+    CHECK(online_addon_register(&a) == 1);
+    got = online_addon();
+    CHECK(got && got->leave == fake_leave && !got->flags && !got->start);
+    reset("coop");
+    a = fake();
+    a.flags = ONLINE_ADDON_DETAILS, a.start = fake_start;
+    CHECK(online_addon_register(&a) == 1);
+    got = online_addon();
+    CHECK(got && got->flags == ONLINE_ADDON_DETAILS && got->start == fake_start);
+    if (got) got->start();
+    CHECK(started == 1);
+    reset("coop");
+    a = fake();
+    a.start = fake_start;
+    CHECK(online_addon_register(&a) == 1 && !online_addon()->flags && !online_addon()->start);
+    reset("coop");
+    a = fake();
+    a.flags = ONLINE_ADDON_DETAILS | 1u << 20, a.start = fake_start;
+    CHECK(online_addon_register(&a) == 1 && online_addon()->flags == ONLINE_ADDON_DETAILS);
 
     // A handler left NULL takes only its own option out, and the log names it: create missing drops Create Private
     // Squad, join missing drops Play in Private Squad; Hybrid routes them as usual (the game's: simulated online
