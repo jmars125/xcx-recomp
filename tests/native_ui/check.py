@@ -17,7 +17,6 @@ s = (ROOT / 'tests/actions/lua_driver.c').read_text()
 s = s.replace('#include "mod_internal.h"', '#include "mod_internal.h"\n#include "mod_native_ui.h"')
 s = s.replace('mod_ui_reset(argv[2]);', 'mod_ui_reset(argv[2]);mod_native_ui_reset();mod_native_ui_support(!getenv("NATIVE_TEST_UNSUPPORTED"));')
 s = s.replace('else if(sscanf(argv[i],"pump=%u",&ms)==1)', 'else if(sscanf(argv[i],"native=%u",&ms)==1)printf("native %u %d\\n",ms,mod_native_ui_confirm(ms));else if(sscanf(argv[i],"pump=%u",&ms)==1)')
-s = s.replace('mod_ui_shutdown();mod_runtime_stop(rt);', 'printf("features %u\\n",mod_native_ui_features());mod_ui_shutdown();mod_runtime_stop(rt);')
 s = s.replace('#include "mod_native_ui.h"', '#include "mod_native_ui.h"\nint addon_step(const char *);void addon_summary(void);')
 s = s.replace('else return 2;}', 'else if(!addon_step(argv[i]))return 2;}')
 s = s.replace('mod_packages_free(plan);return 0;}', 'mod_packages_free(plan);addon_summary();return 0;}')
@@ -36,7 +35,7 @@ if WIN:
 libs = [] if WIN else ['-ldl', '-lm']
 subprocess.run([CC, *flags, out / 'driver.c', *source, io, *core, *libs, '-o', out / ('host' + EXE)], cwd=ROOT, env=env, check=True)
 # Guest-side adapter: the real registry, intent queue and hook code, a scripted pad, no Lua.
-subprocess.run([CC, *flags, ROOT / 'tests/native_ui/adapter.c', ROOT / 'runtime/native_ui_adapter.c', ROOT / 'runtime/mod_native_ui.c',
+subprocess.run([CC, *flags, ROOT / 'tests/native_ui/adapter.c', ROOT / 'runtime/native_ui_adapter.c', ROOT / 'runtime/mod_native_ui.c', ROOT / 'runtime/session_answers.c',
                 ROOT / 'runtime/mod_settings.c', ROOT / 'tests/native_ui/addon_steps.c', io, '-o', out / ('adapter' + EXE), *libs], cwd=ROOT, env=env, check=True)
 subprocess.run([out / ('adapter' + EXE)], cwd=ROOT, env=env, check=True)
 # The message table text edits; XCX_MESSAGE_TABLE=<the player's us-common_ms.bdat> also checks them on the real table.

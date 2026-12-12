@@ -210,6 +210,8 @@ class HookSites(unittest.TestCase):
             self.assertIn(entry, native_ui.WORDS)
             self.assertIn(caller - 4, native_ui.WORDS)
         self.assertIn(native_ui.SQUAD_INPUT_ONLINE - 4, native_ui.WORDS)
+        for fn in (0x40f1dc, 0x40f1ec):  # the busy window's on and off, called by the squad state hook
+            self.assertIn(fn, native_ui.WORDS)
         self.refuses(native_ui, native_ui.WORDS)
 
     def test_render_lists(self):

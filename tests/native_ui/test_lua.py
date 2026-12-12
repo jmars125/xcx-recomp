@@ -1,11 +1,9 @@
-"""host.online.register_addon (and the registry's door, host.native_ui.register) through the production Lua runtime, and the native intent a registered option runs."""
+"""host.online.register_addon through the production Lua runtime, and the native intent a registered option runs."""
 from pathlib import Path
 import os, subprocess, tempfile, unittest
 
 ADDON = 'host.online.register_addon{version=1,create="host",join="join"}'
 REGISTER = ADDON
-# What the first piece's doc sample passed to the registry, which has no feature to ask for any more.
-OLD_SAMPLE = 'host.native_ui.register{version=1,online_entry=true}'
 
 class Registration(unittest.TestCase):
     def run_mod(self, code, steps=(), unsupported=False, event='', second='', taken=False):
@@ -29,38 +27,27 @@ class Registration(unittest.TestCase):
             return r.stdout
     def test_registration_runs_option_action_without_overlay(self):
         out = self.run_mod('assert(' + REGISTER + ')', steps=('close', 'native=2', 'pump=60', 'native=3', 'pump=60'))
-        self.assertIn('native 2 1', out); self.assertIn('native 3 1', out); self.assertIn('features 1', out)
+        self.assertIn('native 2 1', out); self.assertIn('native 3 1', out)
         self.assertIn('text=ran join', out); self.assertNotIn(' error ', out)
     def test_unbound_options_are_refused(self):
         out = self.run_mod('assert(' + REGISTER + ')', steps=('close', 'native=0', 'native=1', 'native=4', 'pump=40'))
         self.assertIn('native 0 0', out); self.assertIn('native 1 0', out); self.assertIn('native 4 0', out); self.assertNotIn('ran ', out)
-    def test_plain_register_claims_nothing(self):
-        # The registry has no feature to ask for: a plain register is refused and takes no owner, so the add-on's registration still succeeds,
-        # in the same mod and in another one (a mod that copied the first piece's doc sample must not take the owner from the co-op add-on).
-        out = self.run_mod('local ok,why=' + OLD_SAMPLE + ';assert(not ok and why=="unsupported");assert(' + ADDON + ')')
-        self.assertNotIn(' error ', out); self.assertIn('features 1', out); self.assertIn('addon registered=1 calls=1 name=alpha ', out)
-        out = self.run_mod('assert(not ' + OLD_SAMPLE + ')', second='assert(' + ADDON + ')')
-        self.assertNotIn(' error ', out); self.assertIn('features 1', out); self.assertIn('addon registered=1 calls=1 name=beta ', out)
-    def test_unknown_version_and_empty_request(self):
-        for request in ('{version=2}', '{version=1}', '{version=1,online_entry=true}'):
-            out = self.run_mod('local ok,why=host.native_ui.register' + request + ';assert(not ok and why=="unsupported")')
-            self.assertNotIn(' error ', out, request); self.assertIn('features 0', out, request); self.assertIn('addon registered=0 calls=0', out, request)
     def test_register_addon_invalid_values(self):
         for call in ['create=3', 'create=""', 'create="' + 'x' * 65 + '"', 'create="a\\0b"', 'join=true', 'friends={}', 'leave=1',
                      'leave="host"', '']:   # the last two name no card
             out = self.run_mod('host.online.register_addon{version=1,' + call + '}')
-            self.assertIn('alpha error init', out, call); self.assertIn('features 0', out, call)
+            self.assertIn('alpha error init', out, call)
         out = self.run_mod('local ok,why=host.online.register_addon{version=2,create="host"};assert(not ok and why=="unsupported")')
-        self.assertNotIn(' error ', out); self.assertIn('features 0', out)
+        self.assertNotIn(' error ', out)
     def test_unsupported_build(self):
         out = self.run_mod('local ok,why=' + REGISTER + ';assert(not ok and why=="unsupported")', unsupported=True)
-        self.assertNotIn(' error ', out); self.assertIn('features 0', out)
+        self.assertNotIn(' error ', out)
     def test_only_one_owner(self):
         out = self.run_mod('assert(' + REGISTER + ')', second='local ok,why=' + REGISTER + ';assert(not ok and why=="full")')
-        self.assertNotIn(' error ', out); self.assertIn('features 1', out)
+        self.assertNotIn(' error ', out)
     def test_registration_after_init_unavailable(self):
         out = self.run_mod('', event='local ok,why=' + REGISTER + ';assert(not ok and why=="unavailable")')
-        self.assertNotIn(' error ', out); self.assertIn('features 0', out)
+        self.assertNotIn(' error ', out)
     def test_faulting_owner_gets_no_actions(self):
         out = self.run_mod('assert(' + REGISTER + ')', event='error("owner failed")', steps=('close', 'pump=40', 'native=2', 'pump=40'))
         self.assertIn('native 2 0', out); self.assertNotIn('ran ', out)
@@ -72,7 +59,7 @@ class Registration(unittest.TestCase):
             snippet = re.search(r'```lua\n(.*?)```', (root / 'docs/mods/05-native-ui-hooks.md').read_text(), re.S)[1]
             source = mods / 'hello/main.lua'; source.write_text(source.read_text().replace("host.ui.status('Choose Say hello.')", snippet + "\n  host.ui.status('Choose Say hello.')"))
             r = subprocess.run([os.environ['NATIVE_TEST_EXE'], str(mods), str(settings)], capture_output=True, text=True, timeout=6)
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr); self.assertEqual(r.stderr, ''); self.assertNotIn(' error ', r.stdout); self.assertIn('features 1', r.stdout)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr); self.assertEqual(r.stderr, ''); self.assertNotIn(' error ', r.stdout)
     def test_report_needs_an_open_wait(self):
         # A report settles a wait that is open. None is open at start, so the owner's answers are refused (false, no error).
         out = self.run_mod('assert(' + REGISTER + ')', event='assert(host.native_ui.report("ok")==false);assert(host.native_ui.report("failed")==false);assert(host.native_ui.report("ok",nil,1)==false)')
@@ -119,6 +106,21 @@ class Registration(unittest.TestCase):
         for call in ('report("failed", "Second test text.")', 'report("failed", "Line one\\nLine two")', 'report("failed", "' + 'a' * 75 + '")'):
             out = self.run_mod('assert(' + REGISTER + ')', event='host.native_ui.' + call)
             self.assertNotIn('alpha error event', out, call)
+    def test_report_details_and_details_status(self):
+        det = 'assert(host.online.register_addon{version=1,create="host",join="join",details={start="host"}})'
+        for call in ('report("ok",{passcode="bad code!"},1)', 'report("ok",{passcode=7},1)', 'report("ok",{passcode="' + 'a' * 65 + '"},1)', 'report("ok",{passcode=""},1)',
+                     'report("ok",{mode="other"},1)', 'report("ok",{mode=1},1)', 'report("ok",{field="1234567"},1)', 'report("ok",{field=3},1)', 'report("ok",{label=""},1)',
+                     'report("ok",{label="12345678901234"},1)', 'report("ok",{status="123456789"},1)', 'report("ok",{status="caf\\195\\169"},1)',
+                     'report("ok",{},0)', 'report("ok",{},"1")', 'details_status("")', 'details_status(7)', 'details_status("123456789")'):
+            out = self.run_mod(det, event='host.native_ui.' + call); self.assertIn('alpha error event', out, call)
+        # Valid details with no wait open are refused (false), and not an error; the failure form takes no details table.
+        for call in ('report("ok",{passcode="ABC-123",mode="created",field="ABC",label="Players:",status="1 / 4"},1)', 'report("ok",{mode="in_squad"},1)', 'report("ok",{},1)'):
+            out = self.run_mod(det, event='assert(host.native_ui.' + call + '==false)'); self.assertNotIn(' error ', out, call)
+        out = self.run_mod(det, event='host.native_ui.report("failed",{},1)'); self.assertIn('alpha error event', out)
+        # details_status is the owner's, and only for an add-on registered with details.
+        out = self.run_mod(det, event='assert(host.native_ui.details_status("2 / 4")==true)'); self.assertNotIn(' error ', out)
+        out = self.run_mod('assert(' + ADDON + ')', event='assert(host.native_ui.details_status("2 / 4")==false)'); self.assertNotIn(' error ', out)
+        out = self.run_mod(det, second='assert(host.native_ui.details_status("2 / 4")==false);assert(host.native_ui.report("ok",{},1)==false)'); self.assertNotIn(' error ', out)
     def test_toast_validates_text_and_owner(self):
         # host.native_ui.toast(text): 1 to 46 printable ASCII characters on one line; a bad text is a Lua error.
         for call in ('toast("")', 'toast(7)', 'toast("two\\nlines")', 'toast("bad\\1text")', 'toast("' + 'a' * 47 + '")'):
@@ -134,20 +136,40 @@ class Registration(unittest.TestCase):
         every = 'host.online.register_addon{version=1,friends="join",create="host",join="join",leave="host"}'
         self.assertIn('options=28 ', self.run_mod('assert(' + every + ')'))   # friends, create and passcode
         self.assertIn('options=4 ', self.run_mod('assert(host.online.register_addon{version=1,friends="join"})'))
-        out = self.run_mod('assert(' + ADDON + ')')   # the add-on alone: no connect entry, one registration
-        self.assertIn('features 1', out); self.assertIn('addon registered=1 calls=1 ', out)
+        out = self.run_mod('assert(' + ADDON + ')')   # one registration
+        self.assertIn('addon registered=1 calls=1 ', out)
     def test_no_register_addon_registers_no_addon(self):
-        for call in ('local ok=' + OLD_SAMPLE, ''):
+        for call in ('',):
             out = self.run_mod(call)
             self.assertIn('addon registered=0 calls=0', out, call); self.assertNotIn('online add-on', out, call); self.assertNotIn(' error ', out, call)
         out = self.run_mod('local ok,why=' + REGISTER + ';assert(not ok and why=="unsupported")', unsupported=True)   # a refused registration offers nothing
         self.assertIn('addon registered=0 calls=0', out)
+    def test_details_and_start_register_through_the_addon(self):
+        base = 'host.online.register_addon{version=1,create="host",join="join",%s}'
+        out = self.run_mod('assert(' + base % 'details={start="host"}' + ')', steps=('close', 'addon=start', 'pump=60'))
+        self.assertIn('flags=1 start=1', out); self.assertIn('addon start 1', out); self.assertIn('text=ran host', out); self.assertNotIn(' error ', out)
+        out = self.run_mod('assert(' + base % 'details={}' + ')', steps=('close', 'addon=start', 'pump=40'))   # a details screen with no Start button of the mod's
+        self.assertIn('flags=1 start=0', out); self.assertIn('addon start 0', out); self.assertNotIn('ran ', out)
+        out = self.run_mod('assert(' + ADDON + ')')   # no details: flags 0, no start handler
+        self.assertIn('flags=0 start=0', out)
+        for call in ('details=true', 'details=3', 'details={start=3}', 'details={start=""}', 'details={start="' + 'x' * 65 + '"}', 'details={start="a\\0b"}'):
+            out = self.run_mod('host.online.register_addon{version=1,create="host",' + call + '}')
+            self.assertIn('alpha error init', out, call); self.assertIn('addon registered=0 calls=0', out, call)
+        out = self.run_mod('assert(' + base % 'details={start="host"}' + ')', event='error("owner failed")', steps=('close', 'pump=40', 'addon=start', 'pump=40'))
+        self.assertIn('addon start 1', out); self.assertNotIn('ran ', out)   # a faulted owner gets no Start press
     def test_addon_handlers_submit_the_mapped_actions(self):
         both = 'assert(host.online.register_addon{version=1,create="host",join="join",leave="host"})'
         out = self.run_mod(both, steps=('close', 'addon=create', 'pump=60'))
         self.assertIn('addon create 2 code=[]', out); self.assertIn('text=ran host', out); self.assertNotIn(' with ', out)
-        out = self.run_mod(both, steps=('close', 'addon=join:27015', 'pump=60'))   # no passcode is typed in this piece: the action gets no text
+        out = self.run_mod(both, steps=('close', 'addon=join:27015', 'pump=60'))   # the typed passcode reaches the action as the event's text
+        self.assertIn('addon join 2', out); self.assertIn('text=ran join with 27015', out)
+        out = self.run_mod(both, steps=('close', 'addon=join', 'pump=60'))   # an empty passcode: the action gets no text field
         self.assertIn('addon join 2', out); self.assertIn('text=ran join', out); self.assertNotIn(' with ', out)
+        longest = '7' * 64
+        out = self.run_mod(both, steps=('close', 'addon=join:' + longest, 'pump=60'))   # the cap is 64 characters; the intent carries all of them
+        self.assertIn('addon join 2', out); self.assertIn('text=ran join with ' + longest, out)
+        out = self.run_mod(both, steps=('close', 'addon=join:' + longest + '7', 'pump=60'))   # one more cannot be carried: the handler answers 0 and nothing runs
+        self.assertIn('addon join 0', out); self.assertNotIn('ran join', out)
         out = self.run_mod(both, steps=('close', 'addon=friends', 'pump=40'))   # no action mapped to the card: 0, nothing runs
         self.assertIn('addon friends 0', out); self.assertNotIn('ran ', out)
         out = self.run_mod(both, steps=('close', 'addon=leave', 'pump=60'))   # leave runs the mapped leave action
@@ -163,7 +185,7 @@ class Registration(unittest.TestCase):
         self.assertIn('addon registered=1 calls=1 name=alpha ', out); self.assertNotIn(' error ', out)   # the same mod twice: the first copy stays
         out = self.run_mod('local ok,why=' + ADDON + ';assert(not ok and why=="refused")', taken=True)   # another add-on registered first
         self.assertIn('addon registered=0 calls=0', out); self.assertIn('alpha online add-on refused', out)
-        self.assertIn('features 0', out); self.assertNotIn(' error ', out)   # the add-on's part is taken back
+        self.assertNotIn(' error ', out)   # the add-on's part is taken back
         out = self.run_mod('assert(' + ADDON + ')', event='local ok,why=' + ADDON + ';assert(not ok and why=="unavailable")')   # after init
         self.assertNotIn(' error ', out)
     def test_addon_report_answers_from_runtime_code(self):

@@ -20,6 +20,13 @@ HOOKS = (
     (4, 'squad.input', 0x717460, 0x716338),     # the squad screen view's idle input handler
     (5, 'squad.state', 0x716370, 0x71631c),     # the squad screen view's state handler (dialog answers and waits)
     (6, 'squad.message', 0x9262a0, 0x716cb8),   # the message post inside the create-failure state (0x17)
+    # The details screen, opened by the adapter after a create or join succeeded; each answers only while it is open.
+    (7, 'details.online', 0xc8960, 0x715c84),   # the details update's "still online?" query, and the session query (answer table, hook 10)
+    (8, 'details.timer', 0x715e84, 0x715ca4),   # the details update's countdown refresh
+    (9, 'details.close', 0x8f0218, 0x715d78),   # the details screen closing after a button press (logged, never answered)
+    # The "online state ready" query the main menu's Online rows ask after the session query (hook 7). It answers only through the
+    # answer table (runtime/session_answers.c), by caller. `caller` is one of its sites.
+    (10, 'online.ready', 0xc8908, 0x838448),
 )
 NAMES = {name: hook_id for hook_id, name, _, _ in HOOKS}
 ENTRIES = {entry: f'if (rt_native_ui_hook({hook_id}, c)) return;' for hook_id, _, entry, _ in HOOKS}
@@ -37,6 +44,12 @@ WORDS = {
     0x7174a0: 0x97f73191,
     # the guest functions the input hook calls: the pad poll and the button animation
     0x40b93c: 0xa9bd7bfd, 0x55faf4: 0xa9bd7bfd,
+    # the busy window's on and off (the squad state hook calls them): each starts with the same adrp, the accessor of the dialog holder
+    0x40f1dc: 0xd000cd88, 0x40f1ec: 0xd000cd88,
+    # the details screen's hooked entries and guarded calls
+    0xc8960: 0x9000ea28, 0x715e84: 0xd101c3ff, 0x8f0218: 0xa9be7bfd, 0x715c80: 0x97e6cb38, 0x715ca0: 0x94000079, 0x715d74: 0x94076929,
+    # the "online state ready" query and its guarded call
+    0xc8908: 0xa9be7bfd, 0x838444: 0x97e24131,
 }
 
 

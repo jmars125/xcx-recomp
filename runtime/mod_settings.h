@@ -44,8 +44,10 @@ int mod_settings_save(ModView *view);
 // native is set only by mod_ui_native_intent_submit: the intent came from a registered native game screen, not from the
 // Mods overlay, so it does not depend on the overlay session.
 // wait is the number of the answer wait a card's action belongs to (mod_native_ui_begin), 0 when it belongs to none; the action's event carries it.
-typedef struct ModIntent {uint64_t generation,session;char mod[65],action[65];int native;unsigned wait;} ModIntent;
-int mod_ui_native_intent_submit(const char *mod,const char *action,unsigned wait);
+// text is what the player typed on the native screen (the join passcode, at most ONLINE_ADDON_PASSCODE_MAX characters), "" when the intent has none;
+// the action's event carries it as `text`.
+typedef struct ModIntent {uint64_t generation,session;char mod[65],action[65];int native;unsigned wait;char text[65];} ModIntent;
+int mod_ui_native_intent_submit(const char *mod,const char *action,unsigned wait,const char *text);
 int mod_ui_intent_submit(const ModIntent *intent);
 int mod_ui_intent_pop(ModIntent *intent);
 int mod_ui_intent_current(const ModIntent *intent);
