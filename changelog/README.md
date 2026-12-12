@@ -16,7 +16,10 @@ area: Graphics
   after an unmap"). Name the setting and its tab for a new setting.
 - **Issue numbers** in brackets at the end: `(#232)`, or `(#210, #211)`.
 - **Credit:** `by <GitHub name>` for a contributor other than the maintainer, inside the same brackets:
-  `(#208, by WarpedEdge)`, or `(by s-ilent)` without an issue.
+  `(#208, by WarpedEdge)`, or `(by s-ilent)` without an issue. Name who built the change, not who opened the pull
+  request: work carried in from someone else's project or branch credits them (`by m90403, WarpedEdge`). Each name
+  credited here is on the F1 menu's Credits tab (`runtime/credits.inc`; `tests/credits_test.py` checks it), so a
+  first contribution adds a `CREDIT_CONTRIBUTOR` line in the same pull request.
 - A pull request that changes nothing a player sees (build, tests, docs, developer tools) uses `area: Internal`.
 
 ## Areas
@@ -45,4 +48,6 @@ python tools/gather_changelog.py --check           # check the files' format
 CI checks every file in this folder through `tests/changelog_test.py`, so a malformed entry fails its pull request.
 `--release` refuses a version `CHANGELOG.md` already has, and changes nothing when any file is malformed.
 
-The output is a starting point: edit it on the release page as needed.
+The output is a starting point: edit it on the release page as needed. Before publishing, read the release's credited
+names against the Credits tab (`runtime/credits.inc`): a line that no longer covers what its person built is worth a
+word with them.

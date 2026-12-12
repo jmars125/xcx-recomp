@@ -1,10 +1,15 @@
 // Advanced: Vulkan.
 // Rows: runtime/cfg_rows/README.md.
 CFG_ROW("VK_VALIDATION", "performance", "0", "0|1", RESTART)
+CFG_CREDIT("VK_VALIDATION", NULL, "jmars125", "TotK Recomp")
 CFG_ROW("VK_DYN_VERTEX", "performance", "", "0|1", RESTART)
+CFG_CREDIT("VK_DYN_VERTEX", NULL, "jmars125", "TotK Recomp")
 CFG_ROW("VK_DYN_A2C", "performance", "", "0|1", RESTART)
+CFG_CREDIT("VK_DYN_A2C", NULL, "tuwary", NULL)
 CFG_ROW("VK_DRAW_BARRIER", "performance", "", "0|1", RESTART)
+CFG_CREDIT("VK_DRAW_BARRIER", NULL, "JulienLEUILLIER", NULL)
 CFG_ROW("VK_SUBGROUP_PIN", "performance", "1", "0|1", RESTART)
+CFG_CREDIT("VK_SUBGROUP_PIN", NULL, "jmars125", "TotK Recomp")
 CFG_KEY("FEEDBACK")
 CFG_KEY("FEEDBACK_WAR")
 CFG_KEY("VK_NO_FLOAT64")

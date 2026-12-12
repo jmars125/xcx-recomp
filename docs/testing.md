@@ -51,6 +51,7 @@ test hooks: on (XCX_FAKE_PAD XCX_MENU_TEST_CAL)
 | `XCX_SIM_LEAVE_AFTER=<s>` | Simulated online: leave the squad that many seconds after joining; needs Online mode Simulated or Hybrid. |
 | `XCX_SIM_SEED=<hex>`, `XCX_SIM_DAYS=<days>`, `XCX_SIM_HOUR=<0-23>` | Simulated online: the squad pool's seed in place of the one `roster.txt` keeps (not saved), days added to the pool's age, and the local hour the squad's size follows ([sim-online/squad-and-pool.md](sim-online/squad-and-pool.md)). |
 | `XCX_ONLINE_OWNERS=<option>:<owner>,...` | Simulated online: override single Online options' owners after the Online mode's routing, `game`, `sim` or `ext` (for example `friends:game,create:ext`; [sim-online/coop.md](sim-online/coop.md#the-routing-table)). |
+| `XCX_CREDIT_SET=<KEY>:<value>=<names>` | A credit for one value of a setting, as an add-on gives it (`ONLINE_MODE:coop=m90403\|WarpedEdge`), so a test picture shows a value an add-on credits without the add-on ([runtime/cfg_rows/README.md](../runtime/cfg_rows/README.md), "Credits"). |
 
 The menu's older test switches (`XCX_MENU_TEST`, `XCX_MENU_TEST_SET`, `XCX_BUG_REPORT_TEST`, `XCX_SWKBD_TEST`) and the
 input script (`XCX_INPUT_SCRIPT`, [controls.md](controls.md#scripted-input)) work as before and do not turn the test
@@ -92,7 +93,7 @@ shot result
 | `button <NAME>[+<NAME2>] [frames]` | Switch button(s) held on the fake pad for that many frames (default 6): A, B, X, Y, L, R, ZL, ZR, PLUS, MINUS, LEFT, UP, RIGHT, DOWN, LCLICK, RCLICK. |
 | `padpress <label>[ @n]` | Press the menu button shown as `<label>` (the n-th from the top when several are) the way a player would: the fake pad's D-pad steers the cursor there, then A. It finds the buttons ImGui draws with that label, such as Continue and Quit game; the settings rows draw their own text, so `focus` reaches those. The cursor has to be able to get there with the D-pad: from the Controls tab's binding table it can't, so open another tab first. |
 | `click <XCX_KEY> left\|right` | A mouse click on that row's arrow (needs `XCX_MENU_GEOM=1`). |
-| `tab <name>\|off`, `focus <XCX_KEY>`, `close` | Open the menu on a tab (display, graphics, game, sound, controls, advanced, mods, cheats; another name is logged and opens Controls), put the cursor on a row, close the menu. |
+| `tab <name>\|off`, `focus <XCX_KEY>`, `close` | Open the menu on a tab (display, graphics, game, sound, controls, advanced, mods, credits, cheats; another name is logged and opens Controls), put the cursor on a row, close the menu. |
 | `cal [nowait]`, `calwait`, `clear` | The Controls tab's Calibrate and Clear buttons; each calibration also saves `menu-cal-<step>-<name>-<n>.png`. |
 | `world <seconds>`, `scriptdone <seconds>`, `wait <frames>` | Wait until that long after the game starts loading a save (the title first), until that long after the input script's last press, or a number of frames. |
 | `probe <label>` | Log the pad's raw and shaped sticks. |

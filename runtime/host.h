@@ -371,6 +371,10 @@ typedef struct {
     int  (*join)(const char *passcode);                // Play in Private Squad: 1 = joined, 0 = failed, 2 = pending
     int  (*friends)(void);                             // Play with Friends: 1 = session started
     void (*leave)(void);                               // drop the pending create or join: called once when its wait times out (leaving the squad comes later)
+    const char *credit;                                // who built it, for Online mode Co-op's credit line in the F1
+                                                       // menu: GitHub names joined by "|", the lead first; copied,
+                                                       // under 128 bytes (credits.h credit_set). NULL: the row file's
+                                                       // line stands
 } OnlineAddon;
 int online_addon_register(const OnlineAddon *addon);        // 1 = accepted; reads only the fields that fit in size
 const OnlineAddon *online_addon(void);                      // the registered add-on (fields it lacked are zero), or NULL

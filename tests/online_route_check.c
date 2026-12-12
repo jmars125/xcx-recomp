@@ -16,6 +16,10 @@ const char *cfg_get(const char *key) {
 void plat_mutex_lock(PlatMutex *m) { (void)m; }
 void plat_mutex_unlock(PlatMutex *m) { (void)m; }
 const char *test_key(const char *key) { return !strcmp(key, "XCX_ONLINE_OWNERS") ? owners_setting : NULL; }
+static const char *credited;   // credit_set's last "by" for Online mode Co-op
+void credit_set(const char *key, const char *value, const char *by) {
+    if (!strcmp(key, "ONLINE_MODE") && !strcmp(value, "coop")) credited = by;
+}
 static char last_log[512];
 static int unknown_logged;   // the line for an online_mode that isn't one of the four
 static char drop_log[512];   // the last line about options left out for a NULL handler
@@ -37,7 +41,7 @@ static int fails;
 static void reset(const char *mode) {   // a fresh start: no add-on, the table not filled
     mode_now = -1, addon_on = 0;
     memset(&addon, 0, sizeof addon);
-    mode_setting = mode, owners_setting = NULL;
+    mode_setting = mode, owners_setting = NULL, credited = NULL;
 }
 
 static int fake_create(char *passcode, int passcode_cap) { snprintf(passcode, (size_t)passcode_cap, "ABC123"); return 1; }
@@ -48,7 +52,8 @@ static void fake_leave(void) { left++; }
 
 static const unsigned PRIVATE = 1u << OPT_FRIENDS | 1u << OPT_CREATE | 1u << OPT_PASSCODE;
 static OnlineAddon fake(void) {
-    OnlineAddon a = {sizeof(OnlineAddon), "test add-on", PRIVATE, fake_create, fake_join, fake_friends, fake_leave};
+    OnlineAddon a = {sizeof(OnlineAddon), "test add-on", PRIVATE, fake_create, fake_join, fake_friends, fake_leave,
+                     NULL};
     return a;
 }
 
@@ -169,6 +174,25 @@ int main(void) {
     CHECK(online_addon_register(&a) == 1 && online_addon()->options == 0 && strstr(last_log, "nothing"));
     CHECK(online_route_apply() == 0 && online_mode() == ONLINE_COOP);
     for (int o = 0; o < OPT_COUNT; o++) CHECK(online_owner(o) == OWN_GAME);
+
+    // The add-on's credit becomes Online mode Co-op's; an add-on built before the field, or without one, gives none.
+    reset("coop");
+    a = fake();
+    a.credit = "m90403|WarpedEdge";
+    CHECK(online_addon_register(&a) == 1 && credited && !strcmp(credited, "m90403|WarpedEdge"));
+    reset("coop");
+    a = fake();
+    a.credit = "m90403";
+    a.size = (unsigned)offsetof(OnlineAddon, credit);
+    CHECK(online_addon_register(&a) == 1 && !credited && !online_addon()->credit);
+    reset("coop");   // a size that ends inside the pointer gives none either
+    a = fake();
+    a.credit = "m90403";
+    a.size = (unsigned)(offsetof(OnlineAddon, credit) + sizeof a.credit / 2);
+    CHECK(online_addon_register(&a) == 1 && !credited && !online_addon()->credit);
+    reset("coop");
+    a = fake();
+    CHECK(online_addon_register(&a) == 1 && !credited);
 
     // ... one without its options, or none at all, is refused.
     reset("coop");

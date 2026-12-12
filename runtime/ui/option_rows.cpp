@@ -18,6 +18,7 @@
 
 extern "C" {
 #include "cfg.h"
+#include "credits.h"
 #include "platform/platform.h"
 #include "ui_text.h"
 // host.h pulls in cpu.h, which is C only: the one function needed from it, as declared there.
@@ -46,13 +47,32 @@ static ImGuiID g_cursor_id, g_cursor_last;
 // The description pane: this frame's hovered and selected rows, the page's first row, and the last one shown.
 // 4096 bytes: a cheat's description names every cheat it is one choice with (each weather cheat's names the other
 // seven, about 1300 bytes in Russian), and a cut value or label is added under it whole
-struct Desc { char text[4096]; };
+// credit: who built the row, drawn dimmed under the text (credits.h; empty for a row without a credit line).
+struct Desc { char text[4096]; char credit[320]; };
 static Desc g_hover, g_focus, g_first, g_shown;
 
 // disabled: the note of a row opt_disable_next greyed out, else NULL.
 static const char *g_own_label, *g_own_desc;   // opt_row_text: this row's own text in place of its UiTextIds
 
+// opt_choice_list's row: its values and their names, and the value shown, so the credit line can name a value that has
+// a credit of its own (Online mode's Co-op). n 0 outside such a row.
+static struct { const char *const *values, *const *names; int n; const char *value; } g_choice;
+
+static const char *value_name(const char *value, void *) {
+    for (int i = 0; i < g_choice.n; i++)
+        if (!strcmp(g_choice.values[i], value)) return g_choice.names[i];
+    return value;
+}
+
+// The credit line of key's row at the value shown (credits.h credit_text), in the menu's language.
+static void credit_line(const char *key, char *out, size_t cap) {
+    const CreditWords w = {menu_text(UI_CREDIT_ADDED), menu_text(UI_CREDIT_PART), menu_text(UI_CREDIT_BASED),
+                           menu_text(UI_CREDIT_AND), menu_text(UI_CREDIT_SEP)};
+    credit_text(key, g_choice.n ? g_choice.value : NULL, value_name, NULL, &w, out, cap);
+}
+
 static void desc_set(Desc &d, UiTextId desc, const char *key, const CfgMeta *m, const char *disabled) {
+    credit_line(key, d.credit, sizeof d.credit);
     int n = snprintf(d.text, sizeof d.text, "%s", g_own_desc ? g_own_desc : menu_text(desc));
     if (n < 0 || n >= (int)sizeof d.text) return;
     if (disabled)
@@ -94,6 +114,7 @@ void opt_begin(const char *id, float scale) {
     g_focus_req = false;
     if (g_take_first) ImGui::NavMoveRequestCancel();   // this frame's move goes to the first row instead
     g_hover.text[0] = g_focus.text[0] = g_first.text[0] = 0;
+    g_hover.credit[0] = g_focus.credit[0] = g_first.credit[0] = 0;
     g_rows = 0, g_cursor_row = -1, g_cursor_id = 0;
     ImVec2 avail = ImGui::GetContentRegionAvail();
     avail.y -= g_bottom;
@@ -129,6 +150,12 @@ void opt_end(void) {
     ImGui::PopStyleVar();
     ImGui::PushTextWrapPos(0);
     ImGui::TextUnformatted(g_shown.text);
+    if (g_shown.credit[0]) {   // who built it, set off from the description
+        ImGui::Dummy(ImVec2(0, 4 * g_scale));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kDim));
+        ImGui::TextUnformatted(g_shown.credit);
+        ImGui::PopStyleColor();
+    }
     ImGui::PopTextWrapPos();
     ImGui::EndChild();
     ImGui::PopID();
@@ -523,7 +550,9 @@ bool opt_choice_list(const char *key, UiTextId label, const char *const *values,
     for (int i = 0; m && i < n; i++)
         if (!strcmp(values[i], m->def)) def = i;
     RowView v = {cur >= 0 ? names[cur] : now, cur == def, true, note, true};
+    g_choice = {values, names, n, cur >= 0 ? values[cur] : now};
     int step = row(key, label, desc, v);
+    g_choice.n = 0;
     if (!step || n <= 0) return false;
     int nv;
     if (cur < 0) nv = 0;

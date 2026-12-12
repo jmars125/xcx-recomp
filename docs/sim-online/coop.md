@@ -232,6 +232,7 @@ typedef struct {
     int  (*join)(const char *passcode);                // Play in Private Squad: 1 = joined, 0 = failed, 2 = pending
     int  (*friends)(void);                             // Play with Friends: 1 = session started
     void (*leave)(void);                               // the player left the add-on's squad
+    const char *credit;                                // who built it, for the F1 menu: GitHub names joined by "|"
 } OnlineAddon;
 
 int  online_addon_register(const OnlineAddon *addon);  // at start, before the Online mode applies; 1 = accepted
@@ -254,7 +255,11 @@ What it does:
    Option bits this build doesn't have are left out, with a log line. So are Play with Friends, Create Private Squad
    and Play in Private Squad when their handler (`friends`, `create`, `join`) is NULL: the card hooks would have
    nothing to call, so such an option stays with the mode's other owner, and the log says which bits went. One add-on
-   at a time: a second call is logged and returns 0.
+   at a time: a second call is logged and returns 0. `credit`, when set, is the credit the F1 menu shows for Online
+   mode's Co-op (and the co-op part of Hybrid) in place of the row file's: the add-on's authors name themselves, as
+   GitHub names joined by `|`, the lead first ([runtime/cfg_rows/README.md](../../runtime/cfg_rows/README.md),
+   "Credits"). It is copied (under 128 bytes; a longer one is logged and not used); a `size` that doesn't cover all of
+   `credit` gives none.
 3. **Then.** `online_coop_available()` says yes, so Co-op and Hybrid apply. The table routes to `ext` only the options
    the add-on registered, and only in Co-op and Hybrid; in Simulated and Off the add-on serves nothing. The log line at
    start shows the routes, and `online: add-on <name> registered, serving friends create passcode` shows what it

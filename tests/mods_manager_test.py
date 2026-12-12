@@ -4,6 +4,7 @@
 """
 import hashlib
 import io
+import json
 import os
 import re
 import shutil
@@ -224,6 +225,40 @@ class ModsTest(unittest.TestCase):
                         str(ROOT / 'tests/mod_library_scan.c'), str(rt / 'romfs_mods.c'), str(rt / f'platform/{plat}.c'),
                         str(rt / 'platform/common.c'), str(rt / 'sha256.c'), *libs, '-o', str(exe)], check=True)
         return exe
+
+    def test_credits_list_every_library_author(self):
+        # runtime/mod_library.c, fetch_authors: the Credits tab's mod authors come from every library entry, also those
+        # only XCX Setup installs (downloaded from their own page, in parts), once each and in the library's order, on
+        # one line each; the project's own examples and entries without an author are left out
+        exe = self.scan_exe()
+        index = Path(self.tmp.name) / 'index-3.json'
+        entry = lambda id_, name, author, **more: dict(id=id_, kind='romfs', name=name, author=author, version='1', **more)
+        index.write_text(json.dumps({'format': 3, 'mods': [
+            entry('cut', 'Cut Content', 'alice', url='https://example.invalid/a.zip', sha256='0' * 64, size=1),
+            entry('tweaks', 'Tweaks', 'bob', download='manual', parts=[{'id': 'all', 'name': 'All'}]),
+            entry('hello', 'Hello workshop', 'XCX Recomp'),
+            entry('cut2', 'Cut Content', 'alice'),
+            entry('more', 'More Tweaks', 'bob'),
+            entry('anon', 'Nobody', ''),
+            entry('lines', 'Two\nLines', 'carol\tx'),
+        ]}), encoding='utf-8')
+        game = Path(self.tmp.name) / 'game'
+        game.mkdir()
+        env = dict(os.environ, XCX_MOD_DIR=str(game), XCX_MOD_INDEX=str(index))
+        out = subprocess.run([str(exe)], env=env, capture_output=True, text=True, encoding='utf-8',
+                             check=True).stdout.splitlines()
+        self.assertIn('authors 1', out)
+        self.assertEqual([line[7:] for line in out if line.startswith('author ')],
+                         ['alice|Cut Content', 'bob|Tweaks', 'bob|More Tweaks', 'carol x|Two Lines'])
+        index.write_text('{"format": 3, "mods": []}', encoding='utf-8')   # an empty library
+        out = subprocess.run([str(exe)], env=env, capture_output=True, text=True, encoding='utf-8',
+                             check=True).stdout.splitlines()
+        self.assertIn('authors 1', out)
+        self.assertFalse([line for line in out if line.startswith('author ')])
+        index.write_text('{"format": 9, "mods": []}', encoding='utf-8')   # a format this build doesn't know
+        out = subprocess.run([str(exe)], env=env, capture_output=True, text=True, encoding='utf-8',
+                             check=True).stdout.splitlines()
+        self.assertIn('authors -1', out)
 
     def test_game_reads_the_folder_the_same_way(self):
         # runtime/mod_library.c, normalise, on one copy and normalise here on another: the same files end up in the

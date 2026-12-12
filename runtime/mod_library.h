@@ -2,6 +2,7 @@
 // the mods in the mods folder, and installs, updates, removals and on/off switches, the same operations as XCX
 // Setup's Mods window (installer/mods.py), on a worker thread.
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 #define MODLIB_ROWS 64
@@ -51,6 +52,19 @@ typedef struct {
 void modlib_snapshot(ModLibView *v);
 // Reads the library again (a no-op while a job runs).
 void modlib_refresh(void);
+// The library's mod authors, for the F1 menu's Credits tab: every library entry (also those only XCX Setup installs,
+// from the library's index-3.json) but the project's own examples, in the library's order, read once per run on a
+// thread of their own (no library job, no mods folder). Copies the list into *out when it changed since
+// out->generation (start from a zeroed struct); the first call starts reading it.
+#define MODLIB_AUTHORS 64
+typedef struct { char author[64], name[96]; } ModLibAuthor;
+typedef struct {
+    int state;                // 0 while read, 1 read, -1 the library could not be reached (asked again 30 s later)
+    int count;
+    ModLibAuthor rows[MODLIB_AUTHORS];
+    uint64_t generation;
+} ModLibAuthors;
+void modlib_authors(ModLibAuthors *out);
 // Installs or updates a library mod; a mod that was on stays on, a new one starts off.
 void modlib_install(const char *id);
 // Turns the mod off and deletes its folder.

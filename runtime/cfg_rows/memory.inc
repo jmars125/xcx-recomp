@@ -1,10 +1,15 @@
 // Advanced: textures and memory.
 // Rows: runtime/cfg_rows/README.md.
 CFG_ROW("ASTC", "performance", "auto", "auto|gpu|native|cpu", RESTART)
+CFG_CREDIT("ASTC", NULL, "jmars125", "TotK Recomp")
 CFG_ROW("MEMORY", "performance", "auto", "auto|import|mirror|verify", RESTART)
+CFG_CREDIT("MEMORY", NULL, "jmars125", "TotK Recomp")
 CFG_ROW("TEX_ALIAS", "performance", "1", "0|1", RESTART)
+CFG_CREDIT("TEX_ALIAS", NULL, "jmars125", "TotK Recomp")
 CFG_ROW("ZSTD_NATIVE", "performance", "1", "0|1", RESTART)
+CFG_CREDIT("ZSTD_NATIVE", NULL, "jmars125", "TotK Recomp")
 CFG_ROW("ZSTD_CHECK", "performance", "0", "0|1", RESTART)
+CFG_CREDIT("ZSTD_CHECK", NULL, "jmars125", "TotK Recomp")
 CFG_KEY("ASTC_TIME")
 CFG_KEY("RES_BUFFER")
 CFG_KEY("SHADOW")

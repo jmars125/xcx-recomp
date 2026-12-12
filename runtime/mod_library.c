@@ -236,7 +236,8 @@ static void entry(Json *j, Entry *e) {
 // Whether an entry is complete enough to install, by the rules of installer/mods.py. This list downloads one zip per
 // mod and unpacks it itself (mod_zip.c), so it refuses what only XCX Setup installs: a mod downloaded from its own
 // page ("download": "manual"), a mod in parts, and an archive other than zip. The library keeps those out of
-// index.json (format 2) and lists them in index-3.json, which this list doesn't read; the check is for an index
+// index.json (format 2) and lists them in index-3.json, which this list doesn't install from (only the Credits tab
+// reads its authors, modlib_authors); the check is for an index
 // given by hand (XCX_MOD_INDEX) or a mistake in the library.
 static int usable(const Entry *e) {
     const ModLibRow *r = &e->row;
@@ -907,6 +908,107 @@ static void write_library_ini(const char *staged, const ModLibRow *r) {
 typedef struct { int type; char id[65]; int on; } Job;
 enum { JOB_INDEX, JOB_INSTALL, JOB_REMOVE };
 
+// ---- the library's mod authors, for the F1 menu's Credits tab (modlib_authors)
+// Every entry of the library's index-3.json, which also lists the mods only XCX Setup installs (downloaded from their
+// own page, or in parts): each mod's name and author, in the library's order. They are read on a thread of their own,
+// once per run, into the user's temporary directory: the Credits tab never waits on the library's jobs, never holds
+// them up, and never touches the mods folder. A test's XCX_MOD_INDEX (a local file or an https URL) is read instead.
+// The project's own example mods (author "XCX Recomp") are left out: the tab thanks the authors whose mods it lists.
+static ModLibAuthors authors_view;     // the published list (under lock)
+static int authors_running;
+static uint64_t authors_tried_ms;
+#define AUTHORS_RETRY_MS 30000         // an unreachable library is asked again this long after, while the tab is open
+
+// A name from the index for one line of text: characters below 0x20 (a decoded \n or \t) become spaces.
+static void one_line(char *s) {
+    for (; *s; s++)
+        if ((unsigned char)*s < 0x20) *s = ' ';
+}
+
+// The authors of an index of format 2 or 3 into out; their count, or -1 when it can't be read.
+static int parse_authors(const char *text, size_t n, ModLibAuthor *out, int cap) {
+    Json j = {text, text + n, 0};
+    uint64_t format = 0;
+    int count = 0, saw_mods = 0;
+    if (!text || !eat(&j, '{')) return -1;
+    if (!eat(&j, '}')) {
+        do {
+            char key[32];
+            if (!string(&j, key, sizeof key) || !eat(&j, ':')) return -1;
+            if (!strcmp(key, "format")) { if (!number(&j, &format)) skip(&j, 1); }
+            else if (!strcmp(key, "mods")) {
+                saw_mods = 1;
+                if (!eat(&j, '[')) return -1;
+                if (!eat(&j, ']')) {
+                    do {
+                        Entry e;
+                        entry(&j, &e);
+                        if (j.bad) return -1;
+                        ModLibRow *r = &e.row;
+                        one_line(r->author);
+                        one_line(r->name);
+                        int keep = r->author[0] && r->name[0] && strcmp(r->author, "XCX Recomp");
+                        for (int i = 0; keep && i < count; i++)
+                            keep = strcmp(out[i].author, r->author) || strcmp(out[i].name, r->name);
+                        if (keep && count == cap) {   // past the list's size: said in the log, not dropped silently
+                            rt_log("mod library: more than %d mods name an author; the Credits tab lists the first %d",
+                                   cap, cap);
+                            keep = 0;
+                        }
+                        if (keep) {
+                            memcpy(out[count].author, r->author, sizeof out[count].author);
+                            memcpy(out[count].name, r->name, sizeof out[count].name);
+                            count++;
+                        }
+                    } while (eat(&j, ','));
+                    if (!eat(&j, ']')) return -1;
+                }
+            } else skip(&j, 1);
+        } while (!j.bad && eat(&j, ','));
+        if (!eat(&j, '}')) return -1;
+    }
+    return !j.bad && saw_mods && (format == 2 || format == 3) ? count : -1;
+}
+
+// Downloads (or, for a test, reads) the index and parses its authors; their count, or -1.
+static int fetch_authors(ModLibAuthor *got, int cap) {
+    const char *source = getenv("XCX_MOD_INDEX");
+    char *text = NULL;
+    uint64_t size = 0;
+    if (source && *source && strncmp(source, "https://", 8)) {
+        text = (char *)plat_file_read(source, &size);
+    } else {
+        char dir[4096], name[64], path[4200];
+        if (!plat_temp_dir(dir, sizeof dir)) return -1;
+        snprintf(name, sizeof name, "xcx-mod-authors-%llu.json", (unsigned long long)plat_now_ns());
+        join(path, sizeof path, dir, name);
+        const char *err = mod_fetch(source && *source ? source : LIBRARY "index-3.json", path, INDEX_MAX, NULL, NULL);
+        if (!err) text = (char *)plat_file_read(path, &size);
+        plat_fs_unlink(path);
+        if (err) rt_log("mod library: the authors for the Credits tab could not be read (%s)", err);
+    }
+    int n = text ? parse_authors(text, (size_t)size, got, cap) : -1;
+    free(text);
+    return n;
+}
+
+static void authors_thread(void *arg) {
+    (void)arg;
+    static ModLibAuthor got[MODLIB_AUTHORS];
+    int n = fetch_authors(got, MODLIB_AUTHORS);
+    plat_mutex_lock(&lock);
+    if (n >= 0) {
+        memcpy(authors_view.rows, got, (size_t)n * sizeof *got);
+        authors_view.count = n;
+        authors_view.state = 1;
+    } else {
+        authors_view.state = -1;
+    }
+    authors_view.generation++;
+    authors_running = 0;
+    plat_mutex_unlock(&lock);
+}
+
 static void load_index(void) {
     const char *source = getenv("XCX_MOD_INDEX");
     char *text = NULL;
@@ -1116,6 +1218,28 @@ void modlib_snapshot(ModLibView *v) {
 }
 
 void modlib_refresh(void) { start(JOB_INDEX, NULL); }
+
+void modlib_authors(ModLibAuthors *out) {
+    plat_mutex_lock(&lock);
+    uint64_t now = plat_now_ms();
+    int go = !authors_running && authors_view.state != 1 &&
+             (!authors_tried_ms || now - authors_tried_ms >= AUTHORS_RETRY_MS);
+    if (go) {
+        authors_running = 1;
+        authors_tried_ms = now ? now : 1;
+        authors_view.state = 0;
+        authors_view.generation++;
+    }
+    if (out->generation != authors_view.generation) *out = authors_view;
+    plat_mutex_unlock(&lock);
+    if (go && !plat_thread_spawn(authors_thread, NULL, "mod authors", 0)) {
+        plat_mutex_lock(&lock);
+        authors_running = 0;
+        authors_view.state = -1;
+        authors_view.generation++;
+        plat_mutex_unlock(&lock);
+    }
+}
 
 void modlib_install(const char *id) {
     if (id && valid_id(id)) start(JOB_INSTALL, id);

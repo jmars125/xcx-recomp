@@ -73,7 +73,8 @@ what is in `mods/`:
 - The library publishes two lists. `index.json` (format 2) holds only what every released manager can install: Lua
   mods and zips downloaded from their link; the game's F1 Mods tab and Setup 0.1.21 read it. `index-3.json` (format 3)
   holds every entry, also those below that only this manager installs (downloaded from their page, in parts, or RAR);
-  Setup reads it, and `index.json` when the library has no `index-3.json` yet. An entry or part with a field of the
+  Setup reads it, and `index.json` when the library has no `index-3.json` yet. The game reads only its authors and mod
+  names from it, for the F1 menu's Credits tab (`runtime/mod_library.c`, `modlib_authors`). An entry or part with a field of the
   wrong type, or an id another entry already has, is left out.
 - Lua mods are hosted in the library; each file is checked against the size and SHA-256 in the index. They
   are on when listed in `mods/enabled.txt` and apply when the game starts.

@@ -1,0 +1,55 @@
+// The people and projects of the F1 menu's Credits tab and the README's People section (runtime/credits.c,
+// tools/credits.py). Who built each setting is credited beside its row instead (runtime/cfg_rows/README.md, "Credits").
+//
+//   CREDIT_COLLABORATOR(github name, what they built)  the people who build XCX Recomp together, in the order listed
+//   CREDIT_CONTRIBUTOR(github name, what they built)   the people who contributed to it, in the order listed
+//   CREDIT_CONTRIBUTOR_AS(github name, shown name, what they built)
+//                                                      a contributor who goes by another name: the credit lines show it,
+//                                                      the tab and the README "shown name (github name on GitHub)"
+//   CREDIT_PROJECT(project, by)                        a project XCX Recomp builds on (the main ones of the README's
+//                                                      Credits list, which names them all with their licenses)
+//
+// "What they built" is in English, as each person wants it said: names and these lines are not translated. A long one
+// goes on as adjacent strings on the next lines. A new contributor adds their own line; one person's line is changed
+// only with their agreement.
+
+CREDIT_COLLABORATOR("jmars125", "Started XCX Recomp and leads it: the recompiler and the Vulkan renderer, DLSS and the "
+                    "upscalers, HDR, ultrawide, XCX Setup (installs from NSP, NSZ or a game folder, updates, Play), "
+                    "the mod manager and the mods library, loose game-file mods, code cheats, crash and bug reports, and "
+                    "most of the original settings")
+CREDIT_COLLABORATOR("TechnoOerba", "Mods that work together: Nexus Mods installs, mods merged at run time (data "
+                    "tables, map pieces, file patches), and mods that add regions, enemies and collectibles of their own, "
+                    "with the region mod guide. Simulated online and the Online modes. Draw distance (grass, objects, "
+                    "crowds), ambient occlusion, bloom, depth of field, rain droplets, day and night, shader preparation, "
+                    "stick dead zones, battle results and battle music, and frame-rate fixes above 30 fps. Test "
+                    "hooks that let scripts drive the game: menus, warps, weather, time of day, game state and "
+                    "performance")
+CREDIT_COLLABORATOR("WarpedEdge", "Co-op from its first working version, the co-op add-on, and Lua mod support with "
+                    "hooks into the game's own Online and squad screens. The name entry and controller keyboard, button "
+                    "icons and their styles, Data > Load in the F1 menu, hair sparkle fixes, and the character creator's hairstyles "
+                    "and facial hair, with the modify tool hair/facial for more user customization")
+
+CREDIT_CONTRIBUTOR_AS("m90403", "Fainted93", "Development of the seamless open-world co-op engine, including player "
+                      "synchronization, shared combat, Skell synchronization and multiplayer progression")
+CREDIT_CONTRIBUTOR("wdiasjunior", "The Linux port: the runtime built and run natively on Linux, the Linux setup as an "
+                   "AppImage, the Steam Deck profile, picture fit on screens of other shapes, and cleaner shadows on AMD "
+                   "and Intel GPUs")
+CREDIT_CONTRIBUTOR("valentderah", "TotK Recomp, which XCX Recomp is forked from. Here: stability on AMD GPUs, reports "
+                   "when the GPU is lost, 3D compressed textures and Linux fixes")
+CREDIT_CONTRIBUTOR("JulienLEUILLIER", "AMD FSR 4, the shared upscaler layer it plugs into beside DLSS, the HDR shadow "
+                   "curve, and a fix for RDNA 4 GPUs")
+CREDIT_CONTRIBUTOR("Xarishark", "RecompLauncher support: setup without a window, picked game files and keys handed "
+                   "over by the launcher")
+CREDIT_CONTRIBUTOR("Zey0829", "The Simplified Chinese menu")
+CREDIT_CONTRIBUTOR("s-ilent", "Anisotropic filtering")
+CREDIT_CONTRIBUTOR("GJJS", "The performance overlay scale")
+CREDIT_CONTRIBUTOR("lcd1232", "Russian text in the Linux setup")
+CREDIT_CONTRIBUTOR("tuwary", "An alpha-to-coverage fix for older AMD GPUs")
+
+CREDIT_PROJECT("TotK Recomp", "Valiantsin Dzerakh")
+CREDIT_PROJECT("Ryujinx", "the Ryujinx team")
+CREDIT_PROJECT("deko3d", "devkitPro")
+CREDIT_PROJECT("The 60FPS mod for XCX DE 1.0.1", "Fl4sh_ and StevensND")
+CREDIT_PROJECT("Audune Prompts", "Audune")
+CREDIT_PROJECT("Kenney Input Prompts", "Kenney")
+CREDIT_PROJECT("Switchbrew", "the Switch homebrew community")

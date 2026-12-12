@@ -39,6 +39,8 @@ Use the issue form. Include the port version and game update from the title line
 - Say how you tested it: which version, which scene, how long.
 - Add `changelog/<pull request number>.md` with an area and one or two lines for the release notes
   ([changelog/README.md](changelog/README.md)).
+- A new setting has a credit line under its row, and a new contributor a line in `runtime/credits.inc`
+  ([runtime/cfg_rows/README.md](runtime/cfg_rows/README.md), "Credits").
 - A change to the lifter (`recomp/`) or the CPU headers passes the differential tests in [docs/building.md](docs/building.md), "Checks".
 - Commit messages are plain sentences, without `feat:` or other prefixes.
 - AI-assisted code is welcome. You are responsible for having read and run it.

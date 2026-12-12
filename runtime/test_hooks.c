@@ -13,6 +13,8 @@ int g_test_hooks;
 #endif
 
 // Every key of the test rows files (runtime/cfg_rows/test_*.inc), from the list tools/cfg_rows.py writes.
+#define CFG_CREDIT(k, v, b, o)
+#define CFG_CREDIT_PARTS(k, v, p)
 #define CFG_KEY(k) k,
 #define CFG_INI(k, s) k,
 #define CFG_ROW(k, s, d, v, l) k,
@@ -23,6 +25,8 @@ static const char *const test_keys[] = {
 #undef CFG_KEY
 #undef CFG_INI
 #undef CFG_ROW
+#undef CFG_CREDIT
+#undef CFG_CREDIT_PARTS
 
 int g_test_hide_ui;
 

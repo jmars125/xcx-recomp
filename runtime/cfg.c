@@ -48,6 +48,9 @@ static int save_ok = 1;                         // the last cfg_save_to wrote (o
 // empty default has no fixed value (it depends on the machine); its consumer reads cfg_get and keeps an "unset" branch.
 #define LIVE 1
 #define RESTART 0
+// Credit lines (who built a row, runtime/credits.c) share the row files; the tables here skip them.
+#define CFG_CREDIT(k, v, b, o)
+#define CFG_CREDIT_PARTS(k, v, p)
 
 #define CFG_KEY(k) k,
 #define CFG_INI(k, s) k,
@@ -78,6 +81,8 @@ static const CfgMeta metas[] = {
 #undef CFG_KEY
 #undef CFG_INI
 #undef CFG_ROW
+#undef CFG_CREDIT
+#undef CFG_CREDIT_PARTS
 
 static int is_known(const char *key) {
     for (size_t i = 0; i < sizeof known / sizeof *known; i++)

@@ -5,7 +5,7 @@ the menu rows). tools/build_game.py writes that header with write_list into the 
 romfs_config.h: an #include of every row file in file-name order, so a change that adds settings adds a file and edits
 no shared list. It also writes test_keys_list.h, the same for the test hooks' row files (test_*.inc), which
 runtime/test_hooks.c collects to know whether any test key is set. rows() reads the files back for the tests
-(tests/cfg_rows_test.py, tests/ini_sections_test.py).
+(tests/cfg_rows_test.py, tests/ini_sections_test.py), credits() their credit lines (runtime/credits.c, tools/credits.py).
 
     python tools/cfg_rows.py OUT_DIR     writes OUT_DIR/cfg_rows_list.h and test_keys_list.h for runtime/
 """
@@ -18,8 +18,9 @@ LIST = 'cfg_rows_list.h'
 TEST_LIST = 'test_keys_list.h'
 TEST_PREFIX = 'test_'   # a row file named test_<feature>.inc holds test hook keys (runtime/test_hooks.c)
 _STR = r'(NULL|"[^"\\]*")'
-_ROW = re.compile(r'^\s*CFG_(KEY|INI|ROW)\s*\((.*?)\)\s*(?://.*)?$')
-_ARGS = {'KEY': 1, 'INI': 2, 'ROW': 5}
+_ROW = re.compile(r'^\s*CFG_(KEY|INI|ROW|CREDIT|CREDIT_PARTS)\s*\((.*?)\)\s*(?://.*)?$')
+_ARGS = {'KEY': 1, 'INI': 2, 'ROW': 5, 'CREDIT': 4, 'CREDIT_PARTS': 3}
+CREDIT_KINDS = ('CREDIT', 'CREDIT_PARTS')
 
 
 def row_files(runtime=ROOT / 'runtime'):
@@ -52,11 +53,10 @@ class RowError(ValueError):
     pass
 
 
-def rows(runtime=ROOT / 'runtime'):
-    """[(file name, line, kind, key, section, default, values, live)] for every row, in cfg.c's order. kind is KEY, INI
-    or ROW; the fields a kind lacks are None. A line that is neither a row, a comment nor blank raises RowError: the
-    row files hold rows only, so the tests read them exactly as the compiler does."""
-    out = []
+def _lines(runtime):
+    """(file name, line, kind, [argument values]) for every row and credit line, in cfg.c's order. A line that is
+    neither a row, a credit line, a comment nor blank raises RowError: the row files hold rows only, so the tests read
+    them exactly as the compiler does."""
     for p in row_files(runtime):
         for n, line in enumerate(p.read_text(encoding='utf-8').splitlines(), 1):
             s = line.strip()
@@ -64,23 +64,52 @@ def rows(runtime=ROOT / 'runtime'):
                 continue
             m = _ROW.match(line)
             if not m:
-                raise RowError(f'{p.name}:{n}: not a CFG_KEY / CFG_INI / CFG_ROW line: {s}')
+                raise RowError(f'{p.name}:{n}: not a CFG_KEY / CFG_INI / CFG_ROW / CFG_CREDIT line: {s}')
             kind = m.group(1)
             want = _ARGS[kind]
             args = [a.strip() for a in re.findall(r'\s*("[^"\\]*"|[^,"]+)\s*(?:,|$)', m.group(2))]
-            shape = [_STR] * min(want, 4) + (['(LIVE|RESTART)'] if want == 5 else [])
+            shape = [_STR] * min(want, 4) + (['(LIVE|RESTART)'] if kind == 'ROW' else [])
             if len(args) != want or not all(re.fullmatch(r, a) for r, a in zip(shape, args)):
-                raise RowError(f'{p.name}:{n}: CFG_{kind} takes {want} arguments (quoted strings or NULL'
-                               f'{", then LIVE or RESTART" if want == 5 else ""}): {s}')
+                last = ", then LIVE or RESTART" if kind == 'ROW' else ''
+                raise RowError(f'{p.name}:{n}: CFG_{kind} takes {want} arguments (quoted strings or NULL{last}): {s}')
             vals = [None if a == 'NULL' else a[1:-1] if a.startswith('"') else a for a in args]
-            key = vals[0]
-            if key is None or not re.fullmatch(r'[A-Z][A-Z0-9_]*', key):
+            if vals[0] is None or not re.fullmatch(r'[A-Z][A-Z0-9_]*', vals[0]):
                 raise RowError(f'{p.name}:{n}: the key is upper-case, without XCX_: {s}')
-            section = vals[1] if want > 1 else None
-            default, values, live = (vals[2], vals[3], vals[4] == 'LIVE') if want == 5 else (None, None, None)
-            if want == 5 and default is None:
-                raise RowError(f'{p.name}:{n}: a CFG_ROW default is a string ("" for none): {s}')
-            out.append((p.name, n, kind, key, section, default, values, live))
+            yield p.name, n, kind, vals, s
+
+
+def rows(runtime=ROOT / 'runtime'):
+    """[(file name, line, kind, key, section, default, values, live)] for every row, in cfg.c's order. kind is KEY, INI
+    or ROW; the fields a kind lacks are None. Credit lines are left out (credits())."""
+    out = []
+    for name, n, kind, vals, s in _lines(runtime):
+        if kind in CREDIT_KINDS:
+            continue
+        want = _ARGS[kind]
+        key = vals[0]
+        section = vals[1] if want > 1 else None
+        default, values, live = (vals[2], vals[3], vals[4] == 'LIVE') if want == 5 else (None, None, None)
+        if want == 5 and default is None:
+            raise RowError(f'{name}:{n}: a CFG_ROW default is a string ("" for none): {s}')
+        out.append((name, n, kind, key, section, default, values, live))
+    return out
+
+
+def credits(runtime=ROOT / 'runtime'):
+    """[(file name, line, kind, key, value, by, based_on_or_parts)] for every credit line, in cfg.c's order.
+    CFG_CREDIT(key, value, by, based_on): value NULL for the whole row; by is GitHub names joined by "|"; based_on the
+    project the code came from, or NULL. CFG_CREDIT_PARTS(key, value, parts): the value is credited as its parts, other
+    values of the same row joined by "|" (Online mode's Hybrid: "coop|simulated"); by is None for it."""
+    out = []
+    for name, n, kind, vals, _ in _lines(runtime):
+        if kind == 'CREDIT':
+            if not vals[2]:
+                raise RowError(f'{name}:{n}: CFG_CREDIT names who built it (GitHub names joined by "|")')
+            out.append((name, n, kind, vals[0], vals[1], vals[2], vals[3]))
+        elif kind == 'CREDIT_PARTS':
+            if not vals[1] or not vals[2]:
+                raise RowError(f'{name}:{n}: CFG_CREDIT_PARTS takes a key, a value and its parts')
+            out.append((name, n, kind, vals[0], vals[1], None, vals[2]))
     return out
 
 

@@ -1,8 +1,11 @@
 // Diagnostics: logs, the flight recorder, dumps, profiles, probes, test hooks.
 // Rows: runtime/cfg_rows/README.md.
 CFG_ROW("TRACE", "diagnostics", "", NULL, RESTART)
+CFG_CREDIT("TRACE", NULL, "jmars125", "TotK Recomp")
 CFG_ROW("FLIGHT", "diagnostics", "0", "0|1", RESTART)
+CFG_CREDIT("FLIGHT", NULL, "jmars125", "TotK Recomp")
 CFG_ROW("FLIGHT_SPIKE_MS", "diagnostics", "100", "0..60000", RESTART)
+CFG_CREDIT("FLIGHT_SPIKE_MS", NULL, "jmars125", "TotK Recomp")
 CFG_KEY("AB")
 CFG_KEY("BUG_REPORT_TEST")
 CFG_KEY("CRASH_TEST")

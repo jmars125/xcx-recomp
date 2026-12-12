@@ -1,8 +1,11 @@
 // Sound and movies.
 // Rows: runtime/cfg_rows/README.md.
 CFG_ROW("VOICE_LANG", "audio", "", "ja|en", LIVE)
+CFG_CREDIT("VOICE_LANG", NULL, "jmars125", NULL)
 CFG_ROW("VOLUME", "audio", "100", "0..100", LIVE)
+CFG_CREDIT("VOLUME", NULL, "jmars125", "TotK Recomp")
 CFG_ROW("PAUSE_IN_BACKGROUND", "audio", "0", "0|1", RESTART)
+CFG_CREDIT("PAUSE_IN_BACKGROUND", NULL, "jmars125", NULL)
 CFG_KEY("AUDIO")
 CFG_KEY("AUDIO_OFF")
 CFG_KEY("AUDIO_PREFILL_MS")

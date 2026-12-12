@@ -1,7 +1,8 @@
 // The game's reading of the mods folder (runtime/mod_library.c: normalise and rescan) on its own, for
 // tests/mods_manager_test.py, which compares it with XCX Setup's (installer/mods.py). Prints one line per note
 // ("note <error> <text>") and per mod row ("row <id> <kind> <name>"). With an id and a game path, it also turns that
-// mod on and asks runtime/romfs_mods.c for the path ("lookup <found> <host path>").
+// mod on and asks runtime/romfs_mods.c for the path ("lookup <found> <host path>"). With XCX_MOD_INDEX, it reads that
+// index as modlib_authors does and prints the Credits tab's mod authors ("authors <state>", then "author <author>|<mod name>").
 //
 //   mod_library_scan.exe                      the mods folder is XCX_MOD_DIR
 //   mod_library_scan.exe <id> rom:/<path>
@@ -73,6 +74,12 @@ int main(int argc, char **argv) {
     for (int i = 0; i < view.nnotes; i++) printf("note %d %s\n", view.notes[i].error, view.notes[i].text);
     for (int i = 0; i < view.count; i++) printf("row %s %s %s\n", view.rows[i].id, view.rows[i].kind, view.rows[i].name);
     printf("hidden %d\n", view.hidden);
+    if (getenv("XCX_MOD_INDEX")) {
+        authors_thread(NULL);
+        printf("authors %d\n", authors_view.state);
+        for (int i = 0; i < authors_view.count; i++)
+            printf("author %s|%s\n", authors_view.rows[i].author, authors_view.rows[i].name);
+    }
     if (argc > 2) {
         char out[4200] = "";
         romfs_mods_set(argv[1], 1);

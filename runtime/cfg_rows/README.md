@@ -37,10 +37,39 @@ one, `cfg_value` stops the game with "has no row in the settings table"). A key 
 `CFG_KEY`, or its `xcx.ini` line is logged as unknown. The patch sets' keys in `generated/` are rows here too (not Dawn
 and dusk's four, whose sets follow its settings alone from `dawn_dusk.c` `rt_dawn_dusk_init` on).
 
+## Credits
+
+Under each `CFG_ROW` (test rows aside), a credit line names who built it. The F1 menu shows it dimmed under the
+setting's description ("Added by jmars125 · based on TotK Recomp"), and the Credits tab lists the people
+(`runtime/credits.h`, `runtime/credits.inc`).
+
+```c
+CFG_CREDIT("KEY", NULL, "name", NULL)                     // the row: "Added by name"
+CFG_CREDIT("KEY", NULL, "name", "TotK Recomp")            // code that came from another project: "... · based on TotK Recomp"
+CFG_CREDIT("KEY", "value", "lead|other", NULL)            // one value of its own: "<value's name> by lead and other"
+                                                          // (rows the menu draws as a list of values)
+CFG_CREDIT_PARTS("KEY", "value", "value1|value2")         // a value made of other values: their credits, one after the other
+```
+
+- Names are GitHub names, joined by `|`, the lead first (at most 16, each under 40 characters). Each one is a
+  `CREDIT_COLLABORATOR` or `CREDIT_CONTRIBUTOR` in `runtime/credits.inc` with a line on what they built, as they want it said; `python
+  tools/credits.py --write` then updates the README's People section.
+- Someone who goes by another name than their GitHub one has a `CREDIT_CONTRIBUTOR_AS` line with both: credit lines and
+  the changelog still take the GitHub name; a setting's line shows the other (1 to 39 bytes), and the Credits tab and
+  the README show both.
+- Credit the person who built it, not the one who opened the pull request: code ported or reworked from someone else's
+  names them in the line (and `Co-authored-by:` in the commits). A tool that wrote the code is never the credit.
+- An add-on that serves a value can give its own credit for it, which wins over the value's line (Online mode's
+  Co-op: `OnlineAddon.credit`, [docs/sim-online/coop.md](../../docs/sim-online/coop.md)).
+- Never change someone else's credit, except when they agree to hand it over.
+- Test rows (`test_*.inc`) take none.
+
 ## Checks
 
 - `python tests/cfg_rows_test.py`: every row parses, no key has two rows, and every key the code in `runtime/` reads
   through the settings functions or a menu row has the row it needs. No game files.
 - `python tests/ini_sections_test.py`: the sections agree with `xcx.ini.example`.
+- `python tests/credits_test.py`: every menu setting has a credit line, each names a real row, value and person, and
+  the README's People section matches `runtime/credits.inc` (`tools/credits.py`).
 - `python tests/cfg_rows_identity.py REV`: the table, `xcx.ini.example`'s layout and the menu's row order of `REV`
   against the working tree, for a change meant to keep them (needs clang).
