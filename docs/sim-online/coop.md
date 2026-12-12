@@ -272,8 +272,9 @@ What it does:
    with a wait that is closed, or a second one for the same wait, is refused. `online_ext_session(1)` is separate: it tells the game the
    squad is up, and an add-on that only calls it gets the failure window after 20 seconds. A pending answer that does not
    come ends after 20 seconds as a failure, and the card hooks then call `leave` once, so the add-on drops the attempt
-   and does not host a squad the game called failed. Only the card hooks call the handlers, so the routing doesn't
-   change with this.
+   and does not host a squad the game called failed. While a pending answer is awaited the squad screen shows the game's
+   own busy window, and it closes when the wait ends, however it ends. Only the card hooks call the handlers, so the routing
+   doesn't change with this.
 
 ## Who works on which files
 

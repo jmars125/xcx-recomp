@@ -37,6 +37,8 @@ WORDS = {
     0x7174a0: 0x97f73191,
     # the guest functions the input hook calls: the pad poll and the button animation
     0x40b93c: 0xa9bd7bfd, 0x55faf4: 0xa9bd7bfd,
+    # the busy window's on and off (the squad state hook calls them): each starts with the same adrp, the accessor of the dialog holder
+    0x40f1dc: 0xd000cd88, 0x40f1ec: 0xd000cd88,
 }
 
 

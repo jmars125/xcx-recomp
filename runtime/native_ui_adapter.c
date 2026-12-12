@@ -70,6 +70,7 @@ static int dialog_option(unsigned option) {
     return (option == MOD_NATIVE_CREATE_PRIVATE || option == MOD_NATIVE_PLAY_PRIVATE) && card_route(option) == OWN_EXT && card_handler(option);
 }
 extern uint64_t (*rt_native_ui_read64)(uint64_t); // defined below; the tests replace it
+#define DIALOG_HOLDER 0x7001dc1410ull // guest word: the game's dialog holder (answers of its confirmation windows, and its busy window)
 // Calls the add-on's handler for a card on the game thread: create(buffer, its size), join(text) or friends(). The return
 // is the handler's: 0 refused, 1 done now, anything else pending (the answer comes later through the mod's report calls, read with
 // mod_native_ui_result). A 1 for Create or Join is answered here with mod_native_ui_addon_report (ok) for the wait `wait` the caller
@@ -280,9 +281,24 @@ static void toast_tick(Cpu *c) {
     toast_until = kern_now_ns() + TOAST_HOLD_NS;
     rt_log("native ui: toast shown");
 }
+// The game's own busy window, the one it shows while it waits for the network's answer to its online request (f_700040f1dc on,
+// f_700040f1ec off). Both are thin accessors: each loads the dialog holder (the guest word at 0x7001dc1410, the one the confirmation
+// window's answer is read from) and tail-calls one of its methods, so the argument is not used; the holder is passed anyway. It is on
+// while a Create or Join waits for the add-on's answer and off when the wait ends, however it ends. An answer that is known at once (the
+// handler refused, or finished) opens nothing: the wait lasts one frame, so the window would only flash.
+enum { BUSY_ON = 0x40f1dc, BUSY_OFF = 0x40f1ec };
+static int busy_shown;
+static void busy_set(Cpu *c, int on) {
+    if (on == busy_shown) return;
+    uint64_t holder = rt_native_ui_read64(DIALOG_HOLDER);
+    if (holder) call(c, on ? BUSY_ON : BUSY_OFF, 1, holder, 0, 0);
+    else rt_log("native ui: busy window not %s: no dialog holder", on ? "shown" : "hidden");
+    busy_shown = holder ? on : 0;
+    if (holder) rt_log("native ui: busy window %s", on ? "shown" : "hidden");
+}
 static int waiting_option = -1;
 static uint64_t waiting_since; // kern_now_ns() when the wait began
-static int local_failure; // the add-on refused: the wait ends as a failure, after the same busy window
+static int local_failure; // the add-on refused: the wait ends as a failure at once, with no busy window
 // Asks the add-on for a Create or Join (the card's handler, through card_call) and puts the view into the matching wait state. A 0 from the
 // handler ends the wait as a failure through the same road as a bad passcode; a 1 was answered by card_call already; anything else is
 // pending and the wait reads mod_native_ui_result(). Returns the handler's value.
@@ -292,20 +308,32 @@ static int start_card(Cpu *c, uint64_t view, unsigned option, const char *text) 
     local_failure = r == 0;
     waiting_option = (int)option;
     waiting_since = kern_now_ns();
+    if (!local_failure && mod_native_ui_result() == MOD_NATIVE_PENDING) busy_set(c, 1);
     ST8(view + 0x94, option == MOD_NATIVE_CREATE_PRIVATE ? STATE_CREATE_WAIT : STATE_JOIN_WAIT);
     return r;
+}
+// The wait is over for this screen without the state hook having seen it end (the view was replaced or left, say when the game went back
+// to the title): close the window the wait opened, and forget the wait. Called from the squad screen's own hooks only: the state hook
+// when the view is in any other state than the wait's, and the idle hook, which runs only while the view is idle (state 0).
+static void busy_abandon(Cpu *c) {
+    if (!busy_shown) return;
+    busy_set(c, 0);
+    waiting_option = -1;
+    local_failure = 0;
+    rt_log("native ui: the wait is no longer on this screen; its busy window is closed");
 }
 static int squad_state(Cpu *c) {
     uint64_t view = c->x[0];
     if (!readable_writable(view, 0xc8)) return 0;
     toast_tick(c);
     unsigned state = LD8(view + 0x94);
+    if (waiting_option < 0 || (state != STATE_CREATE_WAIT && state != STATE_JOIN_WAIT)) busy_abandon(c);
     if (state == STATE_CREATE_DIALOG || state == STATE_JOIN_DIALOG) {
         unsigned option = state == STATE_CREATE_DIALOG ? MOD_NATIVE_CREATE_PRIVATE : MOD_NATIVE_PLAY_PRIVATE;
         if (card_route(option) != OWN_EXT) return 0; // simulated online's dialog (or the game's): its own code answers it
         // The same two queries the original makes on the dialog (+716678, +716688): the global dialog holder is the
         // guest word at 0x7001dc1410. The first reports an answer (0 until answered), the second consumes it.
-        uint64_t holder = rt_native_ui_read64(0x7001dc1410ull);
+        uint64_t holder = rt_native_ui_read64(DIALOG_HOLDER);
         int32_t answer = (int32_t)call(c, 0x92a0d4, 1, holder, 0, 0);
         if (!answer) return 1; // still open
         call(c, 0x92a0a4, 1, holder, 0, 0);
@@ -323,6 +351,7 @@ static int squad_state(Cpu *c) {
     if ((state == STATE_CREATE_WAIT || state == STATE_JOIN_WAIT) && waiting_option >= 0) {
         unsigned result = local_failure ? MOD_NATIVE_FAILED : mod_native_ui_result();
         if (result == MOD_NATIVE_PENDING && kern_now_ns() - waiting_since < WAIT_NS) return 1;
+        busy_set(c, 0); // the answer, a refusal or the timeout: the busy window goes first, as in the game's own flow
         // The wait ends here, whatever the answer: closing it first means no later report settles it or a retry. An answer that came in
         // between the read above and the close is the answer.
         unsigned ended = mod_native_ui_end();
@@ -408,6 +437,7 @@ int rt_native_ui_hook(unsigned id, Cpu *c) {
         if (caller != MAIN + 0x71632c) return 0; // the caller test first: 0xc8860 is the generic "online manager up?" query, any caller on any thread
         toast_expire(); // a toast row of an add-on that has since been withdrawn is still put back
         toast_tick(c); // the state hook is not called in idle (state 0), so the toast is driven from here too
+        busy_abandon(c); // idle: no wait runs on this screen, so a busy window still up is left over
         c->x[0] = 1;
         return 1;
     case HOOK_SQUAD_INPUT:
