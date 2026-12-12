@@ -540,6 +540,22 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
     return 1;
 }
 
+// Region e of mod id was given number num: the discovery flag the region gets when its region row names none (type 1,
+// 0xFE00 + num: runtime/regions.c region_flag) is the mod's "discovered/<region>", as if its mod.json declared it. The
+// region keeps it under another number, and the next region given this number doesn't start found. A flag the mod
+// declares by that name is this one too: they share the value (docs/mod-state.md says so).
+static void region_found_flag(const char *id, const ModIdDecl *e, uint32_t num) {
+    Decl d = {{0}, {0}, K_FLAG, 1, MOD_REGION_FOUND(num)};
+    snprintf(d.owner, sizeof d.owner, "%s", id);
+    if (snprintf(d.name, sizeof d.name, "discovered/%s", e->name) >= (int)sizeof d.name) {
+        rt_log("mods: %s's region \"%s\": its name is too long for its discovery flag's name; a flag its row doesn't "
+               "name is kept by number under _undeclared", id, e->name);
+        return;
+    }
+    decls = grow(decls, &capdecls, ndecls + 1, sizeof *decls);
+    decls[ndecls++] = d;
+}
+
 static void read_manifest(const char *folder) {
     ModManifest mf;
     if (mod_manifest_read(folder, &mf) != 1) return;
@@ -554,7 +570,7 @@ static void read_manifest(const char *folder) {
     }
     for (int i = 0; i < mf.nfeatures && m.nfeatures < MAX_FEATURES; i++)
         snprintf(m.features[m.nfeatures++], sizeof m.features[0], "%s", mf.features[i]);
-    int before = ndecls;
+    int before = ndecls, found = 0;
     for (int i = 0; i < mf.nfixed && m.nregions < MAX_REGIONS; i++) m.regions[m.nregions++] = mf.fixed[i];
     // the numbers the hand-out gave (runtime/mod_ids.c): every number here is the mod's own
     for (int i = 0; i < mf.n; i++) {
@@ -592,12 +608,21 @@ static void read_manifest(const char *folder) {
                    bdat_id_kind_name(e->kind), e->name);
             continue;
         }
+        if (e->kind == BDAT_ID_REWARD && !strncmp(e->name, "discovered/", 11)) {
+            // a region's discovery flag (region_found_flag) would share its stored value: claimed once the region is found
+            rt_log("mods: %s's reward \"%s\" is not kept by its name (names starting with discovered/ are the regions' "
+                   "discovery flags' own): its mark is kept by number under _undeclared", m.id, e->name);
+            continue;
+        }
         if (!mod_ids_number(m.id, e->kind, e->name, &num)) {
             rt_log("mods: %s's %s \"%s\" left out: it was given no number", m.id, bdat_id_kind_name(e->kind), e->name);
             continue;
         }
         if (e->kind == BDAT_ID_REGION) {
             if (m.nregions < MAX_REGIONS) m.regions[m.nregions++] = num;
+            int n = ndecls;
+            region_found_flag(m.id, e, num);
+            found += ndecls - n;
             continue;
         }
         Decl d = {{0}, {0}, (uint8_t)(e->kind == BDAT_ID_REWARD ? K_REWARD : K_FLAG), e->type, num};
@@ -616,7 +641,7 @@ static void read_manifest(const char *folder) {
     }
     mod_manifest_free(&mf);
     rt_log("mods: %s (%s, version %s): %d flag(s) and reward(s) in the mod state, %d region(s), %d feature(s)", m.id,
-           folder, m.version[0] ? m.version : "-", ndecls - before, m.nregions, m.nfeatures);
+           folder, m.version[0] ? m.version : "-", ndecls - before - found, m.nregions, m.nfeatures);
     mods = grow(mods, &capmods, nmods + 1, sizeof *mods);
     mods[nmods++] = m;
 }

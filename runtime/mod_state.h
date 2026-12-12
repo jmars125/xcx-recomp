@@ -11,6 +11,9 @@
 #define MOD_FLAG_FIRST 0xC000u
 #define MOD_FLAG_NONE 0xFFFFu
 #define MOD_IS_FLAG(id) ((id) >= MOD_FLAG_FIRST && (id) != MOD_FLAG_NONE)
+// The discovery flag a mod region gets when its FLD_FieldNameList row names none (runtime/regions.c region_flag). The
+// hand-out gives no mod a flag from 0xFE00 to 0xFEFF, and the mod state keeps this one by the region's name.
+#define MOD_REGION_FOUND(region) (0xFE00u + (uint32_t)(region))
 // The survey reward rows (SEG_ExploreReward.flag_index, a 16-bit cell) whose claimed mark belongs to mods: from here
 // up. The game's claimed marks are a 320-bit block in its save (flag_index 1-260 in the game's data).
 #define MOD_REWARD_FIRST 0x8000u

@@ -23,6 +23,7 @@
 #include "region_layout.h"
 #include "romfs_mods.h"
 #include "mod_ids.h"
+#include "mod_state.h"
 #include "region_order.h"
 #include <stdio.h>
 #include <string.h>
@@ -497,15 +498,15 @@ uint64_t region_flag(Cpu *c, uint64_t region, uint64_t vanilla) {
     region = (uint32_t)region;
     if (region < REGION_SLOTS || region > 255 || !far_vslot[region]) return vanilla;
     // FLD_FieldNameList: row = region id - 1, flg in column 7 (an integer column). Without a usable flg the region gets
-    // the mod flag 0xFE00 + id (kept in the mod state, runtime/mod_state.c), never the game's sum, which past id 27 is
-    // some other game flag.
+    // the mod flag 0xFE00 + id (kept in the mod state by the region's name, runtime/mod_state.c), never the game's sum,
+    // which past id 27 is some other game flag.
     uint64_t t = names_table;
     uint32_t flg = 0;
     if (t && region <= LD32(t + 12) && LD32(t + 8) > 7) {
         uint32_t type = LD8(t + LD32(t + 24) + 3 * 7);
         if (type >= 1 && type <= 6) flg = bdat_cell(t, (uint32_t)region - 1, 7);
     }
-    if (!flg) flg = 0xFE00u + (uint32_t)region;
+    if (!flg) flg = MOD_REGION_FOUND(region);
     static volatile uint8_t logged[256];
     if (!logged[region]) {
         logged[region] = 1;

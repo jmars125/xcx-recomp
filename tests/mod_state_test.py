@@ -615,6 +615,46 @@ class ModState(unittest.TestCase):
         self.assertIn("id isle is another enabled mod's", logs)
         self.assertEqual(self.state()['mods']['isle']['flags'], {'seen': 3})
 
+    # ---- the discovery flag of a region whose row names none: 0xFE00 + its id (runtime/regions.c region_flag)
+
+    def test_a_regions_own_discovery_flag_follows_its_name(self):
+        found = 0xFE00
+        for m in ('isle', 'reef', 'cove'):   # each wants 24
+            self.mod(m, {'id': m, 'regions': [{'name': m, 'id': 24}]})
+        self.enable('isle')
+        out, rec = self.handed(f'set 1 {found + 24} 1', f'get 1 {found + 24}', *self.save())
+        self.assertEqual(rec, ['region - 24 isle isle'])
+        self.assertEqual(self.answers(out, 'get'), [['1', '1']])
+        mods = self.state()['mods']
+        self.assertEqual(mods['isle']['flags'], {'discovered/isle': 1})
+        self.assertNotIn('_undeclared', mods)
+        # isle is off: reef takes its own number 24, and starts out not found
+        self.enable('reef')
+        out, _ = self.handed(*self.load(), f'get 1 {found + 24}', *self.save(time=2000))
+        self.assertEqual(self.answers(out, 'get'), [['1', '0']])
+        # isle is back, at another number, and still found; the other two are not
+        self.enable('reef', 'isle', 'cove')
+        out, rec = self.handed(*self.load(time=2000), *(f'get 1 {found + n}' for n in (24, 25, 26)))
+        at = {r.split()[3]: int(r.split()[2]) for r in rec if r.startswith('region ')}
+        self.assertEqual(sorted(at.values()), [24, 25, 26])
+        self.assertNotEqual(at['isle'], 24)
+        self.assertEqual([a[1] for a in self.answers(out, 'get')], ['1' if at['isle'] == n else '0' for n in (24, 25, 26)])
+
+    def test_a_reward_named_like_a_discovery_flag_is_not_kept_by_that_name(self):
+        # entering the region would set the reward's value: claimed before the player gets it
+        self.mod('isle', {'id': 'isle', 'regions': [{'name': 'isle', 'id': 24}],
+                          'rewards': [{'name': 'discovered/isle', 'index': REWARD}]})
+        out = self.run_script(f'set 1 {0xFE18} 1', f'reward {REWARD} 0')
+        self.assertIn('isle\'s reward "discovered/isle" is not kept by its name', '\n'.join(out))
+        self.assertEqual(self.answers(out, 'reward'), [['0']])
+
+    def test_a_region_name_too_long_for_its_discovery_flag(self):
+        self.mod('isle', {'id': 'isle', 'regions': [{'name': 'i' * 90, 'id': 24}]})
+        out = self.run_script(f'set 1 {0xFE18} 1', f'get 1 {0xFE18}', *self.save())
+        self.assertIn('its name is too long for its discovery flag', '\n'.join(out))
+        self.assertEqual(self.answers(out, 'get'), [['1', '1']])
+        self.assertEqual(self.state()['mods']['_undeclared']['flags'], {f'flag/1/{0xFE18}': 1})
+
     # ---- the numbers handed out (runtime/mod_ids.c, docs/mod-ids.md)
 
     def handed(self, *lines):

@@ -141,6 +141,10 @@ A mod can add collectibles: new rows of `ITM_CollectList` past the game's 300, w
 - `collect/` and `collect-reward/` begin the marks' names, so a mod's flag or reward whose name begins with them is
   not kept by its name: its values are kept by number under `_undeclared`, with a line in the log.
 
+`discovered/<region name>` is a mod region's own discovery flag, for a region whose row names none
+([regions.md](regions.md), "Discovery flag"). A flag the mod declares by that name is the same flag; a reward whose name
+begins with `discovered/` is kept by number, with a line in the log.
+
 ## Setting
 
 `mod_state` in `xcx.ini` (`[files]`), or `XCX_MOD_STATE`: `1` (default) on, `0` off (any other value is on). Off,

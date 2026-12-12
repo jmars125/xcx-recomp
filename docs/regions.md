@@ -41,9 +41,11 @@ reads rows by id in the data the game loaded, whatever put them there ([installe
 - **Survey rewards**: rows in `SEG_ExploreReward` with the region's id. Their claimed marks are mod state: a
   `flag_index` of 0x8000 or more, named in the mod's `mod.json` ([mod-state.md](mod-state.md)).
 - **Discovery flag**: a far region's is its `flg` (an integer column); a mod flag (0xC000 or more,
-  [mod-state.md](mod-state.md)) is kept beside the save. A far region without one gets the mod flag 0xFE00 + id, never
-  the game's own discovery flags (whose numbers, past the game's regions, belong to other flags). Ids 20 and 23 use the
-  game's discovery flags 6168 and 6171.
+  [mod-state.md](mod-state.md)) is kept beside the save. A far region without one gets the mod flag 0xFE00 + id, never the
+  game's own discovery flags (whose numbers, past the game's regions, belong to other flags). Ids 20 and 23 use the
+  game's discovery flags 6168 and 6171. The mod state keeps that mod flag as `discovered/<region name>` of the mod whose
+  `mod.json` names the region, so it stays the region's when its id changes; for a region no `mod.json` names, or with
+  a name over 84 bytes, by number.
 - **Probe links** (optional, far regions only): `SEG_ProbeListZone<id>`, rows in the layout of `SEG_ProbeList`
   (integer columns: the site in column 3, up to 6 hexagon ids after it) that name a data probe site and hexagons of this
   region to uncover when a probe is installed there, after the game's own list for that site. A site that lies in one
