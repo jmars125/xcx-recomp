@@ -65,6 +65,21 @@ site xcx60 main eb408 1e204100 @page:x9 bd404d20 1e200900
 # counts as reached (the frame is still capped at the wait, so the clock never moves back). Replaces `orr w8, w9, #0x10`
 # (w8 already holds the flags without 0x10, s1 the wait's target); x10, s2 and s3 are free until the function returns.
 site xcx60 main 2dccec 321c0128 bd402a63 1e2e1002 1e222822 7e22e463 1e26006a 121c014a 2a0a0108
+# Cutscene lines that hold the clock: a line waiting for the player (a talk line in a cutscene) holds the clock at its
+# hold frame, its start + its life - 1 (main+0x2e5f64, +0x24 of the clock, flag 0x8; the line's +0x150 and flag 0x2),
+# and counts its life (+0x14c) down by the clock's delta each update (main+0x2e541c). Its "life end" state
+# (main+0x2e5c6c) waits until the life is 1.0 or less, then the line ends and lets the clock go. On whole steps the
+# deltas add up exactly, so the life is exactly 1.0 when the clock reaches the hold frame. With steps that are not
+# exact in binary (cutscene_30 0 or mixed above 30 fps) the life and the clock round apart: the clock is capped
+# exactly at the hold frame and its delta drops to 0, while the life stops a hair above 1.0 (1.000002 at 1/59.9 s),
+# so the line waits for a clock that waits for the line, and the talk never moves on. Here a line that holds the clock
+# (flag 0x2) and whose hold frame the clock has reached compares min(life, 1.0) instead; elsewhere, and on whole steps
+# with whole-frame lives (where the life there is already 1.0 or less), the compare is the original's. A line that is
+# restarted while holding keeps flag 0x2 when its new start sets no hold, so it may end at this check once the clock
+# passes its old hold frame: only the linger after its text and voice are done. The clock is read before the flag test,
+# as every line start reads it unchecked. Replaces `fcmp s0, s1` (s0 the life, s1 1.0, x0 the line); x10, x11, s2 and
+# s3 are free until the function returns.
+site xcx60 main 2e5c74 1e212000 b940080a f0011f6b f946a56b bd401562 bd415003 7e23e442 1e26004b 1301054a 0a0b014a 1e270142 1e217803 2ea21c60 1e212000
 
 # The Soul Challenge ring (the timing prompt in battle): its update (around main+0x5c626c) takes a fixed amount per
 # frame, +0x120 of the prompt, off the time left at +0x11c, so above 30 fps the ring shrank fast. The amount is
