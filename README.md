@@ -14,7 +14,8 @@
 Early development. New Game, cutscenes and gameplay run on Windows with sound, text and the menu, at 60 fps by
 default (30 to 360 in the settings; above 60 is experimental).
 
-Report problems as issues, following [CONTRIBUTING.md](CONTRIBUTING.md).
+Report problems as issues, following [CONTRIBUTING.md](CONTRIBUTING.md). Ideas and feature requests go to
+[Discussions > Ideas](https://github.com/jmars125/xcx-recomp/discussions/categories/ideas).
 
 ## Features
 

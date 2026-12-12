@@ -1,1 +1,8 @@
 blank_issues_enabled: false
+contact_links:
+  - name: Suggest a feature
+    url: https://github.com/jmars125/xcx-recomp/discussions/new?category=ideas
+    about: New features and ideas go to Discussions > Ideas, where others can vote and add to them.
+  - name: Ask a question
+    url: https://github.com/jmars125/xcx-recomp/discussions/categories/q-a
+    about: Help with setup, settings and mods.
