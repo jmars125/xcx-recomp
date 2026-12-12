@@ -58,6 +58,7 @@ import battle_results  # noqa: E402
 import battle_music  # noqa: E402
 import dev_warp  # noqa: E402
 import render_lists  # noqa: E402
+import file_cancel  # noqa: E402
 import load_menu  # noqa: E402
 import romfs_mods  # noqa: E402
 import mod_state  # noqa: E402
@@ -251,6 +252,7 @@ class Emitter:
         self.battle_results = battle_results.verified(mod)
         self.battle_music = battle_music.verified(mod)
         self.appendage = appendage.verified(mod)
+        self.file_cancel = file_cancel.verified(mod)
         self.load_menu = load_menu.verified(mod)
         self.dev_warp = dev_warp.verified(mod)
         self.render_lists = render_lists.verified(mod)
@@ -479,6 +481,8 @@ class Emitter:
                 raise ValueError(f'Battle results: hook site {entry:#x} is in a function with an unresolved jump')
             if self.battle_music and battle_music.entry(mod, entry):
                 raise ValueError(f'Battle music: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.file_cancel and file_cancel.entry(mod, entry):
+                raise ValueError(f'File cancel: hook site {entry:#x} is in a function with an unresolved jump')
             if self.load_menu and load_menu.entry(mod, entry):
                 raise ValueError(f'Load menu: hook site {entry:#x} is in a function with an unresolved jump')
             if self.dev_warp and dev_warp.entry(mod, entry):
@@ -509,6 +513,8 @@ class Emitter:
             if self.battle_music and (hook := battle_music.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.appendage and (hook := appendage.entry(mod, entry)):
+                out.append('    ' + hook)
+            if self.file_cancel and (hook := file_cancel.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.load_menu and (hook := load_menu.entry(mod, entry)):
                 out.append('    ' + hook)
@@ -993,6 +999,7 @@ def main():
     write_layout(mods, args.out)
     write_if_changed(args.out / 'mod_menu_config.h', '// ' + GENERATED_MARKER + '\n#pragma once\n#define MOD_MENU_HOOKS ' + str(int(args.mod_menu_hook)) + '\n')
     table = patches.load(args.patches, mods) if args.patches else patches.Table()
+    file_cancel.validate_patches(table)
     load_menu.validate_patches(table)
     dev_warp.validate_patches(table)
     mod_state.validate_patches(table)

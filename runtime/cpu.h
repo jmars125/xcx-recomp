@@ -41,6 +41,7 @@ int rt_battle_results_ask(Cpu *c);             // battle_results.c: 1 = answered
 int rt_battle_results_hold(Cpu *c);            // 1 = this notice piece stands still this frame
 void rt_battle_music_pick(Cpu *c);             // battle_music.c: before the game picks the music layer to play
 void rt_battle_music_lock(Cpu *c, int start);  // battle_music.c: before a battle lock starts or ends
+void rt_file_cancel_check(uint64_t holder);   // file_cancel.c: a file holder may only cancel its own read
 void rt_load_menu_update(uint64_t menu);   // load_menu.c: the main menu's Data row (Save and Load)
 int rt_load_menu_handler(Cpu *c);
 int rt_load_menu_label(Cpu *c);

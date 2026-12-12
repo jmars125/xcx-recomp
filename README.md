@@ -57,6 +57,8 @@ Sound settings explained: [Battle music](docs/battle-music.md) (the field's musi
 
 Bug reports and crash reports carry the game state as ids and numbers, so it can be rebuilt: [Game state in the log](docs/state-log.md).
 
+How the game's file reads work, and the wrong cancel the recomp corrects: [File reads](docs/file-reads.md).
+
 ## Credits
 
 XCX Recomp builds on the projects below. What was taken from each, with its license, is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
