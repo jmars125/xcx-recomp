@@ -32,7 +32,14 @@
 // is, in one mod the patch wins, and only the top mod's patch is used (the lower ones are kept in the map to be counted
 // in the log). When the patch can't be used, the whole copy below it is served, or the game reads its own. A placement
 // file that is combined takes no patch.
+//
+// A mod whose mod.json requires a capability this build doesn't have, or has off, or whose requires is not a list of
+// names (mod_requires_unmet, runtime/mod_state.c), is left out wherever the enabled mods are read here (the file map,
+// romfs_mods_enabled), as if it were turned off: it stays in romfs-enabled.txt and in the Mods tab's list
+// (romfs_mods_priority), which says why. Each rebuild decides once per mod (romfs_mods_unmet), and everything that
+// reads the enabled mods uses that verdict until the next one.
 #include "mod_ids.h"
+#include "mod_state.h"
 #include "romfs_mods.h"
 #include "file_patch.h"
 #include <ctype.h>
@@ -257,10 +264,19 @@ static int is_json_of(const char *key, size_t prefix);
 // that sees the new number and then looks a file up (lookup takes lock) gets the new map's answer, never the old one's.
 static uint32_t generation;
 
+// The requirement verdicts of the last rebuild (mod_requires_unmet's answer and reason for each mod it looked at), so
+// every reader of the enabled mods and the Mods tab agree with the file map until the next rebuild; judged under
+// check_lock while the list is walked, published under lock with the map.
+#define JUDGED_CAP 64
+typedef struct { char id[65]; int unmet; char why[200]; } Judged;
+static Judged judging[JUDGED_CAP], judged[JUDGED_CAP];
+static int njudging, njudged;
+
 static void rebuild(const char *list) {
     Walk w = {0};
     int mods = 0;
     char line[256], ids[MOD_CAP][65];
+    njudging = 0;
     for (const char *p = list; *p && mods < MOD_CAP;) {
         const char *e = strchr(p, '\n');
         size_t n = e ? (size_t)(e - p) : strlen(p);
@@ -268,7 +284,19 @@ static void rebuild(const char *list) {
         if (n && n < sizeof line && p[0] != '#') {
             memcpy(line, p, n);
             line[n] = 0;
-            if (valid_id(line, n)) {
+            char why[200];
+            int unmet = valid_id(line, n) ? mod_requires_unmet(line, why, sizeof why) : 0;
+            if (valid_id(line, n) && njudging < JUDGED_CAP) {   // past it, the others ask mod.json themselves
+                Judged *j = &judging[njudging++];
+                memcpy(j->id, line, n + 1);
+                j->unmet = unmet;
+                snprintf(j->why, sizeof j->why, "%s", unmet == 1 ? why : "");
+            }
+            if (unmet == 2) {
+                rt_log("romfs mods: %s left out: its mod.json's requires is not a list of names", line);
+            } else if (unmet) {
+                rt_log("romfs mods: %s left out: needs %s (unknown to this build, or off)", line, why);
+            } else if (valid_id(line, n)) {
                 int len = snprintf(w.host, sizeof w.host, "%s/%s/romfs", root, line);
                 if (len > 0 && (size_t)len < sizeof w.host && plat_fs_kind(w.host) == PLAT_FS_DIR) {
                     w.hlen = (size_t)len;
@@ -326,6 +354,8 @@ static void rebuild(const char *list) {
         gimk_patches++;
     }
     files_gen++;
+    memcpy(judged, judging, sizeof judged);
+    njudged = njudging;
     memcpy(order, ids, sizeof order);
     norder = mods;
     Merged gone[MERGED_CAP];
@@ -1012,8 +1042,23 @@ int romfs_mod_file(const char *path, char *out, size_t cap) {
 
 // ---- switching, for the F1 menu (runtime/mod_library.c) ------------------------------------------------------------------------------------------
 
-// The ids of romfs-enabled.txt, in order, into ids (each 65 bytes); the count.
-static int read_enabled(char (*ids)[65], int cap) {
+int romfs_mods_unmet(const char *id, char *why, size_t cap) {
+    if (why && cap) why[0] = 0;
+    if (!id) return 0;
+    int unmet = -1;
+    plat_mutex_lock_shared(&lock);
+    for (int i = 0; i < njudged && unmet < 0; i++)
+        if (!strcmp(judged[i].id, id)) {
+            unmet = judged[i].unmet;
+            if (why && cap) snprintf(why, cap, "%s", judged[i].why);
+        }
+    plat_mutex_unlock_shared(&lock);
+    // a mod the last rebuild did not look at (the list changed since, or before the first look): its mod.json now
+    return unmet >= 0 ? unmet : mod_requires_unmet(id, why, cap);
+}
+
+// The ids romfs-enabled.txt lists, in its order; with requires, only those whose requirements are met.
+static int read_enabled(char (*ids)[65], int cap, int requires) {
     char path[4200];
     snprintf(path, sizeof path, "%s/romfs-enabled.txt", root);
     uint64_t size = 0;
@@ -1028,7 +1073,8 @@ static int read_enabled(char (*ids)[65], int cap) {
             for (int i = 0; i < n; i++) dup |= strlen(ids[i]) == len && !memcmp(ids[i], p, len);
             if (!dup) {
                 memcpy(ids[n], p, len);
-                ids[n++][len] = 0;
+                ids[n][len] = 0;
+                if (!requires || !romfs_mods_unmet(ids[n], NULL, 0)) n++;
             }
         }
         if (!e) break;
@@ -1040,7 +1086,7 @@ static int read_enabled(char (*ids)[65], int cap) {
 
 const char *romfs_mods_dir(void) { return mods_root() ? root : NULL; }
 
-int romfs_mods_enabled(char (*ids)[65], int cap) { return mods_root() ? read_enabled(ids, cap) : 0; }
+int romfs_mods_enabled(char (*ids)[65], int cap) { return mods_root() ? read_enabled(ids, cap, 1) : 0; }
 uint32_t romfs_mods_generation(void) { return __atomic_load_n(&generation, __ATOMIC_RELAXED); }
 
 void romfs_mods_reload(void) {
@@ -1347,7 +1393,7 @@ static int ahead_state(void) {
 
 int romfs_mods_priority(char (*ids)[65], int cap) {
     if (!mods_root() || cap <= 0) return 0;
-    return read_enabled(ids, cap < MOD_CAP ? cap : MOD_CAP);
+    return read_enabled(ids, cap < MOD_CAP ? cap : MOD_CAP, 0);
 }
 
 int romfs_mods_move(const char *id, int up) {

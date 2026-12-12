@@ -540,6 +540,94 @@ class ModState(unittest.TestCase):
         s = self.state()
         self.assertEqual((s['mods']['reef']['flags'], s['mods']['isle']['flags']), ({'found': 2}, {'seen': 8}))
 
+    # ---- mods that need a capability (mod.json "requires")
+
+    def reef_requires(self, *names):
+        self.mod('reef', {'id': 'reef', 'version': '1', 'regions': [25], 'requires': list(names),
+                          'flags': [{'name': 'found', 'type': 1, 'id': FLAG + 10}]})
+
+    def test_a_requirement_is_met_only_while_its_capability_is_on(self):
+        self.reef_requires('globe')
+        out = self.run_script('needs reef', 'cap globe 1', 'needs reef', 'cap globe 0', 'needs reef', 'needs isle')
+        self.assertEqual(self.answers(out, 'needs'), [['1', 'globe'], ['0', '-'], ['1', 'globe'], ['0', '-']])
+        self.assertEqual(self.answers(out, 'cap'), [['globe', '1'], ['globe', '0']])
+
+    def test_an_unknown_requirement_leaves_the_mod_out_and_is_named(self):
+        self.reef_requires('globe', 'moonlight')
+        out = self.run_script('cap globe 1', 'needs reef')
+        self.assertEqual(self.answers(out, 'needs'), [['1', 'moonlight']])
+        self.reef_requires('Not-A-Name')   # no build registers a name outside the id rule: never met, not echoed
+        out = self.run_script('cap globe 1', 'needs reef')
+        self.assertEqual(out[-1], 'needs 2 -')
+
+    def test_a_requires_that_is_not_a_list_of_names_leaves_the_mod_out(self):
+        # an author's mistake must not load the mod on a build that lacks what it needs
+        for requires in ('"globe"', '["globe", 1]', '{"globe": 1}', '[1]'):
+            self.mod('reef', '{"id": "reef", "version": "1", "requires": %s}' % requires)
+            out = self.run_script('cap globe 1', 'needs reef')
+            self.assertEqual(out[-1], 'needs 2 -', requires)
+        self.mod('reef', '{"id": "reef", "requires": []}')   # an empty list needs nothing
+        out = self.run_script('needs reef')
+        self.assertEqual(self.answers(out, 'needs'), [['0', '-']])
+        # not JSON before it: a requires anywhere in the text counts as not a list; with none, loaded (the mod state
+        # reports the file)
+        self.mod('reef', '{"id": "reef" "requires": ["globe"]}')
+        out = self.run_script('needs reef')
+        self.assertEqual(self.answers(out, 'needs'), [['2', '-']])
+        self.mod('reef', '{"id" "reef", "requires": ["globe"]}')   # a missing colon as well
+        out = self.run_script('needs reef')
+        self.assertEqual(self.answers(out, 'needs'), [['2', '-']])
+        self.mod('reef', '{"id": "reef" "version": "1"}')
+        out = self.run_script('needs reef')
+        self.assertEqual(self.answers(out, 'needs'), [['0', '-']])
+        # a mistake after a requires that was read whole: that requires decides
+        self.mod('reef', '{"id": "reef", "requires": ["globe"], "version": "1",}')
+        out = self.run_script('needs reef', 'cap globe 1', 'needs reef')
+        self.assertEqual(self.answers(out, 'needs'), [['1', 'globe'], ['0', '-']])
+
+    def test_a_byte_order_mark_is_skipped(self):
+        (self.mods / 'reef').mkdir(exist_ok=True)
+        (self.mods / 'reef' / 'mod.json').write_bytes(b'\xef\xbb\xbf{"id": "reef", "requires": ["globe"]}')
+        out = self.run_script('needs reef', 'cap globe 1', 'needs reef')
+        self.assertEqual(self.answers(out, 'needs'), [['1', 'globe'], ['0', '-']])
+
+    def test_every_missing_name_of_a_longer_list_is_named(self):
+        self.reef_requires('globe', 'far-chart', 'moonlight', 'tides')
+        out = self.run_script('cap far-chart 1', 'needs reef', 'cap globe 1', 'cap tides 1', 'needs reef')
+        self.assertEqual([l for l in out if l.startswith('needs ')],
+                         ['needs 1 globe, moonlight, tides', 'needs 1 moonlight'])
+
+    def test_a_capability_with_an_invalid_name_is_refused(self):
+        out = self.run_script('cap Globe 1', 'cap globe! 1', 'cap 9lives 1')
+        self.assertEqual(self.answers(out, 'cap'), [['Globe', '0'], ['globe!', '0'], ['9lives', '0']])
+        self.assertEqual(len([l for l in out if 'not registered: not a valid name' in l]), 3)
+
+    def test_capabilities_past_32_are_logged_and_not_registered(self):
+        out = self.run_script(*[f'cap c{i:02d} 1' for i in range(34)])
+        caps = self.answers(out, 'cap')
+        self.assertEqual(caps[:32], [[f'c{i:02d}', '1'] for i in range(32)])
+        self.assertEqual(caps[32:], [['c32', '0'], ['c33', '0']])
+        self.assertEqual(len([l for l in out if 'not registered: 32 at most' in l]), 2)
+
+    def test_a_capability_registered_off_changes_nothing(self):
+        out = self.run_script('cap globe 0', 'cap globe 0', 'cap globe 1', 'cap globe 1')
+        self.assertEqual([l for l in out if l.startswith('log mods: capability')],
+                         ['log mods: capability globe off', 'log mods: capability globe on'])
+
+    def test_a_mod_whose_requirement_goes_off_keeps_its_state_and_gets_it_back(self):
+        self.reef_requires('globe')
+        self.run_script('cap globe 1', f'set 1 {FLAG + 10} 2', f'set 1 {FLAG} 7', *self.save())
+        self.assertEqual(self.state()['mods']['reef']['flags'], {'found': 2})
+        section = self.state()['mods']['reef']
+        # the capability off: reef is left out as if turned off; its section stays as it was through a save
+        out = self.run_script('cap globe 0', *self.load(), f'get 1 {FLAG + 10}', f'set 1 {FLAG} 8', *self.save(time=1100))
+        self.assertEqual(self.answers(out, 'get'), [['1', '0']])
+        self.assertEqual(self.state()['mods']['reef'], section)
+        # switched off and on again while the game runs: the value is answered again once it is back
+        out = self.run_script('cap globe 1', *self.load(time=1100), f'get 1 {FLAG + 10}', 'cap globe 0', 'present 30',
+                              f'get 1 {FLAG + 10}', 'cap globe 1', 'present 30', f'get 1 {FLAG + 10}')
+        self.assertEqual(self.answers(out, 'get'), [['1', '2'], ['1', '0'], ['1', '2']])
+
     def run_switching(self, lines):
         """run_script with 'off <id>' / 'on <id>' lines that change romfs-enabled.txt between presents."""
         out = []

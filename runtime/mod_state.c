@@ -245,7 +245,7 @@ static int plain(const char *s, int n) {
 static int mod_id_ok(const char *s, int n) {
     if (n <= 0 || n > 63 || s[0] < 'a' || s[0] > 'z') return 0;
     for (int i = 0; i < n; i++)
-        if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= '0' && s[i] <= '9') || strchr("._-", s[i]))) return 0;
+        if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= '0' && s[i] <= '9') || (s[i] && strchr("._-", s[i])))) return 0;
     return 1;
 }
 static int jeq(const char *s, int n, const char *lit) { return (int)strlen(lit) == n && !memcmp(s, lit, (size_t)n); }
@@ -258,7 +258,9 @@ static int jmember(J *j, int *first, const char **key, int *kn) {
         if (!jlit(j, '}')) j->bad = 1;
         return 0;
     }
-    return jstr(j, key, kn) && jlit(j, ':');
+    if (jstr(j, key, kn) && jlit(j, ':')) return 1;
+    j->bad = 1;   // a member that is not "key": (a missing colon, a key that is no string) is not JSON
+    return 0;
 }
 
 // ---- writing JSON
@@ -1437,6 +1439,116 @@ void mod_state_owner(const char *id) {
     if (!runtime_owner(id) && nruntime_owners < MAX_OWNERS)
         snprintf(runtime_owners[nruntime_owners++], sizeof runtime_owners[0], "%s", id);
     plat_mutex_unlock(&lock);
+}
+
+// ---- Requirements: the runtime's capabilities, and the mods that need them
+#define CAPS_MAX 32
+static PlatMutex caps_lock = PLAT_MUTEX_INIT;
+static char caps[CAPS_MAX][64];
+static int caps_on[CAPS_MAX], ncaps;
+
+void mod_capability_set(const char *name, int on) {
+    if (!name || !mod_id_ok(name, (int)strlen(name)) || strlen(name) >= sizeof caps[0]) {
+        rt_log("mods: capability \"%s\" not registered: not a valid name", name ? name : "");
+        return;
+    }
+    on = !!on;
+    int changed = 0, added = 0;
+    plat_mutex_lock(&caps_lock);
+    int i = 0;
+    while (i < ncaps && strcmp(caps[i], name)) i++;
+    if (i == ncaps && ncaps < CAPS_MAX) {   // a new name: unknown counted as off, so only a new one that is on changes
+        snprintf(caps[ncaps], sizeof caps[0], "%s", name);
+        caps_on[ncaps++] = on;
+        changed = on;
+        added = 1;
+    } else if (i < ncaps && caps_on[i] != on) {
+        caps_on[i] = on;
+        changed = 1;
+    }
+    plat_mutex_unlock(&caps_lock);
+    if (i >= CAPS_MAX) {
+        rt_log("mods: capability %s not registered: %d at most (mods that require it stay left out)", name, CAPS_MAX);
+        return;
+    }
+    if (added || changed) rt_log("mods: capability %s %s", name, on ? "on" : "off");
+    if (changed) {
+        // data tables and map pieces are read at start-up: a switch later reaches them at the next start (the Mods
+        // tab shows its restart line), so a capability is best registered before the game opens its first file
+        romfs_mods_reload();   // the mods that need it come in or go out at the next look at the list
+    }
+}
+
+int mod_capability_on(const char *name) {
+    int on = 0;
+    plat_mutex_lock(&caps_lock);
+    for (int i = 0; i < ncaps; i++)
+        if (!strcmp(caps[i], name)) on = caps_on[i];
+    plat_mutex_unlock(&caps_lock);
+    return on;
+}
+
+static void why_add(char *why, size_t cap, size_t *used, const char *s, int n) {
+    if (!why || !cap || *used >= cap) return;
+    int w = snprintf(why + *used, cap - *used, "%s%.*s", *used ? ", " : "", n, s);
+    if (w > 0) *used += (size_t)w;
+    if (*used >= cap) *used = cap - 1;
+}
+
+// Only "requires" of mods/<folder>/mod.json, without a word in the log: romfs_mods.c asks at each look at the list
+// and logs the mods it leaves out; the mod state's own reading of the file reports a file that is not JSON.
+// A requires that is there but not a list of names counts against the mod too (2): a mistake there must not load the
+// mod on a build that lacks what it needs.
+int mod_requires_unmet(const char *folder, char *why, size_t cap) {
+    if (why && cap) why[0] = 0;
+    const char *dir = romfs_mods_dir();
+    char path[1300];
+    if (!dir || !folder || snprintf(path, sizeof path, "%s/%s/mod.json", dir, folder) >= (int)sizeof path) return 0;
+    uint64_t size = 0;
+    uint8_t *text = plat_file_read(path, &size);
+    if (!text) return 0;
+    J j = {(const char *)text, (const char *)text + size, 0, 0};
+    if (size >= 3 && text[0] == 0xEF && text[1] == 0xBB && text[2] == 0xBF) j.p += 3;   // a UTF-8 byte order mark
+    const char *k, *s;
+    int kn, n, first = 1, unmet = 0, bad = 0, seen = 0;
+    size_t used = 0;
+    if (!jlit(&j, '{')) j.bad = 1;
+    while (!j.bad && !unmet && !bad && jmember(&j, &first, &k, &kn)) {
+        if (!jeq(k, kn, "requires")) {
+            jskip(&j);
+            continue;
+        }
+        seen = 1;
+        int ok = jlit(&j, '[');
+        if (ok && !jlit(&j, ']')) {
+            do {
+                if (!jstr(&j, &s, &n)) {
+                    ok = 0;
+                    break;
+                }
+                char name[64];
+                if (n >= 64 || !mod_id_ok(s, n)) {   // no build registers such a name (escapes count as written)
+                    ok = 0;
+                    break;
+                }
+                snprintf(name, sizeof name, "%.*s", n, s);
+                if (mod_capability_on(name)) continue;
+                unmet = 1;   // unknown to this build, or off
+                why_add(why, cap, &used, s, n);
+            } while (jlit(&j, ','));
+            if (ok && !jlit(&j, ']')) ok = 0;
+        }
+        if (!ok) bad = 1;
+    }
+    // not JSON before its requires: counted as a requires that is not a list when the text names one anywhere, so a
+    // mistake elsewhere in the file never loads the mod either; with no requires in it, loaded (the mod state reports
+    // the file where it reads it)
+    static const char key[] = "\"requires\"";
+    for (uint64_t i = 0; j.bad && !seen && !bad && i + sizeof key - 1 <= size; i++)
+        bad = !memcmp(text + i, key, sizeof key - 1);
+    free(text);
+    if (bad && why && cap) why[0] = 0;
+    return bad ? 2 : unmet;
 }
 
 int mod_state_feature(const char *feature, char *owner, size_t cap) {

@@ -25,6 +25,8 @@
 //   vset <owner> <name> <v>  a runtime value set (mod_state_set_value)
 //   vget <owner> <name>      a runtime value: "vget <found> <value>"
 //   feature <name>           "feature <found> <owner>" (mod_state_feature)
+//   cap <name> <0|1>         registers or switches a capability: "cap <name> <on>" (mod_capability_set)
+//   needs <folder>           "needs <unmet> <what it lacks, or ->" (mod_requires_unmet)
 //   loads                    "loads <mod_state_loads()> <mod_state_current()>"
 // The item box's collectible list (runtime/collect_box.c, which each present runs after mod_state_update):
 //   boxreset                 the game points the list at its block in the game data (a load or a New Game does)
@@ -153,13 +155,17 @@ int romfs_mods_enabled(char (*ids)[65], int cap) {
     char *t = list_text(), *save = NULL;
     int n = 0;
     for (char *l = t ? strtok_r(t, "\r\n", &save) : NULL; l && n < cap; l = strtok_r(NULL, "\r\n", &save))
-        if (*l && *l != '#' && strlen(l) < 65) snprintf(ids[n++], 65, "%s", l);
+        if (*l && *l != '#' && strlen(l) < 65 && !mod_requires_unmet(l, NULL, 0))   // as romfs_mods.c leaves them out
+            snprintf(ids[n++], 65, "%s", l);
     free(t);
     return n;
 }
+// romfs_mods.c's reload, which a capability switched on or off asks for: a new generation, as its rebuild would make
+static uint32_t reloads;
+void romfs_mods_reload(void) { reloads++; }
 uint32_t romfs_mods_generation(void) {
     char *t = list_text();
-    uint32_t h = 2166136261u;
+    uint32_t h = 2166136261u ^ reloads;
     for (const char *p = t ? t : ""; *p; p++) h = (h ^ (uint8_t)*p) * 16777619u;
     free(t);
     return h;
@@ -327,6 +333,13 @@ int main(int argc, char **argv) {
             uint32_t v = 0;
             int ok = mod_state_value(a, b, &v);
             printf("vget %d %u\n", ok, v);
+        } else if (!strcmp(cmd, "cap") && sscanf(line, "%*s %127s %lu", a, &u1) == 2) {
+            mod_capability_set(a, (int)u1);
+            printf("cap %s %d\n", a, mod_capability_on(a));
+        } else if (!strcmp(cmd, "needs") && sscanf(line, "%*s %127s", a) == 1) {
+            char why[200];
+            int unmet = mod_requires_unmet(a, why, sizeof why);
+            printf("needs %d %s\n", unmet, unmet && why[0] ? why : "-");
         } else if (!strcmp(cmd, "feature") && sscanf(line, "%*s %127s", a) == 1) {
             char o[64] = "-";
             int ok = mod_state_feature(a, o, sizeof o);

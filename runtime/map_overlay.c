@@ -2206,7 +2206,7 @@ static int served_from_file(const Piece *x) {
 static int build(void) {   // 1 when the overlay is on
     const char *root = romfs_mods_dir();
     char ids[ROMFS_MODS_MAX][65];
-    int n = root ? romfs_mods_priority(ids, ROMFS_MODS_MAX) : 0;
+    int n = root ? romfs_mods_enabled(ids, ROMFS_MODS_MAX) : 0;   // without mods whose requirements are unmet
     if (n <= 0) return 0;   // no mods on: nothing allocated, nothing more read
     mods = calloc((size_t)n, sizeof *mods);
     if (!mods) return 0;
@@ -2711,7 +2711,7 @@ int map_overlay_changed(void) {
     if (!st) return 0;   // not built yet: it will be built from the mods as they are
     const char *root = romfs_mods_dir();
     char ids[ROMFS_MODS_MAX][65];
-    int n = root ? romfs_mods_priority(ids, ROMFS_MODS_MAX) : 0, k = 0;
+    int n = root ? romfs_mods_enabled(ids, ROMFS_MODS_MAX) : 0, k = 0;
     for (int i = 0; i < n; i++) {
         char base[1100], dir[1100], path[1200];
         int64_t size, time;

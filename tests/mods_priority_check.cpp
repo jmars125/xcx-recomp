@@ -47,6 +47,7 @@ __attribute__((weak)) int romfs_mods_move(const char *id, int up) {
     moved_up = up;
     return test_write_ok;
 }
+__attribute__((weak)) uint32_t romfs_mods_generation(void) { return 1; }
 __attribute__((weak)) int romfs_mods_tables_changed(void) { return test_changed; }
 static int test_file_checks;   // romfs_mods_check_files calls: one per refresh, never one per row
 __attribute__((weak)) void romfs_mods_check_files(void) { test_file_checks++; }
@@ -76,6 +77,12 @@ __attribute__((weak)) int bdat_merge_mod_lines(const char *id, int next, char (*
     snprintf(out[0], 320, "%s", "bdat/common.bdat: left out: Other mod: a change");
     if (kinds) kinds[0] = 1;
     return 1;
+}
+// "needy" requires a capability this run lacks (runtime/romfs_mods.c's romfs_mods_unmet)
+__attribute__((weak)) int romfs_mods_unmet(const char *id, char *why, size_t cap) {
+    int unmet = !strcmp(id, "needy") ? 1 : !strcmp(id, "broken") ? 2 : 0;   // "broken": its requires is no list
+    if (why && cap) snprintf(why, cap, "%s", unmet == 1 ? "globe" : "");
+    return unmet;
 }
 __attribute__((weak)) int romfs_mods_auto_merge(void) { return test_auto; }
 __attribute__((weak)) void romfs_mods_set_auto_merge(int on) { test_auto = on; }
@@ -421,6 +428,24 @@ int main() {
     test_view.state = MODLIB_IDLE;
     refresh();
     verify(test_file_checks == 1, "once the library is idle again, its new view is looked at at once");
+
+    // a mod on whose requirement is unmet stays listed, greyed, saying what it needs; the others say nothing of it
+    row("needy", "Needy mod");
+    strcpy(test_ids[0], "whole");
+    strcpy(test_ids[1], "needy");
+    test_n = 2;
+    test_changed = 0;
+    refresh();
+    verify(find('P', "Needy mod") >= 0 && find('L', "needs globe") == find('P', "Needy mod") + 1,
+           "a mod left out for an unmet requirement is listed with what it needs");
+    verify(find('L', nullptr) == find('L', "needs globe"), "only that mod says it needs something");
+    // a requires that is not a list of names: left out too, saying so in its own words
+    row("broken", "Broken mod");
+    strcpy(test_ids[2], "broken");
+    test_n = 3;
+    refresh();
+    verify(find('L', "is not a list of names") == find('P', "Broken mod") + 1,
+           "a mod whose requires is not a list of names says so");
 
     ImGui::DestroyContext();
     if (!failures) printf("ok %d\n", checks);
