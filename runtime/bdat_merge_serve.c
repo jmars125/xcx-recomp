@@ -579,6 +579,100 @@ static void stem_of(const char *path, char *out, size_t cap) {
     out[n] = 0;
 }
 
+// ---- rows named without a number (runtime/mod_ids.h, mod_ids_rows_waiting)
+
+int bdat_merge_settle_rows(const char *mount, const char *key, const BdatModFiles *mods, int n, uint32_t *tables,
+                           uint32_t *ends_out, int *nt, int cap) {
+    if (n < 1 || n > 64 || !mount || !key) return 0;
+    uint32_t wait[256], t[256];
+    int nwait = 0;
+    for (int k = 0; k < n; k++) {
+        int c = mod_ids_rows_waiting(mods[k].id, t, 256);
+        for (int i = 0; i < c; i++) {
+            int have = 0;
+            for (int x = 0; x < nwait && !have; x++) have = wait[x] == t[i];
+            if (!have && nwait < 256) wait[nwait++] = t[i];
+        }
+    }
+    if (!nwait) return 1;
+    char why[400];
+    size_t stored_n = 0, game_n = 0;
+    uint8_t *stored = game_stored(mount, key, &stored_n, why, sizeof why);
+    uint8_t *game = stored ? game_unpack(stored, stored_n, key, &game_n, why, sizeof why) : NULL;   // takes stored
+    if (!game) {
+        rt_log("bdat merge: %s: where its tables end is not known (%s): rows named there without an id wait", key, why);
+        return 0;
+    }
+    // each mod's copy as serve reads it: its full copy and its JSON tables (an English one standing in for another
+    // language only when it is a table of only some rows, as in serve)
+    BdatInput in[64] = {{0}};
+    BdatJson *json[64] = {0};
+    BdatId *ids[64] = {0};
+    uint8_t *full[64] = {0};
+    uint8_t *counts = calloc((size_t)n * (size_t)nwait, 1);
+    uint32_t ends[256];
+    int ok = counts != NULL;
+    for (int k = 0; k < n && ok; k++) {
+        int nids = 0, nj = 0;
+        uint64_t sz = 0;
+        ids[k] = mod_ids_of(mods[k].id, &nids);
+        if (mods[k].full && !(full[k] = plat_file_read(mods[k].full, &sz))) {
+            rt_log("bdat merge: %s: %s's copy could not be read: where its tables end is not known", key, mods[k].id);
+            ok = 0;
+        }
+        in[k] = (BdatInput){full[k], (size_t)sz, mods[k].id, NULL, 0, ids[k], nids};
+        if (mods[k].njson && !(json[k] = calloc((size_t)mods[k].njson, sizeof *json[k]))) ok = 0;
+        for (int x = 0; ok && x < mods[k].njson; x++) {
+            uint64_t jn = 0;
+            uint8_t *d = plat_file_read(mods[k].json[x], &jn);
+            if (!d) continue;   // as serve: a table that can't be read is left out
+            if (x >= mods[k].njson - mods[k].nfallback && !bdat_json_is_patch(d, (size_t)jn)) {
+                free(d);
+                continue;
+            }
+            char *stem = malloc(300);
+            if (!stem) {
+                free(d);
+                ok = 0;
+                break;
+            }
+            stem_of(mods[k].json[x], stem, 300);
+            json[k][nj++] = (BdatJson){stem, d, (size_t)jn};
+        }
+        in[k].json = json[k];
+        in[k].njson = nj;
+        for (int x = 0; ok && x < nwait; x++)
+            counts[(size_t)k * (size_t)nwait + (size_t)x] = !mod_ids_declares_rows(mods[k].id, wait[x]);
+    }
+    BdatInput base = {game, game_n, "game", NULL, 0, NULL, 0};
+    if (ok && (ok = bdat_merge_row_ends(&base, in, n, wait, nwait, counts, ends)))
+        for (int x = 0; x < nwait; x++) {   // the largest end over every file that holds the table (languages)
+            int i = 0;
+            while (i < *nt && tables[i] != wait[x]) i++;
+            if (i == *nt) {
+                if (*nt == cap) continue;
+                tables[i] = wait[x];
+                ends_out[i] = 0;
+                (*nt)++;
+            }
+            if (ends[x] > ends_out[i]) ends_out[i] = ends[x];
+        }
+    if (!ok) rt_log("bdat merge: %s: where its tables end could not be found: rows named there without an id get no "
+                    "number", key);
+    for (int k = 0; k < n; k++) {
+        for (int x = 0; json[k] && x < in[k].njson; x++) {
+            free((void *)json[k][x].stem);
+            free((void *)json[k][x].data);
+        }
+        free(json[k]);
+        free(full[k]);
+        free(ids[k]);
+    }
+    free(counts);
+    free(game);
+    return ok;
+}
+
 // A merge made before (file, its report next to it) served again: its report's last line is the summary, the lines
 // before it the events, which go to the status lines and the per-mod tags as when it was made.
 // The report file of a merge served (or made ahead) into the report of the merge in progress; under lock.

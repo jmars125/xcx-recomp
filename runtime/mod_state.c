@@ -323,6 +323,8 @@ static const Decl *decl_of(uint8_t kind, uint32_t type, uint32_t id) {
 //     "rows":    [ { "table": "FLD_NameCondition", "name": "cond/ashen-reef", "id": 23,
 //                    "refs": ["FLD_FieldNameList.nameCondition"] }, ... ],
 //     "sites":   [ { "name": "fn/ashen-shoal", "id": 110 }, ... ] }                (FrontierNav site numbers)
+//   "id" is optional everywhere but in a region under 24 (a game region the mod takes): without one, the number is
+//   handed out, and the row the mod's tables add for it says "$name" (docs/mod-ids.md, "Names in place of numbers").
 
 static int add_decl(ModManifest *m, int *cap, const ModIdDecl *d, const char *folder) {
     if (m->n >= MOD_ID_DECLS) {   // past the cap: said once (m->n one over it; mod_manifest_read puts it back)
@@ -480,17 +482,17 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                     }
                 }
                 if (j.bad) break;
-                // a region's, a site's and a row's id is where they are in the mod's own files (its region row, the
-                // raster's bytes, its site's row, its row): without one there's nothing to move
-                int need_id = kind == BDAT_ID_ROW || kind == BDAT_ID_REGION || kind == BDAT_ID_SITE;
+                // a region's, a site's and a row's id, when it has one, is where they are in the mod's own files (its
+                // region row, the raster's bytes, its site's row, its row), moved to the number handed out. Without
+                // one, its row in the mod's tables says "$name" (docs/mod-ids.md, "Names in place of numbers")
                 if (has_table < 0) {
                     rt_log("mods: %s/mod.json: row \"%s\" left out: FLD_FieldNameList and FnetVeinList rows are "
                            "declared as regions and sites", folder, d.name);
                     continue;
                 }
-                if (!d.name[0] || (need_id && !d.has_local) || (kind == BDAT_ID_ROW && !has_table)) {
+                if (!d.name[0] || (kind == BDAT_ID_ROW && !has_table)) {
                     rt_log("mods: %s/mod.json: a %s left out: no name%s", folder, bdat_id_kind_name(kind),
-                           kind == BDAT_ID_ROW ? ", table or id" : need_id ? " or id" : "");
+                           kind == BDAT_ID_ROW ? " or table" : "");
                     continue;
                 }
                 if (kind == BDAT_ID_REGION && d.has_local && d.local < 24) {
@@ -564,6 +566,9 @@ static void read_manifest(const char *folder) {
             // a collectible or a Collectopedia reward of the mod's: its flag lives here, by the row's name
             int reward = e->table == TABLE_COLLECT_REWARD;
             if (!mod_ids_number(m.id, BDAT_ID_ROW, e->name, &num)) {
+                // a row named without an id waits for the merge of its table (mod_ids_rows_end), which reads the
+                // manifests again once it has its number
+                if (!e->has_local) continue;
                 rt_log("mods: %s's row \"%s\" was given no number: its Collectopedia marks are kept by number under "
                        "_undeclared", m.id, e->name);
                 continue;
@@ -637,7 +642,7 @@ static char *read_enabled_list(void) {
 
 static void load_manifests(const char *list) {
     nmods = ndecls = 0;
-    manifests_ids = mod_ids_generation();
+    __atomic_store_n(&manifests_ids, mod_ids_generation(), __ATOMIC_RELAXED);
     if (!list) return;
     char *copy = strdup(list), *save = NULL;
     if (!copy) rt_fatal("mod state: out of memory");
@@ -1243,7 +1248,7 @@ static void apply_pending(uint64_t gd) {
 static void follow_enabled_list(char *list) {
     // the same list, read with the numbers it has now (a first read from a flag call may have had older ones)
     if (((!list && !enabled_list) || (list && enabled_list && !strcmp(list, enabled_list))) &&
-        manifests_ids == mod_ids_generation()) {
+        __atomic_load_n(&manifests_ids, __ATOMIC_RELAXED) == mod_ids_generation()) {
         free(list);
         return;
     }
@@ -1361,10 +1366,15 @@ void mod_state_update(void) {
     int sample = now_ms >= next_sample;
     if (sample) next_sample = now_ms + SAMPLE_MS;
     uint32_t g = romfs_mods_generation();   // the enabled mods changed (romfs_mods.c read the list): read them again
-    char *list = sample && g != list_gen ? read_enabled_list() : NULL;   // outside the lock the flag calls wait on
+    // or the hand-out gave numbers since the manifests were read (rows that waited for their table's end: a merge)
+    int renumbered = sample && mod_ids_generation() != __atomic_load_n(&manifests_ids, __ATOMIC_RELAXED);
+    // (read outside the lock the flag calls wait on)
+    char *list = sample && (g != list_gen || renumbered) ? read_enabled_list() : NULL;
     if (list) {
+        // the hand-out's reads and write outside the lock the game's flag calls wait on; not when only the numbers
+        // moved: that hand-out is done (the serial moves after it)
+        if (g != list_gen) mod_ids_refresh();
         list_gen = g;
-        mod_ids_refresh();   // the hand-out's reads and write outside the lock the game's flag calls wait on
     }
     plat_mutex_lock(&lock);
     init_once();

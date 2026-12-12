@@ -337,6 +337,17 @@ int main(int argc, char **argv) {
             for (int i = 0; i < n; i++)
                 printf("place %u %s %s %s %s\n", r[i].number, r[i].mod, r[i].name,
                        r[i].spot[0] ? (r[i].before ? "before" : "after") : "-", r[i].spot[0] ? r[i].spot : "-");
+        } else if (!strcmp(cmd, "waiting") && sscanf(line, "%*s %127s", a) == 1) {   // mod_ids_rows_waiting
+            uint32_t t[64];
+            int n = mod_ids_rows_waiting(a, t, 64);
+            printf("waiting %s", a);
+            for (int i = 0; i < n; i++) printf(" %08X", t[i]);
+            printf("\n");
+        } else if (!strcmp(cmd, "rowend") && sscanf(line, "%*s %lx %lu", &u1, &u2) == 2) {   // mod_ids_rows_end
+            uint32_t t = (uint32_t)u1, e = (uint32_t)u2;
+            mod_ids_rows_end(&t, &e, 1, romfs_mods_generation());
+        } else if (!strcmp(cmd, "declares") && sscanf(line, "%*s %127s %lx", a, &u1) == 2) {   // mod_ids_declares_rows
+            printf("declares %s %d\n", a, mod_ids_declares_rows(a, (uint32_t)u1));
         } else if (!strcmp(cmd, "folder") && sscanf(line, "%*s %127s", a) == 1) {   // mod_ids_folder
             char f[65];
             int ok = mod_ids_folder(a, f, sizeof f);

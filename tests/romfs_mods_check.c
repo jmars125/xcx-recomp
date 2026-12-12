@@ -67,6 +67,20 @@ int mod_ids_moved(const char *mod, uint32_t kinds) {
     moved_asked = kinds;
     return moved_mod && !strcmp(mod, moved_mod) && (kinds >> BDAT_ID_REGION & 1u);
 }
+// No row waits for where its table ends here (runtime/mod_ids.c, mod_ids_rows_waiting): nothing is settled.
+int mod_ids_rows_waiting(const char *mod, uint32_t *tables, int cap) {
+    (void)mod; (void)tables; (void)cap;
+    return 0;
+}
+uint32_t bdat_merge_name_hash(const char *s, size_t n) {
+    (void)s; (void)n;
+    return 0;
+}
+int bdat_merge_settle_rows(const char *mount, const char *key, const BdatModFiles *mods, int n, uint32_t *tables,
+                           uint32_t *ends_out, int *nt, int cap) {
+    (void)mount; (void)key; (void)mods; (void)n; (void)tables; (void)ends_out; (void)nt; (void)cap;
+    return 1;
+}
 static int prepared;   // merges made ahead (bdat_merge_auto, or Merge now)
 int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *mods, int n) {
     (void)mount; (void)key; (void)mods; (void)n;

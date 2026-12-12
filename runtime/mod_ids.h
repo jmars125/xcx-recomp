@@ -27,6 +27,9 @@ typedef struct {
     uint32_t local;            // the number the mod's own files use for it
     uint32_t type;             // a flag's type (the game's flag test's first argument)
     uint32_t table;            // a row: its table's name hash
+    // a row without a number of its own (no "id"): the first row id it may be given, past the game's rows of its table
+    // and every row other mods add there without declaring rows of that table (mod_ids_rows_end); 0 not known yet
+    uint32_t end;
     uint32_t refs[2 * MOD_ID_REFS];
     int nrefs;
 } ModIdDecl;
@@ -70,9 +73,27 @@ int mod_ids_number(const char *mod, int kind, const char *name, uint32_t *out);
 // one only when there is none yet (the mod state's first start, which may come from a flag call under its lock: once
 // per run, a few milliseconds); a later change is picked up by the caller's next refresh.
 void mod_ids_refresh(void);
-// The romfs_mods generation the hand-out is for (0 before the first): the mod state reloads its manifests when the
-// numbers it read were for another one.
+// Which hand-out the numbers are from (0 before the first; another value after each one: the enabled mods changed, or
+// rows waiting for their table's end got numbers): the mod state reloads its manifests when the numbers it read were
+// from another one.
 uint32_t mod_ids_generation(void);
+
+// Rows a mod.json names without an "id" (docs/mod-ids.md, "Names in place of numbers") are numbered from where their
+// table ends: past the game's rows and past every row an enabled mod adds there without declaring rows of that table
+// (an older mod without a mod.json: its rows keep their ids). Only the data table merge sees those copies, so each such
+// row waits for it: the tables of rows of the mod in folder mod (NULL: of every enabled mod) still waiting, up to cap
+// into tables; how many.
+int mod_ids_rows_waiting(const char *mod, uint32_t *tables, int cap);
+// 1 when the mod.json of the mod in folder mod declares a row of table (its copy of that table doesn't count for the
+// table's end: its rows are numbered).
+int mod_ids_declares_rows(const char *mod, uint32_t table);
+// Where tables[i] ends now (ends[i]; 0 skipped: not in the file merged): the rows waiting for it are handed out from
+// there (a larger end found later only moves the start for rows still waiting). Hands out again when an end is new.
+// gen: romfs_mods_generation() the ends were found for; they are dropped when the mods have changed since.
+// MOD_IDS_END_UNKNOWN: no file says where the table ends (no mod has a JSON table of it, or the file could not be
+// read): its rows get no number, with a line.
+#define MOD_IDS_END_UNKNOWN UINT32_MAX
+void mod_ids_rows_end(const uint32_t *tables, const uint32_t *ends, int n, uint32_t gen);
 
 // Everything the mod in folder mod (its id in romfs-enabled.txt) was given, as the data table merge takes it: one
 // malloc'd block (free it), NULL when none (*n = 0).

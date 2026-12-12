@@ -37,6 +37,35 @@ int mod_ids_moved(const char *mod, uint32_t kinds) {
     (void)kinds;
     return 0;
 }
+int mod_ids_rows_waiting(const char *mod, uint32_t *tables, int cap) {
+    (void)mod;
+    (void)tables;
+    (void)cap;
+    return 0;
+}
+void mod_ids_rows_end(const uint32_t *tables, const uint32_t *ends, int n, uint32_t gen) {
+    (void)tables;
+    (void)ends;
+    (void)n;
+    (void)gen;
+}
+uint32_t bdat_merge_name_hash(const char *s, size_t n) {
+    (void)s;
+    (void)n;
+    return 0;
+}
+int bdat_merge_settle_rows(const char *mount, const char *key, const BdatModFiles *mods, int n, uint32_t *tables,
+                           uint32_t *ends_out, int *nt, int cap) {
+    (void)mount;
+    (void)key;
+    (void)mods;
+    (void)n;
+    (void)tables;
+    (void)ends_out;
+    (void)nt;
+    (void)cap;
+    return 1;
+}
 // nor a merge made ahead for the next start
 int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *mods, int n) {
     (void)mount; (void)key; (void)mods; (void)n;

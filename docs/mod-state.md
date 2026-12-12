@@ -34,7 +34,10 @@ still there when they are turned on again.
 
   The recomp gives every region, flag and reward a number of its own ([mod-ids.md](mod-ids.md)): `id` and `index` are
   the numbers the mod's files use (optional for flags and rewards that the mod's JSON tables name as `@flag:` and
-  `@reward:`), and another mod that picked the same ones doesn't take them. The state is stored by mod id and name,
+  `@reward:`), and another mod that picked the same ones doesn't take them. Regions, sites and rows need no `id`
+  either: their rows in the mod's tables say `"$name"` ([mod-ids.md](mod-ids.md), "Names in place of numbers"). A
+  Collectopedia row named without an `id` gets its number before the first data table is merged; its marks are kept
+  by name from then on. The state is stored by mod id and name,
   not by number, so a later version of the mod may renumber its flags and rewards and keep the player's progress, as
   long as the names stay. `mod.json` may also name new rows and FrontierNav sites (`rows`, `sites`, [mod-ids.md](mod-ids.md)); `regions` may still
   be a list of bare numbers, as older files have it. `id` defaults to the folder's name; like folder

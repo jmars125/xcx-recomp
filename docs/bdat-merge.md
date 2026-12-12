@@ -164,6 +164,10 @@ The rows are put on the table the file names (as for a whole JSON table), in the
   added at the end when the table has no such key (a second row with the same new key changes the added one); in a
   table whose first column is a hash, an added row must give its key;
 - in any other table, a row without `"$id"` is added at the end;
+- a row with `"$name"` is added at the end as the region, site or row of that name its `mod.json` declares, and the
+  merge puts it at the number that name was given ([mod-ids.md](mod-ids.md), "Names in place of numbers"); it has no
+  `"$id"`, and its key, if the table has one, is no other row's; a site's row (`FnetVeinList`) and a location's row
+  (`<D12FB959>`) get that number in the column that holds their own number, whatever the row says there;
 - a row changes only the cells it names, by column name (plain or `<8 hex digits>`), with values as in a whole JSON
   table; the cells it doesn't name keep the table's values, and an added row's are 0 or the empty string.
 
@@ -173,7 +177,9 @@ change, and another mod's changes to other cells of the table stack. A table of 
 
 What it can't do: remove rows or change their order (ship the whole table for that), or pick an added row's number.
 Added rows come after the table's rows, so their numbers move when a higher mod adds rows to the same table too (see
-"Row numbers" above): point at an added row by its key where the game allows it.
+"Row numbers" above): point at an added row by its key where the game allows it, or give it a `"$name"` its
+`mod.json` declares and point at it with `"@row:<name>"` cells. `"$name"` is for tables of only some rows: a whole
+table with it is left out.
 
 These leave the file out, with the reason in the report: `"patch"` neither true nor false ("its "patch" is not true or
 false"); a `"table"` key ("a table of only some rows names no table of its own"); a `"schema"` ("a table of only some
