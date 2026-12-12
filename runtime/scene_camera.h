@@ -1,5 +1,5 @@
-// The scene camera (scene_camera.c): the view and projection the game drew the last frame with, for the world probe's
-// test lines and for overlays that draw in the world (Target lines).
+// The scene camera (scene_camera.c): the view and projection the game draws the scene with: the last frame's for the
+// world probe's test lines, the current frame's for Target lines (vk_lines.c).
 #pragma once
 #include <stdint.h>
 
@@ -13,3 +13,4 @@ void scene_camera_note_draw(uint64_t addr, uint64_t size, uint64_t frame);
 // The camera of the last frame drawn: view rows 0-2 (world to view, 3x4) then projection rows 0-2 (row-major; the
 // projection's row 3 is (0, 0, -1, 0)), and the render frame it belongs to. 0 before the first frame after the want.
 int scene_camera_get(float m[24], uint64_t *frame);
+int scene_camera_now(float m[24]);    // render thread, after the scene's draws: this frame's camera, as scene_camera_get

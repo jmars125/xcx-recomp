@@ -106,8 +106,8 @@ static struct {
     // dyn: the state vk_pipeline_set_dynamic(_delta) last recorded. dyn_valid is not cleared by a pipeline bind (dynamic
     // state stays, vk_pipeline.c set_dynamic). The delta records only the commands whose values differ from dyn, so dyn
     // must be what the command buffer really holds: every path that records commands of its own into it (a pipeline,
-    // descriptors, dynamic state: vk_ao.c, vk_bokeh.c, vk_upscale.c, the motion pass, a command buffer split in
-    // vk_exec.c) must call vk_exec_draw_new_cb after them. A path that does not leaves the next draws with the wrong
+    // descriptors, dynamic state: vk_ao.c, vk_bokeh.c, vk_lines.c, vk_upscale.c, the motion pass, a command buffer
+    // split in vk_exec.c) must call vk_exec_draw_new_cb after them. A path that does not leaves the next draws with the wrong
     // state and no validation error.
     VkPipeState dyn;
     int dyn_valid;
@@ -264,6 +264,8 @@ static uint8_t *scratch(VkExec *ex, uint64_t size, VkBuffer *buf, VkDeviceSize *
     c->used += size;
     return p;
 }
+
+uint8_t *vk_exec_scratch(VkExec *ex, uint64_t size, VkBuffer *buf, VkDeviceSize *off) { return scratch(ex, size, buf, off); }
 
 static void note_written(VkExec *ex, uint64_t addr, uint64_t size) {
     CbRes *r = cb_res(ex);
@@ -2161,21 +2163,27 @@ static int hide_ui_seen;   // a draw into a window image since the last present 
 
 void vk_exec_hide_ui_frame(void) { hide_ui_seen = 0; }
 
-static int hide_ui_skips(VkExec *ex) {
-    int first = !hide_ui_seen;
-    hide_ui_seen = 1;
+// The scene's draw into the window image, by its program: only a frame's first draw there can be. vk_lines.c asks too; it
+// finds the window images and the first draw by itself, as hide_ui_seen counts only while the interface is hidden.
+int vk_exec_scene_draw(VkExec *ex) {
     const uint8_t *ctl, *code, *vc;
     uint32_t len, vl;
-    if (!first || !find_stage(ex->prog, NVN_STAGE_FS, &ctl, &code, &len)) return 1;
+    if (!find_stage(ex->prog, NVN_STAGE_FS, &ctl, &code, &len)) return 0;
     uint64_t fh = 0;
     for (int i = 0; i < (int)(sizeof HIDE_UI_SCENE / sizeof HIDE_UI_SCENE[0]); i++) {
         if (len != HIDE_UI_SCENE[i].len) continue;
         if (!fh) fh = guest_fnv(code, len);
         if (fh == HIDE_UI_SCENE[i].fs && find_stage(ex->prog, NVN_STAGE_VS, &ctl, &vc, &vl) &&
             guest_fnv(vc, vl) == HIDE_UI_SCENE[i].vs)
-            return 0;
+            return 1;
     }
-    return 1;
+    return 0;
+}
+
+static int hide_ui_skips(VkExec *ex) {
+    int first = !hide_ui_seen;
+    hide_ui_seen = 1;
+    return !first || !vk_exec_scene_draw(ex);
 }
 
 // The bound fragment c3 as the draw reads it: the game sends these blocks with inline uniform updates, which op_update_ub
@@ -2337,6 +2345,7 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart, uint32
             test_hooks_ui_hidden(ex->color[0].tex->mem) && hide_ui_skips(ex))
             return 0;   // XCX_HIDE_UI
     }
+    if (vk_lines_on) vk_lines_draw(ex);   // Target lines: under the game's interface (vk_lines.c)
     int fx_ovr = 0;   // the Effects rows: a c3 copy bound for this draw (Bloom's, the lighting's floor)
     VkDescriptorBufferInfo fx_info = {0};
     if (has_fs) {

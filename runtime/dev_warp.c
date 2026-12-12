@@ -35,10 +35,8 @@
 // functions run on the game thread. Afterwards the thread reads the player's position back until it settles and logs
 // it with its distance from the target.
 //
-// The player: the party's slot 0 at [main+0x1d55110] (0x14 bytes a slot; the actor handle at +0x10, or +0xc when
-// +0x16 is set), its handle resolved through the actor table at [main+0x1d55130] (index = handle >> 19, 0x18 bytes an
-// entry from +0x10: the actor, then the serial, handle & 0x7ffff, at +0x10 of the entry), as main+0x1a2dc does; the
-// position is at +0x50 of the actor and the way it faces at +0x64, the yaw in radians (measured in game, not traced).
+// The player: battle_actor_leader (battle_actors.c), the leader on foot or the Skell they pilot; the position is at
+// +0x50 of the actor and the way it faces at +0x64, the yaw in radians (measured in game, not traced).
 // The zone is +0xac of [[main+0x1d55148]] (getZone, main+0x3ed2d0).
 #include <math.h>
 #include <stdint.h>
@@ -46,6 +44,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "battle_actors.h"
 #include "dev_warp.h"
 #include "host.h"
 #include "platform/platform.h"
@@ -64,8 +63,6 @@ extern const char rt_game_name[];
 #define S_SKIP_TRAVEL (MAIN + 0x17de0c8)  // "SkipTravel_id"
 #define CELL_U16 2
 #define REQUEST_SIZE 0x48
-#define PARTY_GOT 0x1d55110u
-#define ACTORS_GOT 0x1d55130u
 #define ZONE_GOT 0x1d55148u
 #define STORE_PTR 0x1F94DF8u     // [[[main + this] + 8]]: the flag store (runtime/dev_state.c)
 #define STORE_SIZE 0x7800u
@@ -102,29 +99,14 @@ static uint64_t rd64(uint64_t a) {
     return rd(a, &v, 8) ? v : 0;
 }
 
-// The player's actor, or 0 when there is none (title screen, load): the party's driven handle (the leader's own on
-// foot, +0xc; the Skell they pilot, +0x10) looked up in the game's handle table, as the game's own lookups do: a
-// handle with bit 31 set (a Skell) takes 12 index bits and the table's second block, 0x1a028 bytes in.
-static uint64_t player(void) {
-    uint64_t party = rd64(MAIN + PARTY_GOT), actors = rd64(MAIN + ACTORS_GOT);
-    uint8_t alt = 0;
-    uint32_t h = 0, serial = 0;
-    if (!party || !actors || !rd(party + 0x16, &alt, 1) || !rd(party + (alt ? 0xc : 0x10), &h, 4)) return 0;
-    if (!(h & 0x7ffff)) return 0;
-    uint64_t e = h & 0x80000000u ? actors + 0x1a028 + (uint64_t)((h >> 19) & 0xfff) * 0x18
-                                 : actors + (uint64_t)(h >> 19) * 0x18;
-    if (!rd(e + 0x20, &serial, 4) || serial != (h & 0x7ffff)) return 0;
-    return rd64(e + 0x10);
-}
-
 static int player_pos(float p[3]) {
-    uint64_t a = player();
+    uint64_t a = battle_actor_leader();
     return a && rd(a + 0x50, p, 12) && isfinite(p[0]) && isfinite(p[1]) && isfinite(p[2]);
 }
 
 // The way the leader faces, degrees (0 is +z, 90 is +x).
 static int facing(float *deg) {
-    uint64_t a = player();
+    uint64_t a = battle_actor_leader();
     float yaw;
     if (!a || !rd(a + 0x64, &yaw, 4) || !isfinite(yaw)) return 0;
     *deg = yaw * 57.29578f;

@@ -1,11 +1,12 @@
-// The scene camera: the view and projection the game drew the last frame with. The scene's draws share one 0x300-byte
-// vertex c3 block (vk_upscale.c "the scene camera block"): rows 0-2 the view (3x4, world to view), rows 3-6 an OpenGL
-// projection (row 6 = (0, 0, -1, 0)), rows 7-10 the view-projection. While something wants it (scene_camera_want: the
-// world probe's test lines; scene_camera_want_now: Target lines), vk_exec_draw hands every draw's c3 binding here; per
-// frame the perspective block the most draws used is the scene camera (light shadow cameras are perspective too, but
-// draw less). Works with or without DLSS, indoors and out. It is the frame as drawn, one game frame behind the game's
-// own camera while it moves. Until something asks, vk_exec_draw does not call in: nothing is captured. An overlay asks
-// frame by frame (scene_camera_want_now), and the capture stops a second after it last asked.
+// The scene camera: the view and projection the game drew the last frame with (scene_camera_now: the frame being
+// drawn). The scene's draws share one 0x300-byte vertex c3 block (vk_upscale.c "the scene camera block"): rows 0-2 the
+// view (3x4, world to view), rows 3-6 an OpenGL projection (row 6 = (0, 0, -1, 0)), rows 7-10 the view-projection.
+// While something wants it (scene_camera_want: the world probe's test lines; scene_camera_want_now: Target lines),
+// vk_exec_draw hands every draw's c3 binding here; per frame the perspective block the most draws used is the scene
+// camera (light shadow cameras are perspective too, but draw less). Works with or without DLSS, indoors and out. It is
+// the frame as drawn, which can be behind the game's own camera while it moves. Until something asks, vk_exec_draw does
+// not call in: nothing is captured. Target lines ask frame by frame (scene_camera_want_now), and the capture stops a
+// second after it last asked.
 #include "scene_camera.h"
 #include "host.h"
 #include "platform/platform.h"
@@ -39,10 +40,21 @@ void scene_camera_want(void) {
 }
 
 // A want_now that lands while publish() is stopping the capture can see the flag still set and leave it; publish() then
-// clears it. Harmless: the next overlay frame's want_now sets it again, so the capture misses a frame or two at most.
+// clears it. Harmless: the next frame's want_now sets it again, so the capture misses a frame or two at most.
 void scene_camera_want_now(void) {
     __atomic_store_n(&want_until_ns, plat_now_ns() + WANT_NOW_NS, __ATOMIC_RELAXED);
     if (!__atomic_load_n(&scene_camera_on, __ATOMIC_RELAXED)) __atomic_store_n(&scene_camera_on, 1, __ATOMIC_RELEASE);
+}
+
+static int is_view(const float m[24]) {   // the view's row 2 is a unit vector in a rotation; else not a view matrix
+    const float l = sqrtf(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);
+    return l > 0.5f && l < 2.0f;
+}
+
+static int most_used(void) {   // of the frame's candidates so far; -1 none
+    int best = -1;
+    for (int i = 0; i < CR.nc; i++) if (best < 0 || CR.c[i].n > CR.c[best].n) best = i;
+    return best;
 }
 
 static int publish(void) {   // once a frame, render thread; 0: the capture stopped
@@ -55,13 +67,11 @@ static int publish(void) {   // once a frame, render thread; 0: the capture stop
         CR.nc = 0, CR.nrej = 0;
         return 0;
     }
-    int best = -1;
-    for (int i = 0; i < CR.nc; i++) if (best < 0 || CR.c[i].n > CR.c[best].n) best = i;
+    const int best = most_used();
     CR.nc = 0, CR.nrej = 0;
     if (best < 0) return 1;
     const float *m = CR.c[best].m;
-    float l = sqrtf(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);   // the view's row 2: a unit vector in a rotation
-    if (!(l > 0.5f && l < 2.0f)) return 1;   // not a rotation: not a view matrix
+    if (!is_view(m)) return 1;
     plat_mutex_lock(&cam_lock);
     CAM.ok = 1, CAM.frame = CR.frame;
     memcpy(CAM.m, m, sizeof CAM.m);
@@ -119,4 +129,13 @@ int scene_camera_get(float m[24], uint64_t *frame) {
     }
     plat_mutex_unlock(&cam_lock);
     return ok;
+}
+
+// Render thread, once the scene is drawn: this frame's camera. A frame that has shown no candidate gives the last one
+// published, an earlier frame's.
+int scene_camera_now(float m[24]) {
+    const int best = most_used();
+    if (best < 0) return scene_camera_get(m, NULL);
+    memcpy(m, CR.c[best].m, sizeof CR.c[best].m);
+    return is_view(m);
 }

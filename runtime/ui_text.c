@@ -380,8 +380,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "Streamlined",
     [UI_MENU_TARGET_LINES] = "Target lines",
     [UI_MENU_TARGET_LINES_DESC] = "In a fight, an arc from each fighter to the one it is attacking: blue from your party, "
-                                  "salmon from enemies, rose from an enemy attacking you. Enemies on you shows only "
-                                  "the rose ones, Only enemies leaves out your party's. Shown while your character fights; hidden in cutscenes.",
+                                  "red from enemies, thicker from an enemy attacking you. Enemies on you shows only "
+                                  "the thicker ones, Only enemies leaves out your party's. Shown while your character fights; hidden in cutscenes.",
     [UI_MENU_TARGET_LINES_ON_YOU] = "Enemies on you",
     [UI_MENU_TARGET_LINES_ENEMIES] = "Only enemies",
     [UI_MENU_TARGET_LINES_ALL] = "All",
@@ -988,8 +988,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "По порядку",
     [UI_MENU_TARGET_LINES] = "Линии целей",
     [UI_MENU_TARGET_LINES_DESC] = "В бою дуга от каждого бойца к тому, кого он атакует: синяя от вашего отряда, "
-                                  "лососевая от врагов, розовая от врага, который атакует вас. «Враги на вас» "
-                                  "показывает только розовые, «Только враги» — все, кроме дуг вашего отряда. Видны, пока ваш персонаж в бою; скрыты в сценах.",
+                                  "красная от врагов, более толстая от врага, который атакует вас. «Враги на вас» "
+                                  "показывает только толстые, «Только враги» — все, кроме дуг вашего отряда. Видны, пока ваш персонаж в бою; скрыты в сценах.",
     [UI_MENU_TARGET_LINES_ON_YOU] = "Враги на вас",
     [UI_MENU_TARGET_LINES_ENEMIES] = "Только враги",
     [UI_MENU_TARGET_LINES_ALL] = "Все",
@@ -1460,8 +1460,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_BATTLE_RESULTS_DESC] = "战斗结束时显示什么、何时显示。精简会先显示获得的经验值一秒，然后打开战利品窗口，关闭窗口后再显示等级提升、战技和技能的通知。原始为游戏自带：窗口会盖住经验值，或者等所有通知播完才出现。立即生效。",
     [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "精简",
     [UI_MENU_TARGET_LINES] = "目标连线",
-    [UI_MENU_TARGET_LINES_DESC] = "战斗中，从每个战斗者到其攻击对象画一条弧线：我方队伍为蓝色，敌人为橙粉色，"
-                                  "正在攻击你的敌人为玫红色。“攻击你的敌人”只显示玫红色的弧线，“仅敌人”不显示我方队伍的弧线。仅在你的角色战斗时显示，过场动画中隐藏。",
+    [UI_MENU_TARGET_LINES_DESC] = "战斗中，从每个战斗者到其攻击对象画一条弧线：我方队伍为蓝色，敌人为红色，"
+                                  "正在攻击你的敌人弧线更粗。“攻击你的敌人”只显示较粗的弧线，“仅敌人”不显示我方队伍的弧线。仅在你的角色战斗时显示，过场动画中隐藏。",
     [UI_MENU_TARGET_LINES_ON_YOU] = "攻击你的敌人",
     [UI_MENU_TARGET_LINES_ENEMIES] = "仅敌人",
     [UI_MENU_TARGET_LINES_ALL] = "全部",

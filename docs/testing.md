@@ -58,7 +58,8 @@ hooks on. With `XCX_FAKE_PAD`, an input script's stick lines move the virtual ga
 through the stick deadzone and calibration like a controller's. `tools/input/load_save_fast.txt` gets from the title
 into the first save as fast as the title allows (a press `every` few ticks `until world`).
 
-`XCX_HIDE_UI` (and a plan's `hideui on`) skips the draws into the presented window image, the game's interface, except
+`XCX_HIDE_UI` (and a plan's `hideui on`) skips the draws into the presented window image, the game's interface (and the
+[Target lines](target-lines.md), which go in with its first draw), except
 the frame's first one when it brings the 3D scene in: the game's FXAA and scaling, or at `render_scale` 100 a
 full-screen copy. Both are recognized by their programs (game version 2.0.0). On another version the hidden picture is
 black, unless DLSS writes the window image (DLSS on, `render_scale` not 100, no supersampling).

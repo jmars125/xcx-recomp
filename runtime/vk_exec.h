@@ -130,6 +130,16 @@ void vk_exec_draw_new_cb(void);
 void vk_exec_draw_forget_pipelines(void);
 // vk_exec_draw.c: a new frame for XCX_HIDE_UI's scene draw (hide_ui_skips); every present, in replay order.
 void vk_exec_hide_ui_frame(void);
+// 1: this draw brings the scene into the window image (its program); ask for a frame's first draw there.
+int vk_exec_scene_draw(VkExec *ex);
+// Host-visible memory for this submission's vertices or uniforms, freed when it completes.
+uint8_t *vk_exec_scratch(VkExec *ex, uint64_t size, VkBuffer *buf, VkDeviceSize *off);
+// vk_lines.c (XCX_TARGET_LINES): the Target lines, drawn between the scene and the game's interface. vk_lines_on: the
+// setting, as of the last present; vk_lines_draw: before each draw then; vk_lines_frame: every present of an image, in
+// replay order.
+extern int vk_lines_on;
+void vk_lines_draw(VkExec *ex);
+void vk_lines_frame(VkImage presented);
 // vk_bokeh.c (XCX_BOKEH): far bokeh as the game's scaling pass begins, the projection from the scene draws, per present.
 void vk_bokeh_pass(VkExec *ex);
 void vk_bokeh_draw(VkExec *ex);

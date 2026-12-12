@@ -1,21 +1,22 @@
 # Target lines
 
 In a busy fight it is hard to tell who is attacking whom. Target lines draw an arc from each fighter to the one it is
-attacking, colored by side, so a crowded fight reads at a glance. The game has nothing like it; the arcs are drawn by
-our overlay.
+attacking, colored by side, so a crowded fight reads at a glance. The game has nothing like it. The arcs are drawn into
+the game's picture under its interface: speech bubbles, damage numbers and names cover them.
 
 **Target lines** (the F1 menu's Game tab, **Battle** group; `target_lines` in the `[game]` section of `xcx.ini`):
 
 | Value | What it shows |
 |---|---|
 | `off` (*Off*, the default) | nothing: the game as it is |
-| `on_you` (*Enemies on you*) | only the enemies attacking the character you control (or your Skell) |
+| `on_you` (*Enemies on you*) | only the enemies attacking the character you control (or the Skell you are piloting) |
 | `enemies` (*Only enemies*) | every enemy's arc, none of your party's |
 | `all` (*All*) | every fighter's arc, your party's included |
 
-The colors come from the game's own palette at even brightness: your party light blue (the HUD's TP blue), enemies
-salmon, an enemy attacking you rose. Each arc has a soft wide stroke under a 2-pixel core (at 720 lines, scaled with the
-window), a small ring at the attacker and a chevron near the target.
+Your party's arcs are light blue (the HUD's TP blue) and enemies' arcs red. Each arc has a soft wide stroke under a
+2-pixel core (at 720 lines, scaled with the game's picture) and tapers to a point at both ends. A party arc comes out of the
+fighter at half opacity and stays a little see-through (85%), and enemies' arcs are drawn over the party's, so an attack
+on the party stands out. The arc of an enemy attacking you is thicker, so it reads without its color too.
 
 An unknown word means Off. The setting applies at once. It needs game version 2.0.0: on another version the row stays
 in the menu, grayed out with "Needs game version 2.0.0.".
@@ -23,38 +24,53 @@ in the menu, grayed out with "Needs game version 2.0.0.".
 ## When arcs show
 
 - Only while the character you control is in a fight, and only between fighters in that fight: an enemy that has not
-  noticed you has no arc, and neither does a fighter whose target is outside the fight.
+  noticed you has no arc.
+- With *All*, your own arc shows as soon as you press attack, also while the enemy is out of reach and has not noticed
+  you. Before a fight, targeting an enemy without attacking draws nothing.
 - Not in cutscenes or movies. In a fight the game's main menu cannot be opened (Plus opens the battle commands), so
   the arcs never sit over it.
-- A new arc draws itself from the attacker to its target over half a second, quickly at first (most of the way in the
-  first 0.2 s), with the chevron at its head. An arc that ends (a new target, a fighter down, the fight over) fades out
-  over 0.15 s where it last was.
+- A new arc draws itself from the attacker to its target over 1.2 s, slowly at first. When a fighter turns to another
+  target, the end of its arc moves over to it: in half a second for an enemy, in a second for your party. An arc that
+  ends (a fighter down, the fight over) fades out over 0.15 s where it last was.
 
 The arc rises over the two fighters instead of crossing them, so it does not hide the characters it joins: a curve from
-one chest to the other through a point above the middle, a little higher the farther apart they are (at most 3.5 m
-above the middle of the two ends). An end sits 1.2 m over the fighter's feet, a Skell's 4 m.
+one chest to the other through a point above the middle, a little higher the farther apart they are (at most 4 m above
+the middle of the two ends). Every arc also leans a little to its own right and enemies' arcs rise a bit higher, so two
+fighters attacking each other have two arcs side by side instead of one over the other. Each end follows the body
+itself, so it fits a small animal, a person, a Skell and a giant alike. Up close, where a giant's chest is at the top of
+the picture or over it, that end slides down its body, just far enough to stay in view under the enemy's HP bar.
 
 ## Limits
 
-- A big enemy's end sits at the same height as a small one's (1.2 m), so on a large enemy the arc meets its legs.
-- The Skell height (4 m) is a reasoned value, not yet checked in a fight with Skells.
 - A fighter that joins a fight gets its arc within a quarter second (see "How it works").
-- The arcs follow the camera of the last frame drawn, one frame behind the game's own camera while it moves.
+- The arcs are not hidden by what stands in front of the fighters: a tree or a hill is behind them.
+- A frame in which the game draws no interface at all has no arcs either.
+- With a mod that replaces the shader the game brings the scene to the window with, that draw is not recognized and no
+  arcs are drawn.
+- The fighters' positions are read while the frame is drawn, and the game may be working on the next one by then: an end
+  can be a frame ahead of a fighter that moves fast.
 
 ## How it works
 
-`runtime/target_lines.c` reads the game's actor registry with plain memory reads; no game code is called and nothing is
-written. Each actor keeps its current target as a handle at +0x138 and an in-fight flag in its flags at +0xb6. The
-party leader comes from the party's first slot. `runtime/ui/menu.cpp` (`target_lines_draw`) projects each arc with the
-scene camera of the last frame drawn (`runtime/scene_camera.c`) and draws it with the overlay, under the overlay's own
-windows. The overlay's frame runs while arcs can show (the leader fights), and the camera is captured only then: the
+`runtime/battle_actors.c` reads the game's actor registry with plain memory reads; no game code is called and nothing is
+written. Each actor keeps its current target as a handle at +0x138, an in-fight flag in its flags at +0xb6 and, through
+its model, world points at the middle and the top of its body. Pressing attack sets that flag on your character at once,
+before the enemy's. The party's slots say who the player controls, and for a member with a Skell whether they are in it:
+the game leaves the other of the two, the pilot inside or the parked Skell, marked as fighting with a target, and it
+gets no arc. `runtime/target_lines.c` picks the arcs the setting asks for and `runtime/target_arcs.c` gives them their
+shape and motion.
+
+`runtime/vk_lines.c` draws them. The game draws its whole interface into the window image, after the one draw that
+brings the finished scene there (the draw the test hooks' hide-UI option keeps, known by its program). The arcs go in
+right after that draw, so everything the game draws later covers them. At that point the frame's scene is drawn, so
+the arcs use this frame's own camera (`runtime/scene_camera.c`). The camera is captured only while arcs can show: the
 capture starts when the leader's fight starts and stops a second after it ends.
 
-Cost, measured on the overlay's thread in a suid fight with the whole party: drawing the arcs (the reads, the
-projection and the arcs' geometry) takes about 25 microseconds a frame on average, at most about 110. The frames read
-only the fighters already found; a full walk of every loaded actor (about 45 near a fight) runs every quarter second to
-find new ones. A frame-time A/B in the same fight, Off and All alternated three times for 120 frames each with the frame
-rate limit at 144, gave the same average frame time (6.9 to 7.0 ms) either way. Outside fights the overlay checks the
-leader's fight flag each frame while the setting is on (a few memory reads). With the setting Off nothing is read and
-the camera is not captured. While the camera is captured, every draw costs a call, and each draw that binds a 0x300-byte
-block is compared with the frame's few candidate blocks and up to 64 blocks already turned down.
+Cost, measured in a suid fight with the whole party, at 1080p on Windows with the frame rate uncapped, on the thread
+that prepares the draws: the arcs (the reads, the projection, their geometry and the recording) take about 34
+microseconds a frame on average; the slowest of 3,000 frames took 305. The frames read only the fighters already found;
+a full walk of every loaded actor (about 45 near a fight) runs every quarter second to find new ones. Outside fights the
+leader's fight flag is checked once a frame while the setting is on (a few memory reads). With the setting Off nothing
+is read and the camera is not captured. Capturing the camera is not in that number: while it runs, every draw costs a
+call, and each draw that binds a 0x300-byte block is compared with the frame's few candidate blocks and up to 64 blocks
+already turned down.

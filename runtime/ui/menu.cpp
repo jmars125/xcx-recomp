@@ -46,7 +46,6 @@ extern "C" {
 #include "romfs_mods.h"
 #include "swkbd.h"
 #include "sysinfo.h"
-#include "scene_camera.h"
 #include "target_lines.h"
 #include "test_hooks.h"
 #include "bug_report.h"
@@ -3569,129 +3568,6 @@ static void plan_after_frame(bool open, const char **shot) {
     }
 }
 
-// Target lines (XCX_TARGET_LINES, target_lines.c): in a fight, an arc from each fighter to its current target, so a
-// crowded fight reads at a glance. The arc is a curve in the world, rising over the fighters (a quadratic from one
-// chest to the other through a point above the middle, a little higher the farther apart they are), so it does not
-// cover the characters it joins; projected with the scene camera of the last frame drawn (scene_camera.c). Colors from
-// the game's palette at even brightness: the party light blue (the HUD's TP blue), enemies salmon, an enemy attacking
-// you rose. A soft wide stroke under a 2 px core (at 720 lines), a ring at the fighter and a chevron at the head. A new
-// arc draws itself from the fighter to the target over 500 ms, eased out so most of the way is covered in the first 200
-// ms; an arc that ends fades out over 150 ms where it last was (also when a fight ends or a cutscene starts). Hidden at
-// once with the UI (the test hooks' hideui).
-// vk.h (a C header with Vulkan's types) declares it; this file needs only this one function from it
-extern "C" void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]);
-static uint64_t target_lines_last_ns;   // the last frame that drew an arc: its fade-out keeps the overlay running
-static bool target_lines_live() {
-    return rt_target_lines_live() || (target_lines_last_ns && plat_now_ns() - target_lines_last_ns < 200000000ull);
-}
-static void target_lines_draw(const MenuTarget *t) {
-    const int mode = rt_target_lines_mode();
-    if (!mode || (TEST_HOOKS_ON() && test_hooks_hide_ui_on()) || !target_lines_live()) return;
-    scene_camera_want_now();   // the capture runs while arcs can show and lapses a second after (scene_camera.c)
-    float m[24];
-    if (!scene_camera_get(m, NULL)) return;
-    enum { MAXL = 64, CURVE = 24 };
-    RtTargetLine L[MAXL];
-    const int n = rt_target_lines(mode, L, MAXL);
-    static bool told_full;
-    if (n == MAXL && !told_full)
-        told_full = true, rt_log("target lines: %d arcs at once, the most it draws; any more are not drawn", MAXL);
-    // each pair: when it was first seen (the draw-on), when last seen and where (the fade-out)
-    static struct { uint32_t id; uint64_t first, last; RtTargetLine l; } seen[MAXL];
-    const uint64_t now = plat_now_ns();
-    const uint64_t DRAW_NS = 500000000ull, OUT_NS = 150000000ull;
-    int r[4];
-    // where the game picture sits in the window, as the present fits it (any aspect: 16:9, 21:9 output resolutions)
-    if (t->image_w > 0 && t->image_h > 0) gfx_fit_rect(t->image_w, t->image_h, (int)t->width, (int)t->height, r);
-    else gfx_fit_rect(16, 9, (int)t->width, (int)t->height, r);
-    const float X = (float)r[0], Y = (float)r[1], W = (float)r[2], H = (float)r[3], u = H / 720.0f;
-    // the projection's row 1 says which way the picture's y runs (a negative scale: down, as Vulkan's)
-    const float ydir = m[17] < 0 ? 1.0f : -1.0f;
-    auto proj = [&](const float p[3], ImVec2 *o) {
-        float v[3];
-        for (int i = 0; i < 3; i++) v[i] = m[4 * i] * p[0] + m[4 * i + 1] * p[1] + m[4 * i + 2] * p[2] + m[4 * i + 3];
-        const float w = -v[2];
-        if (w < 0.3f) return false;   // behind or at the camera
-        const float cx = m[12] * v[0] + m[13] * v[1] + m[14] * v[2] + m[15];
-        const float cy = m[16] * v[0] + m[17] * v[1] + m[18] * v[2] + m[19];
-        *o = ImVec2(X + (cx / w * 0.5f + 0.5f) * W, Y + (0.5f + ydir * cy / w * 0.5f) * H);
-        return fabsf(cx / w) < 4 && fabsf(cy / w) < 4;   // far off screen: the curve is cut there
-    };
-    ImDrawList *dl = ImGui::GetBackgroundDrawList();   // under every overlay window (the menu, the perf box)
-    // one arc drawn from its start to g (0-1 of the way), at opacity a
-    auto arc = [&](const RtTargetLine &l, float g, float a) {
-        // chest height over the feet: 1.2 m, a Skell's 4 m
-        auto lift = [](int skell) { return skell ? 4.0f : 1.2f; };
-        float p0[3] = {l.from[0], l.from[1] + lift(l.from_skell), l.from[2]};
-        float p2[3] = {l.to[0], l.to[1] + lift(l.to_skell), l.to[2]};
-        const float dx = p2[0] - p0[0], dz = p2[2] - p0[2], d = sqrtf(dx * dx + dz * dz);
-        // the curve's top over the middle of the two ends: clear of heads up close, a low hump far apart (a taller one
-        // leaves the screen when the camera is near)
-        const float rise = fminf(0.6f + 0.12f * d, 3.5f);
-        float p1[3] = {(p0[0] + p2[0]) * 0.5f, (p0[1] + p2[1]) * 0.5f + 2 * rise, (p0[2] + p2[2]) * 0.5f};
-        auto at = [&](float s, ImVec2 *o) {
-            const float a0 = (1 - s) * (1 - s), a1 = 2 * s * (1 - s), a2 = s * s;
-            const float q[3] = {a0 * p0[0] + a1 * p1[0] + a2 * p2[0], a0 * p0[1] + a1 * p1[1] + a2 * p2[1],
-                                a0 * p0[2] + a1 * p1[2] + a2 * p2[2]};
-            return proj(q, o);
-        };
-        ImVec2 pts[CURVE + 1];
-        bool ok[CURVE + 1];
-        for (int j = 0; j <= CURVE; j++) ok[j] = at(g * j / CURVE, &pts[j]);
-        static const int rgb[RT_TL_KINDS][3] = {{106, 203, 251}, {237, 160, 159}, {253, 87, 120}};   // RT_TL_*
-        const int *c = rgb[l.kind < 0 || l.kind >= RT_TL_KINDS ? RT_TL_PARTY : l.kind];
-        const ImU32 glow = IM_COL32(c[0], c[1], c[2], (int)(56 * a)), core = IM_COL32(c[0], c[1], c[2], (int)(235 * a));
-        for (int pass = 0; pass < 2; pass++) {   // the soft wide stroke first, the core over it
-            const float th = pass ? 2.0f * u : 7.0f * u;
-            const ImU32 col = pass ? core : glow;
-            for (int j = 0; j < CURVE;) {   // each visible run of the curve as one polyline
-                while (j <= CURVE && !ok[j]) j++;
-                int e = j;
-                while (e <= CURVE && ok[e]) e++;
-                if (e - j >= 2) dl->AddPolyline(&pts[j], e - j, col, ImDrawFlags_None, th);
-                j = e;
-            }
-        }
-        if (ok[0]) dl->AddCircle(pts[0], 3.0f * u, core, 12, 1.5f * u);
-        // the chevron rides the head while the arc draws and stops near the target
-        const float sc = fminf(g, 0.885f);
-        ImVec2 tail, tip;
-        if (sc > 0.05f && at(sc - 0.04f, &tail) && at(sc, &tip)) {
-            ImVec2 dir(tip.x - tail.x, tip.y - tail.y);
-            const float len = sqrtf(dir.x * dir.x + dir.y * dir.y);
-            if (len > 0.01f) {
-                dir.x /= len, dir.y /= len;
-                const float sz = 6.0f * u;
-                const ImVec2 nrm(-dir.y, dir.x);
-                const ImVec2 b1(tip.x - dir.x * sz + nrm.x * sz * 0.7f, tip.y - dir.y * sz + nrm.y * sz * 0.7f);
-                const ImVec2 b2(tip.x - dir.x * sz - nrm.x * sz * 0.7f, tip.y - dir.y * sz - nrm.y * sz * 0.7f);
-                dl->AddLine(b1, tip, core, 2.0f * u), dl->AddLine(b2, tip, core, 2.0f * u);
-            }
-        }
-    };
-    for (int i = 0; i < n; i++) {
-        const RtTargetLine &l = L[i];
-        int k = 0;
-        while (k < MAXL && seen[k].id != l.id) k++;
-        if (k == MAXL || now - seen[k].last > OUT_NS) {   // new, or back after it faded out: draw it on again
-            if (k == MAXL) {   // the slot used longest ago
-                k = 0;
-                for (int j = 1; j < MAXL; j++) if (seen[j].last < seen[k].last) k = j;
-            }
-            seen[k].id = l.id, seen[k].first = now;
-        }
-        seen[k].last = now, seen[k].l = l;
-        const float x = fminf(1.0f, (float)(now - seen[k].first) / (float)DRAW_NS);
-        arc(l, 1 - (1 - x) * (1 - x) * (1 - x), 1.0f);   // ease out (cubic)
-        target_lines_last_ns = now;
-    }
-    for (int k = 0; k < MAXL; k++) {   // arcs that ended this moment: fade out where they last were
-        if (!seen[k].last || seen[k].last == now || now - seen[k].last > OUT_NS) continue;
-        const float x = fminf(1.0f, (float)(seen[k].last - seen[k].first) / (float)DRAW_NS);
-        arc(seen[k].l, 1 - (1 - x) * (1 - x) * (1 - x), 1.0f - (float)(now - seen[k].last) / (float)OUT_NS);
-    }
-}
-
 static void perf_draw(const MenuTarget *t, float scale) {
     if (TEST_HOOKS_ON()) plan_draw(scale), perf_step_draw(scale);
     if (g_perf_mode == 2) return perf_full_draw(t, scale);
@@ -3760,9 +3636,9 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
             set_open(1);
             open = true;
         } else if (!g_perf_mode && prep_pct < 0 &&
-                   !(TEST_HOOKS_ON() && (plan_in_step() || rt_perf_step_status(NULL, 0))) && !target_lines_live()) {
-            // nothing to show (no overlay, no preparation progress, no test plan or perf stepper box, no target arcs):
-            // the overlay alone costs nothing
+                   !(TEST_HOOKS_ON() && (plan_in_step() || rt_perf_step_status(NULL, 0)))) {
+            // nothing to show (no overlay, no preparation progress, no test plan or perf stepper box): the overlay
+            // alone costs nothing
             if (TEST_HOOKS_ON()) plan_after_frame(false, shot);   // a plan's pictures and quit, also before any step
             return 0;
         }
@@ -3853,7 +3729,6 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     } else if (open) {
         layout_menu(t->width, t->height, scale);
     }
-    target_lines_draw(t);   // into the background list: under the perf box and the menu
     perf_draw(t, scale);
     prep_draw(scale, prep_pct);
     ImGui::Render();
