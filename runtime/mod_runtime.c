@@ -20,7 +20,7 @@ typedef struct {
     size_t used, peak, attempts, denied;
     ModView view;
     int action_field;
-    char action_id[65];unsigned action_wait;ModServiceEvent service_event;
+    char action_id[65],action_text[65];unsigned action_wait;ModServiceEvent service_event;
     int refs[6], failed, initialized, phase, instructions, logs;
 } ModState;
 struct ModRuntime {
@@ -151,7 +151,8 @@ static int invoke(lua_State *L) {
         lua_setfield(L,-2,"value");
     }
     if(slot==4){lua_newtable(L);lua_pushstring(L,m->action_id);lua_setfield(L,-2,"action");
-        if(m->action_wait){lua_pushinteger(L,m->action_wait);lua_setfield(L,-2,"wait");}} // a card action: the number of the wait it answers
+        if(m->action_wait){lua_pushinteger(L,m->action_wait);lua_setfield(L,-2,"wait");}
+        if(m->action_text[0]){lua_pushstring(L,m->action_text);lua_setfield(L,-2,"text");}} // a card action: the number of the wait it answers
     if(slot==5){ModServiceEvent *e=&m->service_event;lua_newtable(L);char handle[64];opaque(handle,sizeof handle,e->terminal?e->result.generation:e->status.generation,e->terminal?e->result.owner:e->status.owner,0);lua_pushstring(L,handle);lua_setfield(L,-2,"handle");lua_pushstring(L,e->terminal?"result":"status");lua_setfield(L,-2,"kind");
         if(e->terminal){char request[64];opaque(request,sizeof request,e->result.generation,e->result.owner,e->result.request);lua_pushstring(L,request);lua_setfield(L,-2,"request");lua_pushstring(L,e->result.result==XMP_OK?"ok":e->result.result==XMP_INVALID?"rejected":"failed");lua_setfield(L,-2,"result");lua_pushstring(L,e->result.message);lua_setfield(L,-2,"message");}
         else{lua_pushstring(L,e->status.text);lua_setfield(L,-2,"message");}
@@ -252,7 +253,7 @@ static int action_intent(ModRuntime *rt,const ModIntent *intent) {
         if(unavailable(rt,m)){m->phase=10;fail(m,"dependency unavailable");return 0;}
         for(int j=0;j<m->view.button_count;++j){ModButton *b=&m->view.buttons[j];if(strcmp(b->id,intent->action)||!b->enabled||m->refs[4]==LUA_NOREF)continue;
             sync_view(m);if(b->provider&&(!m->view.provider_available||m->view.provider_pending))return 0;
-            strcpy(m->action_id,b->id);m->action_wait=intent->wait;rt->aggregate-=100;call(m,invoke,0,0,10);sync_view(m);mod_ui_publish(&m->view);return 1;
+            strcpy(m->action_id,b->id);m->action_wait=intent->wait;snprintf(m->action_text,sizeof m->action_text,"%s",intent->text);rt->aggregate-=100;call(m,invoke,0,0,10);sync_view(m);mod_ui_publish(&m->view);return 1;
         }
     }return 0;
 }

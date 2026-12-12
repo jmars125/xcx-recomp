@@ -4,6 +4,9 @@
 // add-on owns a card). Otherwise the original function runs. Guest access is synchronous on the calling guest thread and
 // no guest pointer is kept.
 #include "host.h"
+#include "input.h"
+#include "platform/platform.h"
+#include "swkbd.h"
 #define MESSAGE_TEXT_STORAGE // test builds keep the one copy of the message row table here (runtime/message_text.h)
 #include "message_text.h"
 #include "mod_native_ui.h"
@@ -79,7 +82,7 @@ extern uint64_t (*rt_native_ui_read64)(uint64_t); // defined below; the tests re
 // (host.online.register_addon) hands the open wait's number to the action (mod_native_ui_confirm).
 static int card_call(unsigned option, const char *text, unsigned wait) {
     const OnlineAddon *a = online_addon();
-    char code[MOD_NATIVE_CODE_MAX + 1] = "";
+    char code[ONLINE_ADDON_PASSCODE_MAX + 1] = "";
     int r = 0;
     if (!a) return 0;
     if (option == MOD_NATIVE_CREATE_PRIVATE && a->create) r = a->create(code, (int)sizeof code);
@@ -141,7 +144,7 @@ static int squad_input(Cpu *c) {
 // its window the game leaves squad screen altogether (it ends in the "exit" state 1 and sets view+0x95). A failed Join
 // shows a different message than 0x12f5: the hook on the message post below swaps the id for that one window.
 enum { STATE_IDLE = 0, STATE_CREATE_DIALOG = 0xb, STATE_CREATE_WAIT = 0xc, STATE_JOIN_DIALOG = 0xe, STATE_JOIN_WAIT = 0xf,
-       STATE_FAILED = 0x17 };
+       STATE_PASSCODE_ENTRY = 0x12, STATE_FAILED = 0x17 };
 static const uint64_t WAIT_NS = 20000000000ull; // how long a Create or Join waits for the add-on's answer (real time, as the toast)
 // Messages of the game's own table: 0x12f5 is what state 0x17 posts. When a mod reports a failure with its own text, the text
 // goes into one of a small pool of spare rows of the English table the game holds in guest memory (runtime/message_text.h)
@@ -322,6 +325,83 @@ static void busy_abandon(Cpu *c) {
     local_failure = 0;
     rt_log("native ui: the wait is no longer on this screen; its busy window is closed");
 }
+// The join passcode is asked with the recomp's own text entry (runtime/swkbd.h), not the game's keyboard, so no game memory is read or written for
+// it. text_entry_run blocks its caller until the player answers, so it runs on a thread of its own and the game thread never waits: the view stays
+// in state 0x12, which this hook owns, and each frame's state hook polls for the answer. While the entry is open the game reads no input
+// (input_block) and the squad screen is still drawn behind it. The thread touches only `entry`; it publishes the answer with a release store of
+// the phase, and only the game thread reads it, after an acquire load. One entry at a time: a new one is refused while the phase is OPEN, and an
+// answer nobody polled (the screen went away meanwhile) is dropped when the next one opens.
+enum { ENTRY_IDLE, ENTRY_OPEN, ENTRY_DONE };
+enum { ENTRY_THREAD_STACK = 1 << 20 };
+static const char ENTRY_PROMPT[] = "Join code";
+static struct { atomic_int phase; int confirmed; size_t units; uint16_t text[ONLINE_ADDON_PASSCODE_MAX + 1]; } entry; // one unit over the cap shows an answer over it
+static void entry_main(void *arg) {
+    (void)arg;
+    static SwkbdRequest request; // one entry at a time: the phase stays OPEN until this returns
+    memset(&request, 0, sizeof request);
+    for (size_t i = 0; ENTRY_PROMPT[i]; i++) request.prompt[i] = (uint8_t)ENTRY_PROMPT[i];
+    request.max_len = ONLINE_ADDON_PASSCODE_MAX;
+    request.min_len = 1;
+    input_block(1);
+    entry.confirmed = text_entry_run(&request, entry.text, sizeof entry.text / sizeof entry.text[0], &entry.units);
+    input_block(0);
+    atomic_store_explicit(&entry.phase, ENTRY_DONE, memory_order_release);
+}
+static uint64_t entry_view; // the squad screen view that asked
+static void entry_start(uint64_t view) {
+    if (atomic_load_explicit(&entry.phase, memory_order_acquire) == ENTRY_OPEN) { // an earlier entry is still on screen: its answer is not this one's
+        ST8(view + 0x94, STATE_IDLE);
+        rt_log("native ui: passcode entry not opened: one is already open");
+        return;
+    }
+    atomic_store_explicit(&entry.phase, ENTRY_OPEN, memory_order_relaxed); // drops a finished answer nobody read
+    if (!plat_thread_spawn(entry_main, NULL, "passcode-entry", ENTRY_THREAD_STACK)) {
+        atomic_store_explicit(&entry.phase, ENTRY_IDLE, memory_order_relaxed);
+        ST8(view + 0x94, STATE_IDLE);
+        rt_log("native ui: passcode entry not opened: no thread");
+        return;
+    }
+    entry_view = view;
+    ST8(view + 0x94, STATE_PASSCODE_ENTRY);
+    rt_log("native ui: passcode entry opened");
+}
+// The join ends as a failure without asking the add-on: the typed text cannot be a passcode, so the game's own "not found" window follows the same
+// road as for any code that names no squad.
+static void join_fails_locally(uint64_t view) {
+    mod_native_ui_begin();
+    local_failure = 1;
+    waiting_option = MOD_NATIVE_PLAY_PRIVATE;
+    waiting_since = kern_now_ns();
+    ST8(view + 0x94, STATE_JOIN_WAIT);
+}
+static int entry_poll(Cpu *c, uint64_t view) {
+    if (atomic_load_explicit(&entry.phase, memory_order_acquire) != ENTRY_DONE) return 1; // still open
+    atomic_store_explicit(&entry.phase, ENTRY_IDLE, memory_order_relaxed);
+    entry_view = 0;
+    if (!entry.confirmed || !entry.units) { // cancelled or nothing typed: the squad screen is as it was, the add-on is not asked
+        ST8(view + 0x94, STATE_IDLE);
+        rt_log("native ui: passcode entry %s", entry.confirmed ? "gave nothing" : "cancelled");
+        return 1;
+    }
+    char text[ONLINE_ADDON_PASSCODE_MAX + 2];
+    int valid = entry.units <= ONLINE_ADDON_PASSCODE_MAX;
+    size_t n = valid ? entry.units : 0;
+    for (size_t i = 0; i < n; i++) {
+        valid = valid && entry.text[i] < 0x80;
+        text[i] = (char)entry.text[i];
+    }
+    text[n] = 0;
+    if (!valid || !mod_native_ui_passcode_valid(text)) {
+        join_fails_locally(view);
+        rt_log("native ui: passcode entry gave %zu characters that cannot be a passcode; the join ends as not found", entry.units);
+        return 1;
+    }
+    ensure_rows();
+    int r = start_card(c, view, MOD_NATIVE_PLAY_PRIVATE, text);
+    rt_log("native ui: passcode entered (%zu characters); the add-on was asked to join (%s)", n,
+           r == 0 ? "refused, it will end as a failure" : r == 1 ? "answered at once" : "pending");
+    return 1;
+}
 static int squad_state(Cpu *c) {
     uint64_t view = c->x[0];
     if (!readable_writable(view, 0xc8)) return 0;
@@ -337,7 +417,9 @@ static int squad_state(Cpu *c) {
         int32_t answer = (int32_t)call(c, 0x92a0d4, 1, holder, 0, 0);
         if (!answer) return 1; // still open
         call(c, 0x92a0a4, 1, holder, 0, 0);
-        if (answer == 1) { // Confirm
+        if (answer == 1 && option == MOD_NATIVE_PLAY_PRIVATE) { // Join: the passcode comes first
+            entry_start(view);
+        } else if (answer == 1) { // Confirm
             ensure_rows(); // find the message rows now, before the mod answers (the first search can take a moment)
             int r = start_card(c, view, option, NULL);
             rt_log("native ui: squad screen option %u confirmed in the game's dialog (%s)", option,
@@ -348,6 +430,7 @@ static int squad_state(Cpu *c) {
         }
         return 1;
     }
+    if (state == STATE_PASSCODE_ENTRY && entry_view == view) return entry_poll(c, view);
     if ((state == STATE_CREATE_WAIT || state == STATE_JOIN_WAIT) && waiting_option >= 0) {
         unsigned result = local_failure ? MOD_NATIVE_FAILED : mod_native_ui_result();
         if (result == MOD_NATIVE_PENDING && kern_now_ns() - waiting_since < WAIT_NS) return 1;

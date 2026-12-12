@@ -34,15 +34,22 @@ static const char *install(const ModNativeUi *r){
 const char *mod_native_ui_register(const ModNativeUi *r){lock();const char *error=install(r);unlock();return error;}
 unsigned mod_native_ui_features(void){return atomic_load_explicit(&published,memory_order_acquire);}
 static int healthy(const ModNativeUi *r){ModSnapshot s;mod_ui_snapshot(&s);for(int i=0;i<s.count;++i)if(!strcmp(r->owner,s.mods[i].id)&&s.mods[i].status==MOD_LOADED)return 1;return 0;}
-int mod_native_ui_confirm(unsigned option){
+int mod_native_ui_confirm_text(unsigned option,const char *text){
     if(option>=MOD_NATIVE_ACTIONS)return 0;
     lock();ModNativeUi r=registered;int ok=supported>0&&r.epoch==epoch;
     unsigned wait=wait_open&&(option==MOD_NATIVE_CREATE_PRIVATE||option==MOD_NATIVE_PLAY_PRIVATE)?wait_number:0; // the wait this card's action answers
     unlock();
     if(!ok||!(r.features&MOD_NATIVE_ADDON)||!r.owner[0]||!r.action[option][0]||!healthy(&r))return 0;
     // An owner that faulted or stopped never gets the action; the screen stays inert instead.
-    if(!mod_ui_native_intent_submit(r.owner,r.action[option],wait))return 0;
+    if(!mod_ui_native_intent_submit(r.owner,r.action[option],wait,text))return 0;
     lock();void (*notify)(void)=wake;unlock();if(notify)notify();return 1;
+}
+int mod_native_ui_confirm(unsigned option){return mod_native_ui_confirm_text(option,NULL);}
+_Static_assert(sizeof((ModIntent *)0)->text>ONLINE_ADDON_PASSCODE_MAX,"an intent carries a whole passcode");
+int mod_native_ui_passcode_valid(const char *passcode){
+    size_t n=passcode?strlen(passcode):0;if(!n||n>ONLINE_ADDON_PASSCODE_MAX)return 0;
+    for(size_t i=0;i<n;++i){char c=passcode[i];if(!((c>='0'&&c<='9')||(c>='A'&&c<='Z')||(c>='a'&&c<='z')||c=='-'))return 0;}
+    return 1;
 }
 int mod_native_ui_has_action(unsigned option){
     if(option>=MOD_NATIVE_ACTIONS)return 0;
@@ -89,7 +96,7 @@ void mod_native_ui_invalidate(void){lock();toast_waiting=0;if(epoch!=UINT64_MAX)
 // the card to the mod's mapped action; the answer comes later through the mod's report calls (or mod_native_ui_addon_report), so they
 // return 2 (pending).
 static int addon_create(char *passcode,int cap){(void)cap;if(passcode)passcode[0]=0;return mod_native_ui_confirm(MOD_NATIVE_CREATE_PRIVATE)?2:0;}
-static int addon_join(const char *code){(void)code;return mod_native_ui_confirm(MOD_NATIVE_PLAY_PRIVATE)?2:0;}
+static int addon_join(const char *code){return mod_native_ui_confirm_text(MOD_NATIVE_PLAY_PRIVATE,code&&*code?code:NULL)?2:0;}
 static int addon_friends(void){return mod_native_ui_confirm(MOD_NATIVE_PLAY_WITH_FRIENDS)?2:0;}
 static void addon_leave(void){if(!mod_native_ui_confirm(MOD_NATIVE_LEAVE))rt_log("native ui: the add-on's leave was dropped (no leave button, the queue is full, the mods restarted or the mod is gone)");}
 static char addon_name[sizeof((ModNativeUi *)0)->owner]; // the package id; outlives the run (registered.owner is cleared by a reset)

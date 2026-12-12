@@ -367,11 +367,14 @@ typedef struct {
     unsigned size;                                     // sizeof(OnlineAddon) as the add-on built it, so the struct can grow
     const char *name;                                  // for the log
     unsigned options;                                  // 1u << OPT_* for each Online option served
-    int  (*create)(char *passcode, int passcode_cap);  // Create Private Squad: 1 = created, 0 = failed, 2 = pending
-    int  (*join)(const char *passcode);                // Play in Private Squad: 1 = joined, 0 = failed, 2 = pending
+    int  (*create)(char *passcode, int passcode_cap);  // the create card: 1 = created, 0 = failed, 2 = pending; the buffer holds ONLINE_ADDON_PASSCODE_MAX characters and a NUL
+    int  (*join)(const char *passcode);                // the join card: 1 = joined, 0 = failed, 2 = pending; the passcode the player typed
     int  (*friends)(void);                             // Play with Friends: 1 = session started
     void (*leave)(void);                               // drop the pending create or join: called once when its wait times out (leaving the squad comes later)
 } OnlineAddon;
+// The longest passcode: what the player may type for join (letters, digits and hyphens, entered with the recomp's own text entry, not the
+// game's keyboard) and what create's buffer holds. One cap for both.
+enum { ONLINE_ADDON_PASSCODE_MAX = 64 };
 int online_addon_register(const OnlineAddon *addon);        // 1 = accepted; reads only the fields that fit in size
 const OnlineAddon *online_addon(void);                      // the registered add-on (fields it lacked are zero), or NULL
 // A toast with the add-on's own words (1 to 46 printable ASCII characters, one line), shown by the game's own toast while the

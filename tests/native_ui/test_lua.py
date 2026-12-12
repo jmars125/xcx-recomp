@@ -146,8 +146,15 @@ class Registration(unittest.TestCase):
         both = 'assert(host.online.register_addon{version=1,create="host",join="join",leave="host"})'
         out = self.run_mod(both, steps=('close', 'addon=create', 'pump=60'))
         self.assertIn('addon create 2 code=[]', out); self.assertIn('text=ran host', out); self.assertNotIn(' with ', out)
-        out = self.run_mod(both, steps=('close', 'addon=join:27015', 'pump=60'))   # no passcode is typed in this piece: the action gets no text
+        out = self.run_mod(both, steps=('close', 'addon=join:27015', 'pump=60'))   # the typed passcode reaches the action as the event's text
+        self.assertIn('addon join 2', out); self.assertIn('text=ran join with 27015', out)
+        out = self.run_mod(both, steps=('close', 'addon=join', 'pump=60'))   # an empty passcode: the action gets no text field
         self.assertIn('addon join 2', out); self.assertIn('text=ran join', out); self.assertNotIn(' with ', out)
+        longest = '7' * 64
+        out = self.run_mod(both, steps=('close', 'addon=join:' + longest, 'pump=60'))   # the cap is 64 characters; the intent carries all of them
+        self.assertIn('addon join 2', out); self.assertIn('text=ran join with ' + longest, out)
+        out = self.run_mod(both, steps=('close', 'addon=join:' + longest + '7', 'pump=60'))   # one more cannot be carried: the handler answers 0 and nothing runs
+        self.assertIn('addon join 0', out); self.assertNotIn('ran join', out)
         out = self.run_mod(both, steps=('close', 'addon=friends', 'pump=40'))   # no action mapped to the card: 0, nothing runs
         self.assertIn('addon friends 0', out); self.assertNotIn('ran ', out)
         out = self.run_mod(both, steps=('close', 'addon=leave', 'pump=60'))   # leave runs the mapped leave action

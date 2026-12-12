@@ -263,8 +263,9 @@ What it does:
    for a card routed to `ext`; the hooks and the Lua side are #420's. `leave` is called when a pending create or join
    times out (below); nothing calls it when the player leaves the squad yet, which comes later. `create` is given a
    buffer for the squad's passcode, `passcode_cap` bytes long (the buffer's size, not a player count: the party size
-   stays the add-on's own). In #420 that buffer is dropped and `join` gets an empty string: the passcode is shown and
-   typed with #421. `create` answers 1 (created), 0 (failed) or 2 (pending: still setting up), and `join` 1 (joined),
+   stays the add-on's own). `join` gets the passcode the player typed in the recomp's own text entry (1 to
+   `ONLINE_ADDON_PASSCODE_MAX` = 64 letters, digits or hyphens); `create`'s buffer holds the same length and is dropped until the details
+   screen (#421) shows it. `create` answers 1 (created), 0 (failed) or 2 (pending: still setting up), and `join` 1 (joined),
    0 (failed) or 2 (pending: still connecting to the host). After a 2, the add-on answers with
    `online_addon_report(wait, ok, text)` (`runtime/host.h`; `wait` is the number `online_addon_wait()` returns inside
    `create` or `join`, and `text` is the optional words of a failure window) and shows its own toast with

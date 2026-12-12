@@ -4,6 +4,8 @@
 #include "message_text.h"
 #include "mod_native_ui.h"
 #include "mod_settings.h"
+#include "platform/platform.h"
+#include "swkbd.h"
 #include <assert.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -55,7 +57,7 @@ int rt_native_ui_capable(void);int rt_native_ui_hook(unsigned,Cpu *);
 // returns fake_ret[card] (1 friends, 2 create, 3 join); -1 acts like the real add-on behind the Lua registration: it hands the card to the mod's
 // mapped action and answers 2 (pending) when the mod accepted it, else 0. A create that answers 1 fills in fake_pass.
 extern const OnlineAddon *addon_test_override;
-static int fake_ret[4]={-1,-1,-1,-1},fake_cap;static unsigned fake_calls[4],fake_leaves;static char fake_text[16],fake_pass[16]="31337";
+static int fake_ret[4]={-1,-1,-1,-1},fake_cap;static unsigned fake_calls[4],fake_leaves;static char fake_text[ONLINE_ADDON_PASSCODE_MAX+1],fake_pass[16]="31337";
 static int fake_friends(void){fake_calls[1]++;return fake_ret[1]<0?(mod_native_ui_confirm(MOD_NATIVE_PLAY_WITH_FRIENDS)?2:0):fake_ret[1];}
 static unsigned fake_wait; // the open wait's number as the last create or join read it
 static int fake_self=-1; // 0 or 1: create and join report that answer themselves with online_addon_report, before they return
@@ -65,6 +67,14 @@ static void fake_leave(void){fake_leaves++;mod_native_ui_confirm(MOD_NATIVE_LEAV
 static const OnlineAddon fake_addon={.size=sizeof(OnlineAddon),.name="fake",.options=(1u<<OPT_FRIENDS)|(1u<<OPT_CREATE)|(1u<<OPT_PASSCODE),.create=fake_create,.join=fake_join,.friends=fake_friends,.leave=fake_leave};
 static unsigned toast_posts;static uint64_t toast_manager,toast_id;
 static unsigned busy_ons,busy_offs;static uint64_t busy_holder; // the game's busy window: each open and close, and what it was handed
+// The passcode entry: the adapter starts text_entry_run on a thread of its own. The fixture starts none; it keeps the thread's function and runs it
+// when a case has the player answer (player_answers), so "the entry is open" is the time before that call.
+static void (*entry_fn)(void *);static void *entry_arg;static unsigned spawns,blocks_on,blocks_off;
+static int entry_confirmed,entry_max,entry_min;static const char *entry_text;
+int plat_thread_spawn(PlatThreadFn fn,void *arg,const char *name,size_t stack){(void)name;(void)stack;if(entry_fn)return 0;entry_fn=fn;entry_arg=arg;spawns++;return 1;}
+void input_block(int on){if(on)blocks_on++;else blocks_off++;}
+int text_entry_run(const SwkbdRequest *req,uint16_t *out,size_t cap,size_t *n){entry_max=req->max_len;entry_min=req->min_len;size_t len=strlen(entry_text),k=len<cap?len:cap;for(size_t i=0;i<k;++i)out[i]=(uint8_t)entry_text[i];*n=k;return entry_confirmed;}
+static int player_answers(int confirmed,const char *text){if(!entry_fn)return 0;entry_confirmed=confirmed;entry_text=text;void (*f)(void *)=entry_fn;void *a=entry_arg;entry_fn=NULL;f(a);return 1;}
 static uint32_t pad;static unsigned pad_reads,animations,answer_polls,answer_consumed,reroutes,unselects;static uint64_t animated_component;static int32_t dialog_answer;
 uint64_t rt_call(Cpu *c,uint64_t fn,int n,...){
  (void)c;(void)n;
@@ -92,7 +102,8 @@ static unsigned view_state(void){return LD8((uint64_t)view_page+0x94);}
 static unsigned post_message(uint64_t caller,unsigned id){uint64_t arg=(uint64_t)view_page+0x200;ST16(arg+8,id);Cpu c={0};c.sp=arg-0x348;c.x[1]=arg;c.x[30]=caller;assert(!rt_native_ui_hook(6,&c));return LD16(arg+8);} // the argument is a local of the caller's frame
 #define OPEN_WAIT online_addon_wait() // the open wait's number, 0 when none is open
 static unsigned confirms,last_wait; // accepted Confirms, each queues one native intent and wakes the worker once; the wait number that intent carries
-static int confirm_option(unsigned state){ST8((uint64_t)view_page+0x94,state);dialog_answer=1;ModIntent i;int ok=state_hook(0x7000000000ull+0x71631c)&&view_state()==(state==0xb?0xcu:0xfu)&&mod_ui_intent_pop(&i);if(ok){confirms++;last_wait=i.wait;}return ok;}
+static int typed(unsigned state){return state!=0xe||(view_state()==0x12&&player_answers(1,"4242")&&state_hook(0x7000000000ull+0x71631c));} // the join dialog opens the passcode entry: the player types a code
+static int confirm_option(unsigned state){ST8((uint64_t)view_page+0x94,state);dialog_answer=1;ModIntent i;int ok=state_hook(0x7000000000ull+0x71631c)&&typed(state)&&view_state()==(state==0xb?0xcu:0xfu)&&mod_ui_intent_pop(&i);if(ok){confirms++;last_wait=i.wait;}return ok;}
 // Confirms the option, reports a failure with the text (NULL: none) and returns the id the failure window ends up posting.
 static unsigned fail_with(unsigned state,const char *text){assert(confirm_option(state));assert(mod_native_ui_report_message("alpha",OPEN_WAIT,MOD_NATIVE_FAILED,text));assert(state_hook(0x7000000000ull+0x71631c)&&view_state()==0x17);return post_message(0x7000000000ull+0x716cb8,0x12f5);}
 static int input(unsigned selected,uint32_t buttons,uint64_t caller){
@@ -101,7 +112,7 @@ static int input(unsigned selected,uint32_t buttons,uint64_t caller){
 // A Confirm press on a card, then the button released again (the hook swallows a held Confirm).
 static int press(unsigned card){int r=input(card,4,0x7000000000ull+0x716338);input(card,0,0x7000000000ull+0x716338);return r;}
 // Confirms the Create or Join dialog with the fake add-on answering: the view moves to its wait state (0xc or 0xf).
-static int confirm_option_fake(unsigned state){ST8((uint64_t)view_page+0x94,state);dialog_answer=1;return state_hook(0x7000000000ull+0x71631c)&&view_state()==(state==0xb?0xcu:0xfu);}
+static int confirm_option_fake(unsigned state){ST8((uint64_t)view_page+0x94,state);dialog_answer=1;return state_hook(0x7000000000ull+0x71631c)&&typed(state)&&view_state()==(state==0xb?0xcu:0xfu);}
 #define B 0x7000000000ull
 // Every squad screen hook declines at its own call site, and nothing reads the pad or the dialog.
 static int nothing_answers(void){
@@ -110,6 +121,45 @@ static int nothing_answers(void){
  ok=ok&&!input(2,4,B+0x716338)&&!input(0,4,B+0x716338)&&!input(1,4,B+0x716338)&&pad_reads==reads;input(0,0,B+0x716338);
  ST8((uint64_t)view_page+0x94,0xb);dialog_answer=1;ok=ok&&!state_hook(B+0x71631c)&&view_state()==0xb&&answer_polls==polls;ST8((uint64_t)view_page+0x94,0);
  return ok&&busy_ons==on&&busy_offs==off;} // and the game's busy window is neither opened nor closed
+// The join card's passcode entry. Each case opens it from the join dialog (state 0xe), lets the player answer or not, and polls the state hook as the
+// game thread does once per frame. fake_ret[3]=2: the add-on's join is pending, so the view waits in 0xf.
+#define STATE_HOOK 0x7000000000ull+0x71631c
+static int open_entry(void){ST8((uint64_t)view_page+0x94,0xe);dialog_answer=1;return state_hook(STATE_HOOK)&&view_state()==0x12;}
+static int poll_state(void){return state_hook(STATE_HOOK);}
+static int ends_in_failure(unsigned join_calls){return poll_state()&&view_state()==0x17&&fake_calls[3]==join_calls&&post_message(0x7000000000ull+0x716cb8,0x12f5)==0x156c&&(ST8((uint64_t)view_page+0x94,0),1);} // the add-on is not asked; the game's own not-found text
+static int finish_join(void){return mod_native_ui_addon_report(OPEN_WAIT,MOD_NATIVE_OK,NULL)&&poll_state()&&view_state()==0;}
+static void entry_cases(void){
+ int saved=fake_ret[3];fake_ret[3]=2;mode_now=ONLINE_COOP;set_routes(OWN_GAME,OWN_EXT,OWN_EXT,OWN_EXT);addon_test_override=&fake_addon;
+ unsigned calls=fake_calls[3],before=spawns;
+ // Open: the thread was started once, nothing asks the add-on, the view stays in 0x12 frame after frame.
+ assert(open_entry()&&spawns==before+1&&entry_fn&&poll_state()&&poll_state()&&view_state()==0x12&&fake_calls[3]==calls);
+ // The answer is read once the thread has finished; the typed text goes to join. The request asks for 1 to 64 characters, and input was blocked and given back.
+ assert(player_answers(1,"ab-12")&&entry_max==ONLINE_ADDON_PASSCODE_MAX&&entry_min==1&&blocks_on==blocks_off);
+ assert(poll_state()&&view_state()==0xf&&fake_calls[3]==calls+1&&!strcmp(fake_text,"ab-12")&&finish_join());
+ // The longest passcode goes through; one character more is over the cap and ends as not found without asking the add-on.
+ char longest[ONLINE_ADDON_PASSCODE_MAX+2];memset(longest,'7',sizeof longest);longest[ONLINE_ADDON_PASSCODE_MAX]=0;calls=fake_calls[3];
+ assert(open_entry()&&player_answers(1,longest)&&poll_state()&&view_state()==0xf&&fake_calls[3]==calls+1&&!strcmp(fake_text,longest)&&finish_join());
+ longest[ONLINE_ADDON_PASSCODE_MAX]='7';longest[ONLINE_ADDON_PASSCODE_MAX+1]=0;calls=fake_calls[3];
+ assert(open_entry()&&player_answers(1,longest)&&poll_state()&&view_state()==0xf&&ends_in_failure(calls));
+ // A character a passcode cannot have (a space, an underscore, a byte over 0x7f): the same road.
+ const char *bad[]={"ab c","a_b","a\xc3\xa9"};
+ for(unsigned i=0;i<3;++i){assert(open_entry()&&player_answers(1,bad[i])&&poll_state()&&view_state()==0xf&&ends_in_failure(calls));}
+ // Cancelled, and confirmed with nothing typed: the squad screen is as it was and the add-on is not asked.
+ assert(open_entry()&&player_answers(0,"")&&poll_state()&&view_state()==0&&fake_calls[3]==calls);
+ assert(open_entry()&&player_answers(1,"")&&poll_state()&&view_state()==0&&fake_calls[3]==calls);
+ // A second Confirm while an entry is open is refused (the view goes back to idle, no second thread); the first entry's answer is dropped.
+ before=spawns;assert(open_entry()&&spawns==before+1);ST8((uint64_t)view_page+0x94,0xe);dialog_answer=1;assert(poll_state()&&view_state()==0&&spawns==before+1);
+ assert(player_answers(1,"first")&&!poll_state()&&view_state()==0&&fake_calls[3]==calls); // the view is idle: the hook has nothing to take
+ // The screen closing while the entry is open: the view is gone, the answer arrives later and nothing reads it; the next entry starts clean.
+ assert(open_entry());ST8((uint64_t)view_page+0x94,0);assert(player_answers(1,"gone")&&!poll_state()&&fake_calls[3]==calls);
+ assert(open_entry()&&poll_state()&&view_state()==0x12&&fake_calls[3]==calls);
+ assert(player_answers(1,"later")&&poll_state()&&view_state()==0xf&&!strcmp(fake_text,"later")&&finish_join());
+ // The add-on refuses (what its action does after a mods restart): the same failure window as for any refused join.
+ fake_ret[3]=0;calls=fake_calls[3];assert(open_entry()&&player_answers(1,"4242")&&poll_state()&&view_state()==0xf&&fake_calls[3]==calls+1);
+ assert(poll_state()&&view_state()==0x17&&post_message(0x7000000000ull+0x716cb8,0x12f5)==0x156c);ST8((uint64_t)view_page+0x94,0);
+ assert(blocks_on==blocks_off);
+ fake_ret[3]=saved;set_routes(OWN_GAME,OWN_GAME,OWN_GAME,OWN_GAME);
+}
 int main(void){
  uint64_t r;(void)animated_component;
  rt_native_ui_read64=fake_guest_word; // the dialog holder word lives at a guest address the fixture does not have
@@ -133,7 +183,7 @@ int main(void){
   int yes=mode_now==ONLINE_COOP||mode_now==ONLINE_HYBRID;r=7;
   assert(hook(0,B+0x8383e8,0x2280,0,&r)==yes&&r==(yes?1u:0x2280u));
   assert(!hook(0,B+0x8383ec,0x2280,0,&r)&&!hook(0,B+0x8383e8,0x2281,0,&r)&&!hook(0,B+0x8383e8,0x2280,1,&r));}
- mode_now=ONLINE_COOP;
+ mode_now=ONLINE_COOP;entry_cases();
  // A native add-on, no Lua registration at all (the registry is not even supported here): the cards answer through addon_steps.c's
  // online_addon(), and a pending create or join gets its answer through mod_native_ui_addon_report. Create and join are pending (2).
  {
@@ -407,7 +457,7 @@ int main(void){
   set_routes(OWN_EXT,OWN_EXT,OWN_EXT,OWN_EXT);
   // Create: the handler gets the size of the passcode buffer. 2 is pending: the mod answers later. 1 is done now and the wait ends ok; 0 is the game's create-failed window.
   { unsigned calls=fake_calls[2];fake_ret[2]=2;
-    assert(confirm_option_fake(0xb)&&fake_cap==MOD_NATIVE_CODE_MAX+1&&fake_calls[2]==calls+1&&mod_native_ui_result()==MOD_NATIVE_PENDING&&!mod_ui_intent_pop(&intent));
+    assert(confirm_option_fake(0xb)&&fake_cap==ONLINE_ADDON_PASSCODE_MAX+1&&fake_calls[2]==calls+1&&mod_native_ui_result()==MOD_NATIVE_PENDING&&!mod_ui_intent_pop(&intent));
     assert(state_hook(B+0x71631c)&&view_state()==0xc);
     assert(mod_native_ui_report_message("alpha",OPEN_WAIT,MOD_NATIVE_OK,NULL)&&state_hook(B+0x71631c)&&view_state()==0);
     fake_ret[2]=1;
@@ -417,7 +467,7 @@ int main(void){
     fake_ret[2]=2; }
   // Join: 1 is done now; 0 is the game's squad-not-found window; 2 is pending. No passcode is typed in this piece: the handler gets "".
   { unsigned calls=fake_calls[3];
-    fake_ret[3]=1;assert(confirm_option_fake(0xe)&&fake_calls[3]==calls+1&&!fake_text[0]&&mod_native_ui_result()==MOD_NATIVE_OK&&state_hook(B+0x71631c)&&view_state()==0);
+    fake_ret[3]=1;assert(confirm_option_fake(0xe)&&fake_calls[3]==calls+1&&!strcmp(fake_text,"4242")&&mod_native_ui_result()==MOD_NATIVE_OK&&state_hook(B+0x71631c)&&view_state()==0);
     fake_ret[3]=0;assert(confirm_option_fake(0xe)&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x156c&&!mod_ui_intent_pop(&intent));ST8((uint64_t)view_page+0x94,0);
     fake_ret[3]=2;assert(confirm_option_fake(0xe)&&mod_native_ui_result()==MOD_NATIVE_PENDING&&state_hook(B+0x71631c)&&view_state()==0xf);
     assert(mod_native_ui_report_message("alpha",OPEN_WAIT,MOD_NATIVE_FAILED,NULL)&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x156c);ST8((uint64_t)view_page+0x94,0);
@@ -450,8 +500,8 @@ set_routes(OWN_EXT,OWN_EXT,OWN_EXT,OWN_EXT);hook(2,B+0x78bab4,0,0,&r); }
  assert(!mod_native_ui_confirm(2)&&!mod_native_ui_has_action(2)&&!mod_native_ui_report_message("alpha",OPEN_WAIT,MOD_NATIVE_OK,NULL)&&!mod_native_ui_toast("alpha","Hello"));
  mod_native_ui_reset();assert(!strcmp(mod_native_ui_register(&request),"unsupported"));
  // A native intent from a stopped host or an unknown action is refused.
- mod_native_ui_support(1);assert(!mod_native_ui_register(&request));assert(!mod_ui_native_intent_submit("alpha","missing",0)&&!mod_ui_native_intent_submit("beta","host",0));
- mod_ui_shutdown();assert(!mod_ui_native_intent_submit("alpha","host",0));
+ mod_native_ui_support(1);assert(!mod_native_ui_register(&request));assert(!mod_ui_native_intent_submit("alpha","missing",0,NULL)&&!mod_ui_native_intent_submit("beta","host",0,NULL));
+ mod_ui_shutdown();assert(!mod_ui_native_intent_submit("alpha","host",0,NULL));
  assert(busy_ons==busy_offs); // every busy window a case opened was closed again
  puts("native ui adapter: callers, story/online/flag/idle answers, confirm edge, animation, inert options, owner fault, withdrawal");
 }

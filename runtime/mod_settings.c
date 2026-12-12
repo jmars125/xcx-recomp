@@ -177,11 +177,11 @@ static int intent_submit(const ModIntent *a,int native) {
  done:release();return ok;
 }
 int mod_ui_intent_submit(const ModIntent *a) {return intent_submit(a,0);}
-int mod_ui_native_intent_submit(const char *mod,const char *action,unsigned wait) {
+int mod_ui_native_intent_submit(const char *mod,const char *action,unsigned wait,const char *text) {
     ModIntent a={0};
-    if(!mod||!action||strlen(mod)>=sizeof a.mod||strlen(action)>=sizeof a.action)return 0;
+    if(!mod||!action||strlen(mod)>=sizeof a.mod||strlen(action)>=sizeof a.action||(text&&strlen(text)>=sizeof a.text))return 0;
     take();a.generation=snapshot.generation;release();
-    strcpy(a.mod,mod);strcpy(a.action,action);a.wait=wait;return intent_submit(&a,1);
+    strcpy(a.mod,mod);strcpy(a.action,action);a.wait=wait;if(text)strcpy(a.text,text);return intent_submit(&a,1);
 }
 int mod_ui_intent_pop(ModIntent *a){take();int ok=intent_count>0&&!stopped;if(ok){*a=intents[0];memmove(intents,intents+1,(size_t)(--intent_count)*sizeof *intents);}release();return ok;}
 int mod_ui_intent_current(const ModIntent *a){take();int ok=!stopped&&a->generation==snapshot.generation&&(a->native||(active&&a->session==snapshot.session));release();return ok;}

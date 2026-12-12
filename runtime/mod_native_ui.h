@@ -20,6 +20,8 @@ unsigned mod_native_ui_features(void);
 // Submits the action bound to a squad screen card (0-3) or the add-on's leave handler (MOD_NATIVE_LEAVE) as a native intent.
 // 1 if the mod accepted it.
 int mod_native_ui_confirm(unsigned option);
+// The same with what the player typed (the join passcode, a valid passcode), delivered to the action as the event's field `text`; NULL for none.
+int mod_native_ui_confirm_text(unsigned option, const char *text);
 void mod_native_ui_invalidate(void);
 // 1 when the healthy registered mod binds an action to the option; readable from the guest UI thread.
 int mod_native_ui_has_action(unsigned option);
@@ -36,8 +38,8 @@ int mod_native_ui_report_message(const char *owner, unsigned wait, unsigned stat
 int mod_native_ui_text_valid(const char *text);
 unsigned mod_native_ui_result(void);
 void mod_native_ui_message(char *out, size_t cap); // the text of the last report, "" when it had none
-// The longest passcode the add-on's create handler can fill in is MOD_NATIVE_CODE_MAX characters (its buffer has room for one more).
-enum { MOD_NATIVE_CODE_MAX = 15 };
+// A passcode: 1 to ONLINE_ADDON_PASSCODE_MAX (host.h) letters, digits or hyphens. 1 when valid.
+int mod_native_ui_passcode_valid(const char *passcode);
 // A toast with the mod's own words (1 to 46 printable ASCII characters, one line), shown by the game's own toast while Squad
 // Select is open. Only the registered owner may ask; 1 when accepted. The guest UI thread takes the waiting text (the latest
 // request wins) with _take_toast, which returns 1 once per accepted text.
