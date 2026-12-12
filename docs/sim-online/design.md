@@ -21,10 +21,11 @@ anywhere; sockets, name lookups and TLS still fail on the host as before.
   hooks sit inside them (one at the function's call to the manager, one after its frame push), so a checked entry hook
   at the function start runs first. `tests/sim_online_hooks_test.py` checks that our sites and the catalog never
   overlap.
-- **Our wording.** `runtime/sim_text.c` makes, at every start, a copy of the game's text file in which six lines of
+- **Our wording.** `runtime/sim_text.c` makes, at every start, a copy of the game's text file in which a few lines of
   the online tutorials, squad screen messages and Quick Assignment's description are our own sentences (keyed by
-  table and row id). Nothing of the game's text is shipped. Other languages keep the game's text. A line stays the
-  game's when an add-on serves an option it speaks for.
+  table and row id), in all nine of the game's languages. Nothing of the game's text is shipped. A line stays the
+  game's, or changes to its hybrid wording, when an add-on serves an option it speaks for
+  ([coop.md](coop.md#wording)).
 
 ## Who owns each Online option
 
@@ -45,16 +46,20 @@ the game's unless an add-on registers them. Later parts add options to the list 
 - **Off (default):** the patch set is not applied, so the game's online code runs as shipped; no text copy is made and nothing
   under `<profile>\sim-online\` is read or written. The host functions are registered at start either way, and the
   poll on each controller read returns at once.
-- **Simulated:** at start, one copy of the English text file with our six lines in: a read of the player's
+- **Simulated:** at start, one copy of the text file of the game's language with our lines in: a read of the player's
   copy (the game's or a text mod's), one write of the same size; the log line `sim online: text: ...` gives its time.
   In play the hooked functions answer from memory, and the poll on each controller read is a few loads; together well
   under a microsecond a frame. The game's tables for the squad's builds and looks are read once, on the first frame in
   the world (the `sim build:` log line gives the time), and while in a squad its records are rebuilt every five
   seconds. The online page's state machine runs instead of waiting for a server, as it does on a
   console online.
-- **Text mods:** our six rows are written over the copy the game would have read, a text mod's included, so a mod's
-  own wording of those six rows gives way to ours while simulated online is on. Every other row stays the mod's.
-- **Languages:** only the English text file gets our sentences; other languages keep the game's text.
+- **Text mods:** our rows are written over the copy the game would have read, a text mod's included, so a mod's
+  own wording of those rows gives way to ours while simulated online is on. Every other row stays the mod's.
+- **Languages:** the game opens one text file, `bdat/<folder>/common_ms.bdat`, for the language it runs in, and that
+  file gets our sentences: each line has its own text in all nine languages (`us`, `jp`, `fr`, `ge`, `it`, `sp`, `kr`,
+  `cn`, `tw`), written around the game's own terms in that language. A line without a text in a language keeps the
+  game's line there, never the English one. Dutch and Portuguese read the game's Spanish file, so they see the
+  Spanish lines.
 - **The squad:** the pool is made once per profile (`roster.txt`); the squad's members are drawn again every quarter
   hour, and the Player List's records are filled from them every five seconds, from the controller-read hook
   (`runtime/ov_input.c` `npad_states`).

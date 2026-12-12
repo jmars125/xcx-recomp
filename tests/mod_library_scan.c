@@ -56,6 +56,7 @@ int cfg_save(void) { return 1; }
 const char *romfs_mount_name(void) { return "rom"; }
 // simulated online's own text file (sim_text.c): not one this test looks up
 int sim_text_wanted(const char *key) { (void)key; return 0; }
+int sim_text_language(const char *key) { (void)key; return -1; }
 int sim_text_serve(const char *key, const char *mount, const char *base, char *out, size_t cap) {
     (void)key; (void)mount; (void)base; (void)out; (void)cap;
     return 0;

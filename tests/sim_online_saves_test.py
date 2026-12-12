@@ -2,7 +2,8 @@
 game's save data, and Online mode Off writes nothing at all.
 
 - tests/sim_online_saves_check.c drives runtime/sim_text.c, the one part that writes a file, with every file call
-  recorded: with Online mode on it writes one file, <profile>/sim-online/common_ms.bdat; with it Off, none.
+  recorded: with Online mode on it writes one file per language, <profile>/sim-online/<language>/common_ms.bdat; with it
+  Off, none.
 - A scan of simulated online's files (runtime/online_route.c, runtime/sim_*.c): file writes only where WRITERS lists
   them, no call into the save file system (runtime/fs_host.c) and no path naming the save data, so a later part that
   writes a file has to say so here.
@@ -22,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # The files of simulated online that write a file, and what: each one's files live in <profile>/sim-online/.
 WRITERS = {
-    'runtime/sim_text.c': 'common_ms.bdat, the text file with our sentences in, rebuilt at every start',
+    'runtime/sim_text.c': '<language>/common_ms.bdat, the text file with our sentences in, rebuilt at every start',
     'runtime/sim_roster.c': "roster.txt, the pool's seed and when it was made",
 }
 WRITE_CALLS = re.compile(r'\b(plat_file_write\w*|plat_file_mkdir\w*|plat_file_rename\w*|plat_file_delete\w*|'

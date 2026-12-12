@@ -633,3 +633,19 @@ site sim_online main 4deba0 d10603ff @page:x16 f9422e10 d61f0200   # -> sim_onli
 site sim_online main 4de770 d10583ff @page:x16 f9423210 d61f0200   # -> sim_online.c sim_create_private
 site sim_online main 4dd368 a9be7bfd @page:x16 f9423610 d61f0200   # -> sim_online.c sim_squad_passcode
 site sim_online main 4de9b0 d10543ff @page:x16 f9423a10 d61f0200   # -> sim_online.c sim_join_passcode
+
+# Squad tasks (runtime/squad_local.c): the squad task manager's "task live" check (main+0x17c740: a
+# task is set at M+0x1c and the online layer holds a squad session) answers yes whenever a task is set, so a task
+# started locally drives the field panel and the counting with no session. After the task check (ldrh, cbz), the
+# prologue's first word becomes mov w0, #1; ret.
+set squad_local XCX_SQUAD_TASKS_PATCH 0   # off until a squad is joined; squad_local.c switches it
+site squad_local main 17c748 a9bd7bfd 52800020 d65f03c0
+# The Squad Tasks tab's time left (main+0x17d810) gives up when there is no online session (its clock is the server's);
+# send that case down its own "now = 0" path instead, where squad_local.c keeps M's times relative to now.
+site squad_local main 17d8b0 36000388 36000468   # tbz w8, #0, 17d920 (give up) -> tbz w8, #0, 17d93c (now = 0)
+# Counting with no session: the enemy-defeated and item-collected handlers (main+0x17dad0, main+0x17dd90) and the slot
+# counter they call (main+0x17c550: count down, tickets, add to the session's own count) each stop when there is no
+# valid online session. Past those checks none of them uses the session pointer.
+site squad_local main 17db70 36000188 1400000c   # enemy: tbz w8, #0, 17dba0 -> b 17dba0 (always count)
+site squad_local main 17de2c b4001e76 52800038   # item: cbz x22, 17e1f8 -> mov w24, #1 (session counts as valid)
+site squad_local main 17c5f0 370007e8 d503201f   # counter: tbnz w8, #0, 17c6ec -> nop

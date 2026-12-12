@@ -35,6 +35,7 @@ int sim_build_level(int id) { (void)id; return 1; }
 void sim_build_init(Cpu *c) { (void)c; }
 void sim_build_put(uint8_t *block, uint64_t key) { (void)block, (void)key; }
 void sim_looks_init(Cpu *c) { (void)c; }
+void squad_local_poll(Cpu *c) { (void)c; }
 void sim_look_put(uint8_t *avatar, uint64_t key, int sex_hint) { (void)avatar, (void)key, (void)sex_hint; }
 int sim_looks_ready(void) { return 1; }
 int sim_build_ready(void) { return 1; }

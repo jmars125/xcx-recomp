@@ -5,6 +5,11 @@
 // 80% of the weekend peak, Friday evening 90%.
 // Divisions are mixed, as in the DE. Who is in it is drawn per quarter hour, so people come and go. Our own names and
 // rules; nothing here comes from the game.
+//
+// Squad mates chip in to the running squad task (squad_local.c asks sim_roster_contribute every half minute), so a
+// busier squad helps more. Each picks one target and sticks with it until it is done or they go offline,
+// then picks another: their division's kind first, easy targets popular and tough ones (the mission
+// table's bigger per-target ticket amounts) left to few, except Harriers, who go after the tough ones.
 #include "cfg.h"
 #include "host.h"
 #include "platform/platform.h"
@@ -17,6 +22,9 @@
 #include <time.h>
 
 enum { DIVS = 8, PER_DIV = 64, POOL = DIVS * PER_DIV, SQUAD_MAX = 32 };
+
+static const char *const division_names[DIVS] = {"Pathfinder", "Interceptor", "Harrier", "Reclaimer",
+                                                 "Curator", "Prospector", "Outfitter", "Mediator"};
 
 // Names (our own lists): what players called their avatars online was a mix, so the pool's names are
 // too: 40% a single first name, 14% first name and surname, 4% an initial and a surname, 5% a first name with a tag
@@ -153,6 +161,9 @@ typedef struct {
     uint8_t division;
     uint8_t sex_hint;   // 0 the name could be anyone's, 1 a male first name, 2 a female one
     float habit;    // how likely this one is to be around compared to others (0.6..1.4)
+    float credit;   // part of a count done toward the squad task
+    int8_t target;  // the target slot they work on (-1: none yet)
+    uint64_t task;  // the task that target belongs to
 } Member;
 
 static Member pool[POOL];
@@ -361,6 +372,7 @@ static void make_pool(void) {
         m->sex_hint = (uint8_t)make_name(m->name, sizeof m->name, k, i, full > 0.5 ? 0.5 : full);
         m->division = (uint8_t)(i / PER_DIV);
         m->habit = (float)(0.6 + 0.8 * unit(k + 5));
+        m->credit = 0, m->target = -1, m->task = 0;
     }
     rt_log("sim online: pool of %d BLADEs, %d per division (seed %016llx)", POOL, PER_DIV, (unsigned long long)seed);
 }
@@ -451,4 +463,77 @@ void sim_roster_look_key(int id, uint64_t *key, int *sex_hint) {
     make_pool();
     *key = mix(seed ^ 0x100C5ull ^ ((uint64_t)id << 20));
     *sex_hint = id >= 0 && id < POOL ? pool[id].sex_hint : 0;
+}
+
+// How fast a member of division d works on a target of kind (0 enemies, 1 collectibles), relative to 1.
+static double focus(int d, int kind) {
+    switch (d) {
+    case 1: case 2: return kind == 0 ? 1.6 : 0.6;           // Interceptors, Harriers: hunts
+    case 3: case 4: case 5: return kind == 1 ? 1.6 : 0.6;   // Reclaimers, Curators, Prospectors: gathering
+    default: return 1.0;                                    // Pathfinders, Outfitters, Mediators: a bit of everything
+    }
+}
+
+// How many take a target on: its per-target ticket amount says how tough it is (10 easy .. 40 tough). Harriers
+// (division 2) like it the other way around.
+static double appeal(int d, unsigned tough) {
+    double t = tough <= 10 ? 0 : tough >= 40 ? 1 : (tough - 10) / 30.0;   // 0 easy .. 1 tough
+    return d == 2 ? 0.5 + 1.0 * t : 1.0 - 0.75 * t;
+}
+
+static int pick_target(const Member *m, const unsigned left[5], const unsigned add[5], const int kind[5],
+                       const unsigned tough[5], uint64_t r) {
+    double w[5], sum = 0;
+    for (int s = 0; s < 5; s++)
+        sum += w[s] = left[s] > add[s] ? focus(m->division, kind[s]) * appeal(m->division, tough[s]) : 0;
+    if (sum <= 0) return -1;
+    double x = unit(r) * sum;
+    for (int s = 0; s < 5; s++) {
+        if (w[s] <= 0) continue;
+        if (x < w[s]) return s;
+        x -= w[s];
+    }
+    for (int s = 4; s >= 0; s--)
+        if (w[s] > 0) return s;
+    return -1;
+}
+
+// Squad mates' part of task `task` (an id that changes with each new task) over the last dt seconds: adds to add[0..4]
+// what they did, for targets with left[i] > 0, kind[i] 0 enemies / 1 collectibles, tough[i] the target's ticket amount.
+// Returns the number added; logs each count and each new pick.
+int sim_roster_contribute(double dt, uint64_t task, const unsigned left[5], const int kind[5], const unsigned tough[5],
+                          unsigned add[5]) {
+    make_pool();
+    // counts per squad mate a minute: ~1.8 an hour, so Steady's average squad fills about half a usual task's 42
+    double rate = 1.83 / 60;
+    const char *e = TEST_HOOKS_ON() ? test_key("XCX_SIM_RATE") : NULL;   // test key: speed up for short tests
+    if (e && *e) rate *= atof(e);
+    time_t t = time(NULL);
+    int in[SQUAD_MAX], n = squad_now(t, in), added = 0;
+    char here[POOL] = {0};
+    for (int s = 0; s < 5; s++) add[s] = 0;
+    for (int k = 0; k < n; k++) here[in[k]] = 1;
+    for (int i = 0; i < POOL; i++)   // gone offline: they drop what they were doing
+        if (!here[i]) pool[i].target = -1, pool[i].credit = 0;
+    for (int k = 0; k < n; k++) {
+        Member *m = &pool[in[k]];
+        m->credit += (float)(rate * dt / 60.0);
+        while (m->credit >= 1.0f) {
+            if (m->task != task || m->target < 0 || left[m->target] <= add[m->target]) {
+                uint64_t r = seed ^ task ^ ((uint64_t)in[k] << 32) ^ (uint64_t)t * 0x632BE59BD9B4E019ull ^ (uint64_t)added;
+                int s = pick_target(m, left, add, kind, tough, r);
+                if (s < 0) {
+                    m->credit = 0;
+                    break;
+                }
+                if (m->task != task || m->target != s)
+                    rt_log("sim online: %s %s takes on task %d", division_names[m->division], m->name, s + 1);
+                m->target = (int8_t)s, m->task = task;
+            }
+            m->credit -= 1.0f;
+            add[m->target]++, added++;
+            rt_log("sim online: %s %s: +1 for task %d", division_names[m->division], m->name, m->target + 1);
+        }
+    }
+    return added;
 }

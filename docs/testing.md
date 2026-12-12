@@ -50,6 +50,7 @@ test hooks: on (XCX_FAKE_PAD XCX_MENU_TEST_CAL)
 | `XCX_SIM_JOINED=1` | Simulated online: in a squad as soon as the world loads, without Connect to Server; needs Online mode Simulated or Hybrid ([sim-online/README.md](sim-online/README.md)). |
 | `XCX_SIM_LEAVE_AFTER=<s>` | Simulated online: leave the squad that many seconds after joining; needs Online mode Simulated or Hybrid. |
 | `XCX_SIM_SEED=<hex>`, `XCX_SIM_DAYS=<days>`, `XCX_SIM_HOUR=<0-23>` | Simulated online: the squad pool's seed in place of the one `roster.txt` keeps (not saved), days added to the pool's age, and the local hour the squad's size follows ([sim-online/squad-and-pool.md](sim-online/squad-and-pool.md)). |
+| `XCX_SQUAD_TASK=<row>[:<c1>,...,<c5>]`, `XCX_SQUAD_MINUTES=<m>`, `XCX_SQUAD_FAKE_KILLS=<slot>:<n>,...`, `XCX_SIM_RATE=<x>` | Simulated online: squad tasks with a forced mission row (and target counts), a forced time limit, the game's own slot counter called n times per slot from 20 s after the start (kills and pickups that never happened), and squad mates working x times faster ([sim-online/squad-tasks.md](sim-online/squad-tasks.md)). |
 | `XCX_ONLINE_OWNERS=<option>:<owner>,...` | Simulated online: override single Online options' owners after the Online mode's routing, `game`, `sim` or `ext` (for example `friends:game,create:ext`; [sim-online/coop.md](sim-online/coop.md#the-routing-table)). |
 
 The menu's older test switches (`XCX_MENU_TEST`, `XCX_MENU_TEST_SET`, `XCX_BUG_REPORT_TEST`, `XCX_SWKBD_TEST`) and the

@@ -156,8 +156,8 @@
 # online_mode = off
 # Squad activity (the Game tab, under Online mode): how many squad mates are online, following this computer's
 # clock (quietest overnight, busiest in the evening and at weekends). quiet: a few at night, up to about 14 on weekend
-# evenings; steady (default): about 7 to 24; lively: about 12 at night and often the full 32 in the evening. Takes
-# effect within a few seconds.
+# evenings; steady (default): about 7 to 24; lively: about 12 at night and often the full 32 in the evening. Busier
+# squads finish squad tasks faster. Takes effect within a few seconds.
 # sim_activity = steady
 
 [audio]

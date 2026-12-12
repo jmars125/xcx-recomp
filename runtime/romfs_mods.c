@@ -831,24 +831,29 @@ static int lookup_from(const char *key, char *out, size_t cap, const char *mount
     return served != NULL;
 }
 
-// lookup_mods, except for the text file simulated online puts its own lines in (sim_text.c): made once per run from the
-// copy the game would otherwise read (a mod's or the mods' merge, else the game's own) and served in its place.
+// lookup_mods, except for the text files simulated online puts its own lines in (sim_text.c, one per game language):
+// each made once per run from the copy the game would otherwise read (a mod's or the mods' merge, else the game's own)
+// and served in its place.
 static int lookup(const char *key, char *out, size_t cap, const char *mount) {
-    if (!sim_text_wanted(key)) return lookup_mods(key, out, cap, mount);
+    int lang = sim_text_language(key);
+    if (lang < 0) return lookup_mods(key, out, cap, mount);
     static PlatMutex sim_lock = PLAT_MUTEX_INIT;
-    static char served[ROMFS_MOD_PATH_CAP];
-    static int state;   // 0 not made yet, 1 made, -1 failed (the usual copy is served)
+    static char served[SIM_TEXT_LANGS][ROMFS_MOD_PATH_CAP];
+    static int state[SIM_TEXT_LANGS];   // per language: 0 not made yet, 1 made, -1 failed (the usual copy is served)
     // Asked only whether a file stands in for the game's: ours does, unless making it failed.
-    if (!mount || !out) return __atomic_load_n(&state, __ATOMIC_RELAXED) >= 0 || lookup_mods(key, out, cap, mount);
+    if (!mount || !out)
+        return __atomic_load_n(&state[lang], __ATOMIC_RELAXED) >= 0 || lookup_mods(key, out, cap, mount);
     plat_mutex_lock(&sim_lock);
-    if (!state) {
+    if (!state[lang]) {
         char base[ROMFS_MOD_PATH_CAP];
         int has = lookup_mods(key, base, sizeof base, mount);
-        __atomic_store_n(&state, sim_text_serve(key, mount, has ? base : NULL, served, sizeof served) ? 1 : -1,
+        __atomic_store_n(&state[lang],
+                         sim_text_serve(key, mount, has ? base : NULL, served[lang], sizeof served[lang]) ? 1 : -1,
                          __ATOMIC_RELAXED);
     }
-    int ok = state > 0 && strlen(served) < cap;
-    if (ok) strcpy(out, served);
+    size_t len = state[lang] > 0 ? strlen(served[lang]) : cap;
+    int ok = len < cap;
+    if (ok) memcpy(out, served[lang], len + 1);
     plat_mutex_unlock(&sim_lock);
     return ok ? 1 : lookup_mods(key, out, cap, mount);
 }

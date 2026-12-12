@@ -1,7 +1,7 @@
 // Host check of what simulated online writes to disk (docs/sim-online/saves.md): runtime/sim_text.c, the one part that
 // writes a file, is driven with a stand-in text file and a profile folder, and every file call it makes is recorded.
-// With Online mode on it writes one file, <profile>/sim-online/common_ms.bdat, and nothing under the profile's save
-// data; with Online mode Off it isn't asked for the text at all. Run by tests/sim_online_saves_test.py. No game files.
+// With Online mode on it writes one file per language, <profile>/sim-online/<folder>/common_ms.bdat, and nothing under
+// the profile's save data; with Online mode Off it isn't asked for the text at all. Run by tests/sim_online_saves_test.py. No game files.
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -9,6 +9,8 @@
 #include <string.h>
 
 #include "../runtime/sim_text.c"
+
+#define TEXT_KEY "bdat/us/common_ms.bdat"
 
 // ---- stubs for what sim_text.c reaches
 static int active, owners[OPT_COUNT];
@@ -94,6 +96,14 @@ static const uint8_t *const *one_of(const uint8_t *t, size_t len) {
     return one;
 }
 
+// Each line's texts in language lang, as sim_text_serve picks them.
+static const char *const *texts_in(int lang) {
+    static const char *texts[NLINES];
+    int missing;
+    pick(lang, texts, &missing);
+    return texts;
+}
+
 static void check_apply(void) {
     static uint8_t a[512], b[512], f[4096];
     const uint32_t tips[] = {lines[0].row, 0x12345678u, lines[1].row, lines[2].row};   // one row that isn't ours
@@ -107,14 +117,14 @@ static void check_apply(void) {
     const uint8_t *two[] = {a, b};
     const size_t two_len[] = {la, lb};
     n = file(f, two, two_len, 2);
-    uint8_t *o = apply(f, n, &outn, &done);
+    uint8_t *o = apply(f, n, texts_in(US), &outn, &done);
     CHECK(o && done == 3);
     if (o) {
         const uint8_t *t = o + at(o + 16);
         uint32_t so = at(t + 40), ro = at(t + 32);
-        CHECK(!strcmp((const char *)t + so + at(t + ro + 4), lines[0].text));
+        CHECK(!strcmp((const char *)t + so + at(t + ro + 4), lines[0].text[US]));
         CHECK(at(t + ro + 12) == 0);
-        CHECK(!strcmp((const char *)t + so + at(t + ro + 20), lines[1].text));
+        CHECK(!strcmp((const char *)t + so + at(t + ro + 20), lines[1].text[US]));
         size_t tlen = (so + at(t + 44) + 3) & ~(size_t)3;
         CHECK(at(o + 20) == at(o + 16) + tlen);
         CHECK(!memcmp(o + at(o + 20), b, lb));
@@ -122,18 +132,36 @@ static void check_apply(void) {
         free(o);
     }
 
+    // A line with no text in the language: its cell keeps the game's own line, the others go in.
+    {
+        const char *texts[NLINES];
+        memcpy(texts, texts_in(JP), sizeof texts);
+        texts[1] = NULL;
+        n = file(f, two, two_len, 2);
+        o = apply(f, n, texts, &outn, &done);
+        CHECK(o && done == 2);
+        if (o) {
+            const uint8_t *t = o + at(o + 16);
+            uint32_t so = at(t + 40), ro = at(t + 32);
+            CHECK(!strcmp((const char *)t + so + at(t + ro + 4), lines[0].text[JP]));
+            CHECK(at(t + ro + 20) == 0);   // the game's cell, untouched
+            CHECK(!strcmp((const char *)t + so + at(t + ro + 28), lines[2].text[JP]));
+            free(o);
+        }
+    }
+
     // A file that repeats our table: each line still goes in once, inside the buffer apply() sized.
     const uint8_t *four[] = {a, a, a, a};
     const size_t four_len[] = {la, la, la, la};
     n = file(f, four, four_len, 4);
-    o = apply(f, n, &outn, &done);
+    o = apply(f, n, texts_in(US), &outn, &done);
     CHECK(o && done == 3);
     free(o);
 
     // A table that starts inside the file's header: refused, nothing written past the buffer.
     n = file(f, one_of(a, la), &la, 1);
     put32(f + 16, 0);
-    o = apply(f, n, &outn, &done);
+    o = apply(f, n, texts_in(US), &outn, &done);
     CHECK(!o);
     free(o);
 
@@ -143,7 +171,7 @@ static void check_apply(void) {
         size_t lh = table(a, TIPS, tips, 4, cos[i]);
         const uint8_t *one[] = {a};
         n = file(f, one, &lh, 1);
-        o = apply(f, n, &outn, &done);
+        o = apply(f, n, texts_in(US), &outn, &done);
         CHECK(done == 0);
         free(o);
     }
@@ -154,16 +182,17 @@ int main(void) {
 
     // Online mode Off: the text isn't wanted, so the game's own file is served and nothing is written.
     active = 0;
-    CHECK(!sim_text_wanted(TEXT_KEY));
+    CHECK(!sim_text_wanted(TEXT_KEY) && !sim_text_wanted(NULL));
+    CHECK(sim_text_language("bdat/jp/common_ms.bdat") < 0);
 
-    // Online mode on (Simulated): one file, in <profile>/sim-online/, made from the game's copy.
+    // Online mode on (Simulated): one file, in <profile>/sim-online/us/, made from the game's copy.
     active = 1;
     for (int o = 0; o < OPT_COUNT; o++) owners[o] = OWN_SIM;
     CHECK(sim_text_wanted(TEXT_KEY));
     CHECK(!sim_text_wanted("bdat/us/other.bdat"));
     ncalls = 0;
     CHECK(sim_text_serve(TEXT_KEY, "romfs", NULL, out, sizeof out) == 1);
-    CHECK(!strcmp(out, "PROFILE/sim-online/common_ms.bdat"));
+    CHECK(!strcmp(out, "PROFILE/sim-online/us/common_ms.bdat"));
     int writes = 0;
     for (int i = 0; i < ncalls; i++) {
         printf("  %s\n", calls[i]);
@@ -176,12 +205,81 @@ int main(void) {
 
     check_apply();
 
+    // Every language's file is ours, each made from that language's copy and written to its own folder; a folder the
+    // game doesn't ship, and any other file, is not.
+    CHECK(sim_text_wanted(NULL));
+    CHECK(sim_text_language("bdat/jp/common_ms.bdat") == JP && sim_text_language("bdat/tw/common_ms.bdat") == TW);
+    CHECK(sim_text_language("bdat/nl/common_ms.bdat") < 0 && sim_text_language("bdat/jp/common.bdat") < 0);
+    CHECK(sim_text_language("bdat/usx/common_ms.bdat") < 0 && sim_text_language("bdat/us/common_ms.bdatx") < 0);
+    CHECK(!sim_text_wanted("bdat/common_ms.bdat"));
+    ncalls = 0;
+    CHECK(sim_text_serve("bdat/jp/common_ms.bdat", "romfs", NULL, out, sizeof out) == 1);
+    CHECK(!strcmp(out, "PROFILE/sim-online/jp/common_ms.bdat"));
+    CHECK(sim_text_serve("bdat/nl/common_ms.bdat", "romfs", NULL, out, sizeof out) == 0);
+
+    // Every line has a text in all nine languages (a missing one shows the game's own line, never English), each with
+    // the English line's highlight tags.
+    for (int k = 0; k < NLINES; k++) {
+        for (int l = 0; l < NLANGS; l++) {
+            const char *t = lines[k].text[l];
+            if (!t) {
+                printf("FAIL line %d (row %u) has no %s text\n", k, lines[k].row, folders[l]);
+                fails++;
+                continue;
+            }
+            int tags = 0, en = 0;
+            for (const char *p = t; (p = strstr(p, "[ST:")); p++) tags++;
+            for (const char *p = lines[k].text[US]; (p = strstr(p, "[ST:")); p++) en++;
+            if (tags != en) {
+                printf("FAIL line %d (row %u) %s: %d tags, English has %d\n", k, lines[k].row, folders[l], tags, en);
+                fails++;
+            }
+        }
+    }
+    // A row with a hybrid line: exactly one of its two lines goes in, the usual one while simulated online serves every
+    // way into a squad, the hybrid one once a co-op add-on serves one (Hybrid: Play with Friends is the add-on's), and the
+    // squad screen's "simulated, nothing uploaded" message keeps the game's words then.
+    int nhybrid = 0;
+    for (int k = 0; k < NLINES; k++) nhybrid += lines[k].hybrid;
+    CHECK(nhybrid >= 2);
+    const int ways_in[] = {OPT_FRIENDS, OPT_CREATE, OPT_PASSCODE, -1};   // -1: none is the add-on's
+    for (int w = 0; w < 4; w++) {
+        int ext = ways_in[w] >= 0;
+        if (ext) owners[ways_in[w]] = OWN_EXT;
+        const char *texts[NLINES];
+        int missing;
+        int want = pick(KR, texts, &missing);
+        CHECK(missing == 0);
+        CHECK(want == NLINES - nhybrid - ext);   // one line per row; with the add-on, the message goes too
+        for (int k = 0; k < NLINES; k++) {
+            int same = 0, on = 0;
+            for (int j = 0; j < NLINES; j++)
+                if (lines[j].table == lines[k].table && lines[j].row == lines[k].row) same++, on += texts[j] != NULL;
+            if (lines[k].hybrid || same > 1) CHECK(on == 1 && (texts[k] != NULL) == (lines[k].hybrid == ext));
+            if (lines[k].row == 545504484u) CHECK((texts[k] != NULL) == !ext);
+        }
+        CHECK(rows_left() == ext);   // with the add-on only the message is left; the two tutorial rows change
+        if (ext) owners[ways_in[w]] = OWN_SIM;
+    }
+    // Quick Assignment itself not simulated online's (only test keys do that): the hybrid line, which says its squad is
+    // simulated, isn't written either, and the row keeps the game's words.
+    owners[OPT_QUICK] = OWN_EXT;
+    {
+        const char *texts[NLINES];
+        int missing;
+        pick(KR, texts, &missing);
+        for (int k = 0; k < NLINES; k++)
+            if (lines[k].row == 1947596136u || lines[k].row == 2198958457u) CHECK(!texts[k]);
+    }
+    owners[OPT_QUICK] = OWN_SIM;
+
     // A text mod's copy as the base: read from where the mod manager put it, written to the same one place.
     ncalls = 0;
     CHECK(sim_text_serve(TEXT_KEY, "romfs", "MODS/common_ms.bdat", out, sizeof out) == 0);   // unreadable: not served
     CHECK(ncalls == 1 && !strcmp(calls[0], "read MODS/common_ms.bdat"));
 
     if (fails) return 1;
-    printf("ok: simulated online writes only <profile>/sim-online/common_ms.bdat, and nothing with Online mode Off\n");
+    printf("ok: simulated online writes only <profile>/sim-online/<language>/common_ms.bdat, and nothing with Online "
+           "mode Off\n");
     return 0;
 }

@@ -9,7 +9,8 @@
 // State: "logged in" whenever the set is on (Connect to Server then builds the online HUD); "joined" once the player
 // picks a squad (Quick Assignment's request, main+0x4de270), after which the manager's "connected" queries say yes.
 // Leaving: back at the title, or a save loading from the menu (the world unloads); the game's own disconnect is still
-// to find. While joined, the squad's members are BLADEs of sim_roster.c's pool, in the Player List (members_update).
+// to find. While joined, the squad's members are BLADEs of sim_roster.c's pool, in the Player List (members_update), and squad tasks run
+// (squad_local.c asks sim_online_joined).
 //
 // The switch: the Online mode row (xcx.ini online_mode, the F1 menu's Game tab; default Off). Off leaves the
 // game's online code as shipped. Read at start only, like the game's text file our wording goes in (sim_text.c), so a
@@ -450,4 +451,5 @@ void sim_online_poll(void) {
 void sim_online_on_input(Cpu *c) {
     sim_online_poll();
     if (sim_online_active()) sim_looks_init(c), sim_build_init(c);
+    squad_local_poll(c);   // squad_local.c: squad tasks
 }
