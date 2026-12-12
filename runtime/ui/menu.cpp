@@ -75,6 +75,7 @@ int rt_crowd_available(void);
 int rt_effects_available(void);   // vk_exec_draw.c: the Effects rows apply on this build
 int sim_online_available(void);   // sim_online.c
 int online_coop_available(void);  // online_route.c: a co-op add-on registered (Co-op and Hybrid)
+int sim_online_pending(void);     // sim_online.c: a change of the Online mode row waits: 1 for the title, 2 the next start
 int online_mode_setting(void);  // online_route.c: the Online mode as set (ONLINE_* = the row's order)
 }
 
@@ -962,8 +963,11 @@ static void tab_game(float scale) {
         static const char *const mode_values[] = {"off", "simulated", "coop", "hybrid"};
         const char *mode_names[] = {menu_text(UI_MENU_ONLINE_OFF), menu_text(UI_MENU_ONLINE_SIMULATED),
                                     menu_text(UI_MENU_ONLINE_COOP), menu_text(UI_MENU_ONLINE_HYBRID)};
-        int mode_cur = online_mode_setting();   // as a start would read it
+        int mode_cur = online_mode_setting();   // as the row says (sim_online_apply takes it in the run)
         const char *soon = mode_cur >= 2 && !online_coop_available() ? menu_text(UI_MENU_ONLINE_SOON) : nullptr;
+        // A change that waits (connected or in a squad: the title; a stand-in session handed out: the next start;
+        // sim_online.c apply_blocked): say so under the row
+        if (int p = sim_online_pending()) soon = menu_text(p == 2 ? UI_MENU_ONLINE_RESTART : UI_MENU_ONLINE_PENDING);
         if (!sim_online_available()) opt_disable_next(UI_MENU_NEEDS_GAME_200);
         opt_choice_list("XCX_ONLINE_MODE", UI_MENU_SIM_ONLINE, mode_values, mode_names, 4, UI_MENU_SIM_ONLINE_DESC,
                         mode_cur, soon);

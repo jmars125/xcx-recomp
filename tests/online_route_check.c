@@ -35,7 +35,7 @@ static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s (log: %s)\n", __FILE__, __LINE__, #c, last_log); fails++; } } while (0)
 
 static void reset(const char *mode) {   // a fresh start: no add-on, the table not filled
-    mode_now = -1, addon_on = 0;
+    mode_now = -1, addon_on = 0, sealed = 0;
     memset(&addon, 0, sizeof addon);
     mode_setting = mode, owners_setting = NULL;
 }

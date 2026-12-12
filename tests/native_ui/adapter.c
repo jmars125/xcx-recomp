@@ -13,9 +13,10 @@ volatile int g_fnprof;const char rt_game_name[]="2.0.0";
 void fnprof_hit(uint64_t a,uint64_t b,uint64_t c){(void)a;(void)b;(void)c;}
 void rt_dispatch(Cpu *c){(void)c;abort();}
 // The Online routing (runtime/online_route.c) is not linked: the fixture sets the Online mode and who owns each option. set_routes also does
-// what rt_boot does once the route is fixed (rt_native_ui_route_fixed), so every case starts from a route the adapter has read.
+// what rt_boot does once the route is set (rt_native_ui_route_read), so every case starts from a route the adapter has read.
+static int connecting;void online_addon_connecting(void){connecting++;} // sim_online.c: the add-on's connect began
 static int route_table[OPT_COUNT],mode_now;int online_owner(int opt){return opt>=0&&opt<OPT_COUNT?route_table[opt]:OWN_GAME;}int online_mode(void){return mode_now;}
-static void set_routes(int quick,int friends,int create,int passcode){route_table[OPT_QUICK]=quick;route_table[OPT_FRIENDS]=friends;route_table[OPT_CREATE]=create;route_table[OPT_PASSCODE]=passcode;rt_native_ui_route_fixed();}
+static void set_routes(int quick,int friends,int create,int passcode){route_table[OPT_QUICK]=quick;route_table[OPT_FRIENDS]=friends;route_table[OPT_CREATE]=create;route_table[OPT_PASSCODE]=passcode;rt_native_ui_route_read();}
 void rt_log(const char *s,...){(void)s;}
 static uint64_t fake_now=1000;uint64_t kern_now_ns(void){return fake_now;} // the toast hold is real time; the fixture moves it by hand
 #define TOAST_NS 4000000000ull
@@ -113,7 +114,7 @@ int main(void){
  mod_ui_reset("");mod_native_ui_reset();mod_native_ui_set_wake(wake);
  assert(rt_native_ui_capable());
  ModIntent intent;
- // The route is read once, by rt_native_ui_route_fixed (rt_boot): before that nothing is ours, whatever the table says.
+ // The route is read by rt_native_ui_route_read (rt_boot, and on a change of mode): before that nothing is ours, whatever the table says.
  addon_test_override=&fake_addon;route_table[OPT_FRIENDS]=OWN_EXT;assert(nothing_answers());addon_test_override=NULL;route_table[OPT_FRIENDS]=OWN_GAME;
  // No add-on, in every Online mode: Off (the game owns every option), Simulated and Co-op or Hybrid without an add-on (they run as Simulated,
  // so simulated online owns connect and quick). Every squad screen hook declines and nothing reads the pad.
@@ -407,5 +408,21 @@ set_routes(OWN_EXT,OWN_EXT,OWN_EXT,OWN_EXT);hook(2,B+0x78bab4,0,0,&r); }
  // A native intent from a stopped host or an unknown action is refused.
  mod_native_ui_support(1);assert(!mod_native_ui_register(&request));assert(!mod_ui_native_intent_submit("alpha","missing",0)&&!mod_ui_native_intent_submit("beta","host",0));
  mod_ui_shutdown();assert(!mod_ui_native_intent_submit("alpha","host",0));
- puts("native ui adapter: callers, story/online/flag/idle answers, confirm edge, animation, inert options, owner fault, withdrawal");
+ // The squad screen's first card: Play with Friends only in Co-op with the add-on serving that card with a handler; the first card
+ // in every other case (no card of the add-on's, the card the game's, no handler, Hybrid, Simulated, Off).
+ {static const OnlineAddon no_friends={.size=sizeof(OnlineAddon),.name="nf",.options=(1u<<OPT_CREATE)|(1u<<OPT_PASSCODE),.create=fake_create,.join=fake_join,.leave=fake_leave};
+  addon_test_override=&fake_addon;
+  mode_now=ONLINE_COOP;set_routes(OWN_GAME,OWN_EXT,OWN_EXT,OWN_EXT);assert(rt_native_ui_first_card()==MOD_NATIVE_PLAY_WITH_FRIENDS);
+  set_routes(OWN_GAME,OWN_GAME,OWN_EXT,OWN_EXT);assert(rt_native_ui_first_card()==MOD_NATIVE_QUICK_ASSIGNMENT);
+  set_routes(OWN_GAME,OWN_GAME,OWN_GAME,OWN_GAME);assert(rt_native_ui_first_card()==MOD_NATIVE_QUICK_ASSIGNMENT);
+  addon_test_override=&no_friends;set_routes(OWN_GAME,OWN_EXT,OWN_EXT,OWN_EXT);assert(rt_native_ui_first_card()==MOD_NATIVE_QUICK_ASSIGNMENT);
+  addon_test_override=&fake_addon;
+  for(int m=ONLINE_OFF;m<=ONLINE_HYBRID;m++){mode_now=m;set_routes(OWN_SIM,OWN_EXT,OWN_EXT,OWN_EXT);assert(rt_native_ui_first_card()==(m==ONLINE_COOP?MOD_NATIVE_PLAY_WITH_FRIENDS:MOD_NATIVE_QUICK_ASSIGNMENT));}
+  addon_test_override=NULL;mode_now=ONLINE_COOP;set_routes(OWN_GAME,OWN_EXT,OWN_EXT,OWN_EXT);assert(rt_native_ui_first_card()==MOD_NATIVE_QUICK_ASSIGNMENT);}
+ // The connect step answered for the add-on tells simulated online its connection began (a mode change then waits for the title);
+ // in Hybrid the step stays simulated online's and says nothing.
+ {addon_test_override=&fake_addon;int n0=connecting;mode_now=ONLINE_COOP;route_table[OPT_CONNECT]=OWN_GAME;set_routes(OWN_GAME,OWN_EXT,OWN_EXT,OWN_EXT);
+  assert(hook(1,B+0x78b8e4,0,0,&r)&&r==1&&connecting==n0+1);
+  route_table[OPT_CONNECT]=OWN_SIM;mode_now=ONLINE_HYBRID;set_routes(OWN_SIM,OWN_EXT,OWN_EXT,OWN_EXT);assert(!hook(1,B+0x78b8e4,0,0,&r)&&connecting==n0+1);}
+ puts("native ui adapter: callers, story/online/flag/idle answers, confirm edge, animation, inert options, owner fault, withdrawal, first card");
 }

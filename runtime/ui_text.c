@@ -255,9 +255,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                 "menu) joins a squad that lives on this computer. Off: online play as the "
                                 "game ships, which can't connect. Co-op (play with real players) and Hybrid "
                                 "(your division simulated, friends and private squads real) are coming with the "
-                                "co-op add-on; until then they run as Simulated. Takes effect at the next start.",
+                                "co-op add-on; until then they run as Simulated. "
+                                "Changes apply at once; while you are connected or in a squad, later (the row says when).",
     [UI_MENU_ONLINE_OFF] = "Off", [UI_MENU_ONLINE_SIMULATED] = "Simulated", [UI_MENU_ONLINE_COOP] = "Co-op",
     [UI_MENU_ONLINE_HYBRID] = "Hybrid", [UI_MENU_ONLINE_SOON] = "Coming soon",
+    [UI_MENU_ONLINE_PENDING] = "Applies at the title screen", [UI_MENU_ONLINE_RESTART] = "Applies at the next start",
     [UI_MENU_SIM_ACTIVITY] = "Squad activity",
     [UI_MENU_SIM_ACTIVITY_DESC] = "How many of your squad mates are online. It follows this computer's clock: quietest "
                                   "overnight, busiest in the evening and at weekends. Quiet: a few at night, up to about "
@@ -869,10 +871,12 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_SIM_ONLINE] = "Онлайн-режим",
     [UI_MENU_SIM_ONLINE_DESC] = "«Имитация»: онлайн без сервера, отряд живёт на этом компьютере. «Выкл.»: онлайн как "
                                 "в игре, без подключения. «Совместная игра» и «Гибрид» появятся с дополнением для совместной "
-                                "игры, пока работают как «Имитация». Вступает в силу после перезапуска.",
+                                "игры, пока работают как «Имитация». Изменение действует сразу, "
+                                "а если вы подключены или в отряде — позже (под строкой написано когда).",
     [UI_MENU_ONLINE_OFF] = "Выкл.", [UI_MENU_ONLINE_SIMULATED] = "Имитация",
     [UI_MENU_ONLINE_COOP] = "Совместная игра", [UI_MENU_ONLINE_HYBRID] = "Гибрид",
-    [UI_MENU_ONLINE_SOON] = "Скоро",
+    [UI_MENU_ONLINE_SOON] = "Скоро", [UI_MENU_ONLINE_PENDING] = "Вступит в силу на титульном экране",
+    [UI_MENU_ONLINE_RESTART] = "Вступит в силу после перезапуска",
     [UI_MENU_SIM_ACTIVITY] = "Активность отряда",
     [UI_MENU_SIM_ACTIVITY_DESC] = "Сколько товарищей по отряду в сети. Следует часам компьютера: меньше всего ночью, "
                                   "больше всего вечером и в выходные. «Тихо»: несколько человек ночью, до 14 вечером в "
@@ -1467,9 +1471,9 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_TARGET_LINES_ALL] = "全部",
     [UI_MENU_SIM_ONLINE_GROUP] = "在线",
     [UI_MENU_SIM_ONLINE] = "在线模式",
-    [UI_MENU_SIM_ONLINE_DESC] = "模拟：无需服务器的在线游玩。“连接到服务器”（主菜单中的“在线”）会加入一个只存在于本机的小队。关：游戏原本的在线功能，无法连接。联机（与真实玩家一起游玩）和混合（所属军团小队为模拟，好友和私人小队为真人）将随联机插件推出，在此之前按模拟运行。重启后生效。",
+    [UI_MENU_SIM_ONLINE_DESC] = "模拟：无需服务器的在线游玩。“连接到服务器”（主菜单中的“在线”）会加入一个只存在于本机的小队。关：游戏原本的在线功能，无法连接。联机（与真实玩家一起游玩）和混合（所属军团小队为模拟，好友和私人小队为真人）将随联机插件推出，在此之前按模拟运行。更改立即生效；如果你已连接或在小队中，则稍后生效（行下方会注明）。",
     [UI_MENU_ONLINE_OFF] = "关", [UI_MENU_ONLINE_SIMULATED] = "模拟", [UI_MENU_ONLINE_COOP] = "联机",
-    [UI_MENU_ONLINE_HYBRID] = "混合", [UI_MENU_ONLINE_SOON] = "即将推出",
+    [UI_MENU_ONLINE_HYBRID] = "混合", [UI_MENU_ONLINE_SOON] = "即将推出", [UI_MENU_ONLINE_PENDING] = "将在标题画面生效", [UI_MENU_ONLINE_RESTART] = "重启后生效",
     [UI_MENU_SIM_ACTIVITY] = "小队活跃度",
     [UI_MENU_SIM_ACTIVITY_DESC] = "有多少小队队友在线。跟随本机时钟：深夜最少，傍晚和周末最多。安静：夜里几人，周末傍晚最多约14人。平稳：约7到24人。热闹：夜里约12人，傍晚常常满32人。几秒内生效。",
     [UI_MENU_SIM_ACTIVITY_QUIET] = "安静", [UI_MENU_SIM_ACTIVITY_STEADY] = "平稳",

@@ -51,7 +51,8 @@ enum { M_FREE, M_SAVE, M_TEMP, M_CACHE, M_SAVE_RO, M_AOC };   // M_SAVE: the wor
 typedef struct { int kind; char name[32]; char root[1024]; } Mount;
 // h NULL = free; save: on a save-data mount; slot/slot_size: a save slot's data file opened for reading, whose read
 // to the end tells runtime/mod_state.c that the game is loading that slot
-typedef struct { PlatFile *h; int mode, save; char slot[MOD_STATE_SLOT_MAX]; int64_t slot_size; } File;
+// text: simulated online's text file (sim_text.c), whose reads into guest memory it notes
+typedef struct { PlatFile *h; int mode, save; char slot[MOD_STATE_SLOT_MAX]; int64_t slot_size; int text; } File;
 typedef struct { char *name; int kind; uint64_t size; } Listed;
 typedef struct { Listed *e; int n, next, mode, used; } Dir;   // the directory's entries at open; used 0 = free
 
@@ -1016,7 +1017,7 @@ static uint32_t open_file(uint64_t *out, const char *path, int mode) {
     plat_mutex_lock(&lock);
     for (int i = 0; i < NFILES; i++)
         if (!files[i].h) {
-            files[i] = (File){f, mode, save_writer, {0}, slot_size};
+            files[i] = (File){f, mode, save_writer, {0}, slot_size, mode == FS_OPEN_READ && sim_text_is_ours(p)};
             if (slot_size > 0) snprintf(files[i].slot, sizeof files[i].slot, "%s", base);
             *out = FILE_BASE + (uint64_t)i;
             plat_mutex_unlock(&lock);
@@ -1051,8 +1052,10 @@ static uint32_t read_file(uint64_t *out, uint64_t h, int64_t offset, void *buffe
     plat_mutex_lock_shared(&lock);
     const File *file = &files[h - FILE_BASE];
     if (file->h == f && file->slot[0] && (int64_t)((uint64_t)offset + done) >= file->slot_size) memcpy(slot, file->slot, sizeof slot);
+    int text = file->h == f && file->text;
     plat_mutex_unlock_shared(&lock);
     if (slot[0]) mod_state_save_read(slot);
+    if (text) sim_text_note_read(buffer, offset, done);
     return 0;
 }
 

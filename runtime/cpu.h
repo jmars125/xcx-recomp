@@ -55,8 +55,10 @@ int rt_map_objects_frame(Cpu *c);       // render_lists.c: the map objects' fram
 // Entry hook of the native Online screens (recomp/native_ui.py). Nonzero: the call is answered (result in x0) and the
 // generated function returns at once.
 int rt_native_ui_hook(unsigned id, Cpu *c);
-// Once from rt_boot after sim_online_init(): the Online mode is applied and the route is fixed (native_ui_adapter.c).
-void rt_native_ui_route_fixed(void);
+// Whether an add-on owns a squad screen card, read again each time sim_online.c fills the routing table (native_ui_adapter.c).
+void rt_native_ui_route_read(void);
+// The card the squad screen's cursor starts on (native_ui_adapter.c): Play with Friends in Co-op when the add-on serves it, else 0.
+unsigned rt_native_ui_first_card(void);
 void rt_dispatch(Cpu *c);                 // call function at c->pc
 void rt_spin_gate(Cpu *c, uint64_t head);  // a pass of a spin wait loop (kernel.c, recomp/patches.py `spin`)
 void rt_svc(Cpu *c, uint32_t imm, uint64_t pc);

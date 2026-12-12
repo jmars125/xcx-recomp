@@ -974,6 +974,7 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
 
 // romfs_mod_declines past the map pieces, on the key one: a mod's file, or another part's claim, or list (the game's).
 static uint64_t declines_key(char *one, uint64_t list) {
+    sim_text_note_key(one);   // the game's language, from the text file it asks for (the load's online prompt)
     // with no mod file at all, only the other parts' claims and our own text can take it (a mod of minimap tiles alone
     // has no RomFS file)
     if (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED) && !sim_text_wanted(one))
@@ -1006,6 +1007,7 @@ int romfs_mod_file(const char *path, char *out, size_t cap) {
         mount[colon - path] = 0;
     }
     if (!make_key(path, key, sizeof key)) return 0;
+    sim_text_note_key(key);   // the game's language, from the text file it asks for (the load's online prompt)
     if (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED) && !sim_text_wanted(key)) return 0;   // no mods: only our text
     return lookup(key, out, cap, *mount ? mount : NULL);
 }

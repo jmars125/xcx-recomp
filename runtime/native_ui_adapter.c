@@ -40,8 +40,8 @@ static uint64_t call(Cpu *c, uint64_t fn, int n, uint64_t a, uint64_t b, uint64_
 // online_owner() says who answers it: the add-on (OWN_EXT, these hooks call its handler), simulated online (OWN_SIM, the game's own code
 // runs and simulated online answers below it) or the game (OWN_GAME, the offline refusal toast). The screen is ours only while an
 // add-on is registered (online_addon(), native or Lua) and at least one card is the add-on's; in Off, in Simulated and in Co-op or
-// Hybrid without the add-on every squad screen hook steps aside. The route is fixed at start, so rt_native_ui_route_fixed() reads it
-// once into `cards_owned` and the hooks test that one flag first.
+// Hybrid without the add-on every squad screen hook steps aside. rt_native_ui_route_read() reads the route into `cards_owned` at start
+// and on each change of the Online mode, and the hooks test that one flag first.
 static const int card_option[MOD_NATIVE_OPTIONS] = {OPT_QUICK, OPT_FRIENDS, OPT_CREATE, OPT_PASSCODE};
 static int card_route(unsigned card) { return card < MOD_NATIVE_OPTIONS ? online_owner(card_option[card]) : OWN_GAME; }
 static int screen_ours(void) {
@@ -50,14 +50,26 @@ static int screen_ours(void) {
         if (card_route(card) == OWN_EXT) return 1;
     return 0;
 }
-static atomic_int cards_owned; // "an add-on owns a card": set once by rt_native_ui_route_fixed(); 0 until then
-// Called once from rt_boot, right after sim_online_init() (the Online mode applied: online_route_apply() or online_route_close()).
-// Mods have loaded by then (rt_mods_start waits for them before rt_boot) and a later add-on registration is refused, so the route
-// no longer changes.
-void rt_native_ui_route_fixed(void) {
+static atomic_int cards_owned; // "an add-on owns a card": set by rt_native_ui_route_read(); 0 until then
+// Called by sim_online.c each time it fills the routing table: at start (sim_online_init, from rt_boot) and when the Online mode
+// changes in the run (the load prompt, the F1 row). Mods have loaded by then (rt_mods_start waits for them before rt_boot) and a
+// later add-on registration is refused, so only a change of mode changes it. A change out of an add-on's route waits for the
+// title while it may be in use (sim_online.c apply_blocked: in a squad, connected, or in Co-op or Hybrid since the load's
+// prompt or in the world); a change into one is taken at once, with these hooks idle until a screen opens. Without the
+// sim_online set (another game build) nothing calls it and every hook steps aside.
+void rt_native_ui_route_read(void) {
     int ours = screen_ours();
     atomic_store_explicit(&cards_owned, ours, memory_order_relaxed);
     rt_log("native ui: the squad screen is %s", ours ? "served by the add-on" : "the game's own");
+}
+// The card the squad screen's cursor starts on (sim_online.c sim_squad_card, from the screen's constructor, once per screen):
+// Play with Friends in Co-op when the add-on serves that card with a handler, so Confirm reaches the add-on; else the first
+// card, as the game does. Hybrid keeps the first card, which simulated online serves there.
+static int card_handler(unsigned card);
+unsigned rt_native_ui_first_card(void) {
+    if (online_mode() != ONLINE_COOP || !atomic_load_explicit(&cards_owned, memory_order_relaxed)) return MOD_NATIVE_QUICK_ASSIGNMENT;
+    unsigned friends = MOD_NATIVE_PLAY_WITH_FRIENDS;
+    return card_route(friends) == OWN_EXT && card_handler(friends) ? friends : MOD_NATIVE_QUICK_ASSIGNMENT;
 }
 // The add-on has a handler for the card. The struct has one for the friends option and the two private-squad options; none for the first card (the quick match into a public squad).
 static int card_handler(unsigned card) {
@@ -250,8 +262,11 @@ enum { TOAST_ID = 0x241 };
 static const uint64_t TOAST_HOLD_NS = 4000000000ull; // the toast stays up 2-3 s; 4 s keeps a margin
 static uint64_t toast_until; // kern_now_ns() at which the row is put back; 0 = no toast showing
 static void toast_restore(void) {
-    for (unsigned i = 0; i < row_copies[MESSAGE_TOAST_ROW]; i++)
-        if (readable_writable(row_at[MESSAGE_TOAST_ROW][i], message_text_row(MESSAGE_TOAST_ROW)->length + 1))
+    unsigned length = message_text_row(MESSAGE_TOAST_ROW)->length;
+    for (unsigned i = 0; i < row_copies[MESSAGE_TOAST_ROW]; i++) // only a copy that still holds the add-on's text (the table may have moved)
+        if (readable_writable(row_at[MESSAGE_TOAST_ROW][i], length + 1) && row_original_known[MESSAGE_TOAST_ROW] &&
+            message_text_holds((const uint8_t *)(uintptr_t)row_at[MESSAGE_TOAST_ROW][i], row_original[MESSAGE_TOAST_ROW], length,
+                               row_text[MESSAGE_TOAST_ROW]))
             message_text_restore((uint8_t *)(uintptr_t)row_at[MESSAGE_TOAST_ROW][i], row_original[MESSAGE_TOAST_ROW],
                                  message_text_row(MESSAGE_TOAST_ROW)->length);
     row_text[MESSAGE_TOAST_ROW][0] = 0;
@@ -381,7 +396,11 @@ static int story_hook(Cpu *c) {
 }
 int rt_native_ui_hook(unsigned id, Cpu *c) {
     if (id == HOOK_STORY) return story_hook(c);
-    // The route is fixed at start: with no add-on card the game's own path costs this one test.
+    // A toast row the add-on rewrote is put back after its hold even once no card is its own (the Online mode changed since):
+    // from the squad screen's own two calls, on its thread, which owns the toast state.
+    if ((id == HOOK_SQUAD_IDLE && c->x[30] == MAIN + 0x71632c) || (id == HOOK_SQUAD_STATE && c->x[30] == MAIN + 0x71631c))
+        toast_expire();
+    // The route as last read (rt_native_ui_route_read): with no add-on card the game's own path costs this test (and the one above).
     if (!atomic_load_explicit(&cards_owned, memory_order_relaxed)) return 0;
     uint64_t caller = c->x[30];
     switch (id) {
@@ -396,6 +415,7 @@ int rt_native_ui_hook(unsigned id, Cpu *c) {
         // In Hybrid the connect option stays simulated online's: its patch on this function (+4e3ae8, sim_logged_in) must run, so
         // this yes (which skips the function) is given only when simulated online does not own the connect option.
         if (online_owner(OPT_CONNECT) == OWN_SIM) return 0;
+        online_addon_connecting(); // the add-on's connection starts: a change of the Online mode waits for the title (sim_online.c)
         c->x[0] = 1;
         return 1;
     case HOOK_FLAG: // the named flag the connect state machine's state 18 tests before building squad screen
@@ -406,7 +426,6 @@ int rt_native_ui_hook(unsigned id, Cpu *c) {
         return 1;
     case HOOK_SQUAD_IDLE: // Squad screen's per-frame idle connection check
         if (caller != MAIN + 0x71632c) return 0; // the caller test first: 0xc8860 is the generic "online manager up?" query, any caller on any thread
-        toast_expire(); // a toast row of an add-on that has since been withdrawn is still put back
         toast_tick(c); // the state hook is not called in idle (state 0), so the toast is driven from here too
         c->x[0] = 1;
         return 1;
@@ -415,7 +434,6 @@ int rt_native_ui_hook(unsigned id, Cpu *c) {
         return squad_input(c);
     case HOOK_SQUAD_STATE:
         if (caller != MAIN + 0x71631c) return 0;
-        toast_expire();
         return squad_state(c);
     case HOOK_SQUAD_MESSAGE:
         if (caller != MAIN + 0x716cb8) return 0;

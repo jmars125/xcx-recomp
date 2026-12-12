@@ -12,23 +12,27 @@ anywhere; sockets, name lookups and TLS still fail on the host as before.
 
 ## How it hooks the game
 
-- **One patch set.** The hooks are code patches in `recomp/patches-upd.txt`, in the set `sim_online`, which the runtime
-  switches on at start. Each redirected function begins with a jump through a slot on the patch page; at boot the slot
-  gets the address of a host function (`hostfn_register`), which does the work and returns to the game's caller.
+- **Three patch sets.** The hooks are code patches in `recomp/patches-upd.txt`: the set `sim_online`, which the
+  runtime switches on at start and on each change of the Online mode; `online_prompt`, the load's online prompt (on
+  in every mode); and `coop_card`, the squad screen's first card (on in every mode). Each redirected function begins with a jump through a slot on the patch page; at
+  boot the slot gets the address of a host function (`hostfn_register`), which does the work and returns to the
+  game's caller.
   The online manager's "logged in" and Quick Assignment's request are the two answers this part gives; the sessions
   and the other squad cards get stand-ins or the game's offline answers (see [hooks.md](hooks.md)).
 - **Hook order with other hooks.** Our two sites in functions the native UI hook catalog of jmars125/xcx-recomp#419-#422
   hooks sit inside them (one at the function's call to the manager, one after its frame push), so a checked entry hook
   at the function start runs first. `tests/sim_online_hooks_test.py` checks that our sites and the catalog never
   overlap.
-- **Our wording.** `runtime/sim_text.c` makes, at every start, a copy of the game's text file in which six lines of
-  the online tutorials, squad screen messages and Quick Assignment's description are our own sentences (keyed by
+- **Our wording.** `runtime/sim_text.c` makes, at every start, a copy of the game's text file in which five lines of
+  the online tutorials, a squad screen message and Quick Assignment's description, and the load's online prompt's
+  rows, are our own sentences (keyed by
   table and row id). Nothing of the game's text is shipped. Other languages keep the game's text. A line stays the
   game's when an add-on serves an option it speaks for.
 
 ## Who owns each Online option
 
-The Online mode row (`online_mode`) fills an owner table at start (`runtime/online_route.c`, `online_route_apply`): each
+The Online mode row (`online_mode`) fills an owner table at start and again when the row changes in the run
+(`runtime/online_route.c`, `online_route_apply`; `sim_online_apply` in `runtime/sim_online.c`): each
 Online option (connect, quick join, friends, create, passcode, members, social, feed, tasks, Nemesis, scout) belongs to
 the game, to simulated online, or to an external add-on such as a co-op mod. A host function that answers an option
 starts with `sim_owns(option)`; an option that isn't ours gets the game's offline answer (a failed request, a "no"), so
@@ -42,18 +46,21 @@ the game's unless an add-on registers them. Later parts add options to the list 
 
 ## Cost and limits
 
-- **Off (default):** the patch set is not applied, so the game's online code runs as shipped; no text copy is made and nothing
-  under `<profile>\sim-online\` is read or written. The host functions are registered at start either way, and the
-  poll on each controller read returns at once.
-- **Simulated:** at start, one copy of the English text file with our six lines in: a read of the player's
+- **Off (default):** the `sim_online` set is not applied, so the game's online code runs as shipped. The
+  `online_prompt` and `coop_card` sets are on (the second stores the game's own first card, one host call per squad
+  screen), and one text copy is made under `<profile>\sim-online\` for the prompt's rows (ours stay pointed at the
+  game's strings). The host functions are registered at start either way. The poll on each controller
+  read compares the settings version and checks the text copy's state, a few loads.
+- **Simulated:** at start, one copy of the English text file with our lines in (every Online mode's, so a change in
+  the run only points a row's cell at another string, four bytes a row in the game's copy): a read of the player's
   copy (the game's or a text mod's), one write of the same size; the log line `sim online: text: ...` gives its time.
   In play the hooked functions answer from memory, and the poll on each controller read is a few loads; together well
   under a microsecond a frame. The game's tables for the squad's builds and looks are read once, on the first frame in
   the world (the `sim build:` log line gives the time), and while in a squad its records are rebuilt every five
   seconds. The online page's state machine runs instead of waiting for a server, as it does on a
   console online.
-- **Text mods:** our six rows are written over the copy the game would have read, a text mod's included, so a mod's
-  own wording of those six rows gives way to ours while simulated online is on. Every other row stays the mod's.
+- **Text mods:** our rows are written over the copy the game would have read, a text mod's included, so a mod's
+  own wording of those rows gives way to ours while simulated online is on. Every other row stays the mod's.
 - **Languages:** only the English text file gets our sentences; other languages keep the game's text.
 - **The squad:** the pool is made once per profile (`roster.txt`); the squad's members are drawn again every quarter
   hour, and the Player List's records are filled from them every five seconds, from the controller-read hook

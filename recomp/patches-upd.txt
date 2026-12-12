@@ -633,3 +633,34 @@ site sim_online main 4deba0 d10603ff @page:x16 f9422e10 d61f0200   # -> sim_onli
 site sim_online main 4de770 d10583ff @page:x16 f9423210 d61f0200   # -> sim_online.c sim_create_private
 site sim_online main 4dd368 a9be7bfd @page:x16 f9423610 d61f0200   # -> sim_online.c sim_squad_passcode
 site sim_online main 4de9b0 d10543ff @page:x16 f9423a10 d61f0200   # -> sim_online.c sim_join_passcode
+
+# The squad screen's first card (runtime/native_ui_adapter.c rt_native_ui_first_card): in Co-op it starts on Play with
+# Friends when the add-on serves that card. The four-card screen's object keeps the selected card at +0x90 (0 Quick
+# Assignment, 1 Play with Friends, 2 Create, 3 Private; the input moves it, and the setup at main+0x718170 draws the
+# highlight and description from it). Its constructor zeroes it once per screen, with str wzr, [x19, #0x90] at
+# main+0x716090: here a call to sim_squad_card (slot 23) does that store with the card to start on, and returns to the
+# next instruction. The constructor saved x30 in its prologue and calls on after this; x16 is not read before its next
+# call; the host function changes no register. Its own set, on in every Online mode whenever this game build has the
+# sim_online set (sim_online_init turns it off without it), apart from the prompt's.
+set coop_card XCX_COOP_CARD 1
+site coop_card main 716090 b900927f @page:x16 f9425e10 d63f0200   # -> sim_online.c sim_squad_card
+
+# The load's online prompt (runtime/sim_online.c sim_prompt_answer; docs/sim-online/settings.md): the Connect to
+# Server sequence (update main+0x78b180), which a save's load starts too, builds the game's Online / Offline box in its
+# state 3; here it gets three choices, Simulated Online (the game's Online row, first), Co-op (row 0x140a, a row of the main message table the DE leaves blank and no code
+# shows; greyed, the box's disabled flag, while the patch page's +0x4c8 says no co-op add-on is present) and Offline.
+# Its own set, on in every Online mode (the prompt replaces the game's box in Off too); sim_text.c writes the rows.
+set online_prompt XCX_ONLINE_PROMPT 1
+# The Offline choice's add becomes Co-op's (mov w2 #0x140a; w3 from the page; the call). Next, Hybrid's (row 0x140b,
+# the other blank row) only while the page's +0x4cc says the Online mode row is Hybrid (cbz past the call otherwise),
+# greyed by the same flag as Co-op; then w2 and x0 go back to Offline's for the game's own add after them. The flag as
+# read is also stored at +0x4d0 for the answer (a settings change while the box is up rewrites +0x4cc). x17 is
+# scratch here. Page +0x4c8..+0x4d7 are data: slots 25 and 26 stay free (sim_online_init checks).
+site online_prompt main 78b290 52825c02 52828142 9100a3e0 aa1403e1 @page:x3 b944c863 2a1503e4 97f8c5c6
+site online_prompt main 78b294 9100a3e0 @page:x16 b944ce11 b904d211 34000011@10 52828162 9100a3e0 aa1403e1 b944ca03 2a1503e4 97f8c5c5
+site online_prompt main 78b298 aa1403e1 52825c02 9100a3e0 aa1403e1
+# State 4, the answer (w20: the choice, 1-based; Offline is 3, or 4 after a Hybrid row): sim_prompt_answer sets the
+# Online mode from it, applies it in the run, leaves w20 = 1 for both online choices (the game's "Online" test below)
+# and 2 for Offline, and does the original load of x0 (the box's owner, [x21]). The update saved x30 in its prologue.
+# Slot 24.
+site online_prompt main 78b2dc f94002a0 @page:x16 f9426210 d63f0200   # -> sim_online.c sim_prompt_answer

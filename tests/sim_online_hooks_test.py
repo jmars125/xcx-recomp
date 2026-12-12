@@ -3,8 +3,8 @@
 jmars125/xcx-recomp#419-#422 (Lua mod hooks for the game's Online screens, split from #142) wrap the entries of a few
 main-module functions with checked hooks, and their generator stops when a code patch sits on a hooked function's first
 instruction or on one of the call sites they check. Simulated online patches some of the same functions
-(recomp/patches-upd.txt, set sim_online), so its sites go one instruction in: the hook runs first and our patch answers
-when it doesn't (docs/sim-online/hooks.md). This check keeps it that way. It checks the union of two lists: the entries
+(recomp/patches-upd.txt, sets sim_online, online_prompt and coop_card), so its sites go one instruction in: the hook
+runs first and our patch answers when it doesn't (docs/sim-online/hooks.md). This check keeps it that way. It checks the union of two lists: the entries
 and call-site words as #142 had them on 2026-11-22 (ENTRIES and WORDS below), and the hooks in recomp/native_ui.py when
 that file is in the tree. The first list stays until all the hooks of the later pieces are in native_ui.py, so the sites
 of hooks that are not in this tree yet stay guarded.
@@ -15,6 +15,10 @@ rows of its own in the text file at start (runtime/sim_text.c). One owner per ro
 lands on a borrowed row. sim_text.c keys rows by their id hash and #420 by row id, so the ids of our rows are recorded
 below (read once from the game's English common_ms.bdat); a sim_text.c line not recorded here fails too, until its id
 is added.
+
+Third check: the page slots. A site jumps or calls through a slot of the patch page (adrp x16, @page; ldr x16,
+[x16, #0x400 + 8 * slot]), and sim_online_init fills the slots from the fns table of runtime/sim_online.c. A site whose
+load reads a slot no entry fills jumps to address 0: this fails when a site's slot has no entry in that table.
 
 Run: python tests/sim_online_hooks_test.py   (no game files needed)
 """
@@ -41,6 +45,8 @@ BORROWED = {0xD4EE20D2: {0x12EA, 0x12EB, 0x12EC, 0x12F1}, 0x65CE551F: {0x23E}}
 ROW_IDS = {
     (0xA72ADBD0, 0x2954C7DE): 0x64, (0xA72ADBD0, 0x7415F568): 0x66, (0xA72ADBD0, 0x83117179): 0x1F7,
     (0xD4EE20D2, 0x5C60CD15): 0x12DF, (0xD4EE20D2, 0x2083BCE4): 0x1443,
+    (0xD4EE20D2, 0x5CCC5C05): 0x12E1, (0xD4EE20D2, 0x2B79E083): 0x140A,   # the load prompt's choices
+    (0xD4EE20D2, 0x58FEA5E0): 0x140B,
     (0xD4EE20D2, 0xB445B726): 0x12E7,
 }
 
@@ -96,9 +102,41 @@ def sites(set_name):
     return out
 
 
+SETS = ('sim_online', 'online_prompt', 'coop_card')   # simulated online's patch sets in recomp/patches-upd.txt
+
+
+def slot_check():
+    """Each ldr x<n>, [x<n>, #off] right after an @page:x<n> in SETS reads a slot sim_online.c fills."""
+    src = (ROOT / 'runtime' / 'sim_online.c').read_text(encoding='utf-8')
+    table = re.search(r'fns\[\] = \{(.*?)\n\};', src, re.S)
+    filled = {int(s) for s in re.findall(r'\{(\d+), "', table.group(1))} if table else set()
+    bad, loads = [], 0
+    path = ROOT / 'recomp' / 'patches-upd.txt'
+    for n, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+        f = line.split('#', 1)[0].split()
+        if len(f) < 5 or f[0] != 'site' or f[1] not in SETS:
+            continue
+        for i, w in enumerate(f[:-1]):
+            if not w.startswith('@page:x'):
+                continue
+            reg, word = int(w[7:]), int(f[i + 1], 16)
+            if word >> 22 != 0x3e5 or word & 31 != reg or (word >> 5) & 31 != reg:   # ldr x<reg>, [x<reg>, #imm]
+                continue
+            off = ((word >> 10) & 0xfff) * 8
+            loads += 1
+            if off < 0x400 or off >= 0x500 or (off - 0x400) // 8 not in filled:
+                bad.append(f'recomp/patches-upd.txt:{n}: main+{f[3]} loads page +{off:#x}, a slot sim_online_init '
+                           f'doesn\'t fill (filled: {sorted(filled)})')
+    if not filled:
+        bad.append('runtime/sim_online.c: the fns table was not found')
+    if not loads:
+        bad.append('recomp/patches-upd.txt: no page slot loads found in the sets (the check reads nothing)')
+    return bad, loads
+
+
 def main():
     entries, words, source = hooks()
-    found = sites('sim_online')
+    found = [s for name in SETS for s in sites(name)]   # the load's online prompt's set and the first card's too
     if not found:
         print('FAIL: no sim_online sites in recomp/patches-upd.txt')
         return 1
@@ -109,7 +147,7 @@ def main():
         if off in words:
             bad.append(f'line {n}: main+{off:#x} is an instruction the hooks check')
     if not bad:
-        print(f'ok: {len(found)} sim_online sites clear of {len(entries)} hook entries ({source})')
+        print(f'ok: {len(found)} sites of {", ".join(SETS)} clear of {len(entries)} hook entries ({source})')
     rows, rows_source = borrowed()
     lines = text_lines()
     text_bad = []
@@ -122,6 +160,10 @@ def main():
             text_bad.append(f'runtime/sim_text.c:{n}: table {table:#010x} row {rid:#x} '
                             'is a row the card hooks (#420) borrow')
     bad += text_bad
+    slot_bad, n_loads = slot_check()
+    bad += slot_bad
+    if not slot_bad:
+        print(f'ok: {n_loads} page slot loads of those sets each reach a host function of sim_online.c')
     if not text_bad:
         print(f'ok: {len(lines)} sim_text.c lines clear of {sum(map(len, rows.values()))} borrowed rows ({rows_source})')
     for b in bad:

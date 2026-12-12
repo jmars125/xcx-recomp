@@ -312,7 +312,7 @@ class Emitter:
 
     def replacements(self, a):
         """The lifted words of each alternative of the patched site a, in set order. Only the last word of an
-        alternative may branch out of it (bl, b, b.cond / cbz / tbz, ret, br); a word with @<index>
+        alternative may branch out of it (bl, blr, b, b.cond / cbz / tbz, ret, br); a word with @<index>
         (recomp/patches.py) branches inside it and lifts as a Local."""
         out = []
         for _, words in self.patched[a]:
@@ -327,7 +327,7 @@ class Emitter:
                     lifted.append(self.mod.lifter.lift(w, a))
             for j, r in enumerate(lifted):
                 last = j == len(lifted) - 1
-                if r.kind != 'op' and not isinstance(r, Local) and not (last and r.kind in ('bl', 'b', 'bcond', 'ret', 'br')):
+                if r.kind != 'op' and not isinstance(r, Local) and not (last and r.kind in ('bl', 'blr', 'b', 'bcond', 'ret', 'br')):
                     w = words[j]
                     raise patches.PatchError(f'{a:#x}: replacement word {w:08x} is a {r.kind}')
             out.append(lifted)
@@ -393,7 +393,7 @@ class Emitter:
                 effects.append(self.patched_effect(ins, a))
                 for words in self.replacements(a):
                     r = words[-1]
-                    if r.kind == 'bl':
+                    if r.kind in ('bl', 'blr'):
                         calls.add(i)
                     elif r.kind == 'br' or (r.kind in ('b', 'bcond') and not isinstance(r, Local)
                                             and not entry <= r.target < end):
@@ -410,7 +410,7 @@ class Emitter:
         if self.packed(ins, a):
             # every alternative runs on c->nzcv, the flags copied in before and out after (patch()): one packed read
             # and write. A call in the site would come between the cave's flags and the copy out.
-            if ins.kind == 'bl' or any(w[-1].kind == 'bl' for w in self.replacements(a)):
+            if ins.kind == 'bl' or any(w[-1].kind in ('bl', 'blr') for w in self.replacements(a)):
                 raise patches.PatchError(f'{a:#x}: a patched call whose site carries flags')
             return True, 'nz'
         # a self-contained alternative that is not packed keeps its flags in c->nzcv: the function's pass it untouched
@@ -425,7 +425,7 @@ class Emitter:
         if any(e[1] != alts[0][1] for e in alts):
             raise patches.PatchError(f'{a:#x}: the alternatives write different flags ({[e[1] for e in alts]})')
         reads = any(e[0] for e in alts)
-        if (alts[0][1] or reads) and (ins.kind == 'bl' or any(w[-1].kind == 'bl' for w in mine)):
+        if (alts[0][1] or reads) and (ins.kind == 'bl' or any(w[-1].kind in ('bl', 'blr') for w in mine)):
             raise patches.PatchError(f'{a:#x}: a patched call that uses flags')
         return reads, alts[0][1]
 
@@ -581,6 +581,8 @@ class Emitter:
                 return op(i, r.code)
             if r.kind == 'bl':
                 return call(r.target, a)
+            if r.kind == 'blr':   # a replacement's last word only: a call through rt_dispatch that returns after the site
+                return f'c->pc = {r.target}; c->x[30] = {hx(a + 4)}; {spill}rt_dispatch(c);{reload_call}'
             if r.kind == 'b':
                 return jump(r.target, i)
             if r.kind == 'bcond':

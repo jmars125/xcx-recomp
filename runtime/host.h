@@ -340,6 +340,10 @@ int sim_online_joined(void);                                // the player is in 
 int sim_online_connected(void);                             // logged in (Connect to Server) or in a squad
 int sim_online_available(void);                             // this build has the sim_online patch set (2.0.0)
 int sim_online_active(void);                                // the set is on this run (Online mode)
+void online_addon_connecting(void);                         // sim_online.c: the add-on's connect step was answered (screen hooks)
+int sim_online_pending(void);                               // a change of the row waits (for the title: in a squad)
+int sim_online_prompt_on(void);                             // the load's online prompt is ours (patch set online_prompt)
+void sim_online_prompt_off(const char *why);                // ... the game's two choices instead
 void sim_online_poll(void);                                 // sim_online_on_input: the members, leaving, the test keys
 void sim_online_on_input(Cpu *c);                          // every controller read (ov_input.c npad_states)
 // Who owns each Online option: the Online mode row fills a table of owners; the game's own code, us (the
@@ -420,6 +424,13 @@ int party_slot_listen(void (*fn)(int slot, int reserved));  // told of each entr
 void party_slots_reset(void);                               // back at the title: every entry released
 int sim_text_wanted(const char *key);                       // sim_text.c: key is the text file our lines go in (NULL: any)
 int sim_text_serve(const char *key, const char *mount, const char *base, char *out, size_t cap);
+int sim_text_prompt_ready(void);                            // ... with every row of the load's online prompt in
+void sim_text_note_key(const char *key);                     // ... romfs_mods.c: a file key the game asked for
+int sim_text_tried(void);                                   // ... the game asked for it and it was made or not
+int sim_text_is_ours(const char *host);                     // ... host is that file (fs_host.c)
+void sim_text_note_read(void *buf, int64_t off, uint64_t n);  // ... a read of it into guest memory (fs_host.c)
+void sim_text_refresh(void);                                // ... the Online mode changed in the run: the rows follow
+void sim_text_poll(void);                                   // ... every controller read (sim_online_poll)
 const char *sim_text_mount(void);                           // sim_text.c: the RomFS mount its text file came from
 // The squad's BLADEs (sim_roster.c the pool and the squad, sim_build.c what each has played to, sim_looks.c looks)
 int sim_roster_squad(const char **names, int *divs, int *ids, int cap);   // sim_roster.c: the squad now

@@ -1,7 +1,9 @@
 // Host check of what simulated online writes to disk (docs/sim-online/saves.md): runtime/sim_text.c, the one part that
 // writes a file, is driven with a stand-in text file and a profile folder, and every file call it makes is recorded.
-// With Online mode on it writes one file, <profile>/sim-online/common_ms.bdat, and nothing under the profile's save
-// data; with Online mode Off it isn't asked for the text at all. Run by tests/sim_online_saves_test.py. No game files.
+// In every Online mode (the load's online prompt is ours in Off too) it writes one file,
+// <profile>/sim-online/common_ms.bdat, and nothing under the profile's save data; on a game build without online play
+// it isn't asked for the text at all. Also the switch in the run: the rows' cells in the game's copy follow the Online
+// mode (sim_text_refresh). Run by tests/sim_online_saves_test.py. No game files.
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -11,8 +13,13 @@
 #include "../runtime/sim_text.c"
 
 // ---- stubs for what sim_text.c reaches
-static int active, owners[OPT_COUNT];
+static int active, available = 1, prompt_on, prompt_offs, owners[OPT_COUNT];
 int sim_online_active(void) { return active; }
+int sim_online_available(void) { return available; }
+int sim_online_prompt_on(void) { return prompt_on; }
+void sim_online_prompt_off(const char *why) { (void)why, prompt_offs++; }
+int online_coop_available(void) { return 0; }
+int plat_mem_readable(uint64_t addr, size_t n) { return addr && n; }
 int online_owner(int opt) { return opt >= 0 && opt < OPT_COUNT ? owners[opt] : OWN_GAME; }
 int sim_owns(int opt) { return online_owner(opt) == OWN_SIM; }
 
@@ -130,6 +137,47 @@ static void check_apply(void) {
     CHECK(o && done == 3);
     free(o);
 
+    // Online mode Off: the lines go in (any can show after a switch in the run), every cell still the game's.
+    active = 0;
+    n = file(f, two, two_len, 2);
+    o = apply(f, n, &outn, &done);
+    CHECK(o && done == 0);
+    if (o) {
+        const uint8_t *t = o + at(o + 16);
+        uint32_t ro = at(t + 32);
+        CHECK(at(t + ro + 4) == 0 && at(t + ro + 20) == 0 && at(t + ro + 28) == 0);
+        // Switched on in the run: the game's copy (here the file as served) gets our cells, the row that isn't ours
+        // keeps its own; switched off again, the game's cells come back.
+        // The game's reads of the file as fs_host.c reports them: the header into a scratch buffer (not the copy), then
+        // the body in two pieces into its copy. Only once every table is in does the asked-for refresh run.
+        served_n = outn, tables_at = 16 + 4 * 2;
+        static uint8_t scratch[64];
+        sim_text_note_read(scratch, 0, tables_at);
+        CHECK(!copy);
+        size_t half = (outn - tables_at) / 2;
+        sim_text_note_read(o + tables_at, (int64_t)tables_at, half);
+        active = 1;
+        sim_text_refresh();
+        sim_text_poll();
+        CHECK(!copy && at(t + ro + 4) == 0);   // half the body read: nothing changed yet
+        sim_text_note_read(o + tables_at + half, (int64_t)(tables_at + half), outn - tables_at - half);
+        CHECK(copy == o);
+        sim_text_poll();
+        CHECK(!strcmp((const char *)t + at(t + 40) + at(t + ro + 4), lines[0].text));
+        CHECK(at(t + ro + 12) == 0);
+        active = 0;
+        refresh_now();
+        CHECK(at(t + ro + 4) == 0 && at(t + ro + 20) == 0);
+        // A cell that holds neither the game's value nor ours (the copy changed under us) is left as it is.
+        put32((uint8_t *)t + ro + 4, 0x7777);
+        active = 1;
+        refresh_now();
+        CHECK(at(t + ro + 4) == 0x7777);
+        copy = NULL;
+        free(o);
+    }
+    active = 1;
+
     // A table that starts inside the file's header: refused, nothing written past the buffer.
     n = file(f, one_of(a, la), &la, 1);
     put32(f + 16, 0);
@@ -149,12 +197,61 @@ static void check_apply(void) {
     }
 }
 
+// The load's online prompt's rows: in Off with the prompt's set on, every prompt line is placed (the message's two
+// variants on one row), each choice's cell points at its text and the message at the variant for "no add-on"; the
+// simulated online lines keep the game's cells. With the set off, every cell stays the game's.
+static void check_prompt_rows(void) {
+    static uint8_t s[1024], f[4096];
+    const uint32_t ids[] = {1549847829u, 0x5CCC5C05u, 0x2B79E083u, 0x58FEA5E0u, 545504484u};
+    size_t ls = table(s, SCREENS, ids, 5, THDR), outn, n;
+    int done;
+    active = 0, prompt_on = 1;
+    n = file(f, one_of(s, ls), &ls, 1);
+    uint8_t *o = apply(f, n, &outn, &done);
+    CHECK(o && done == 4);
+    int msg = -1;
+    for (int k = 0; k < NLINES; k++) {
+        if (lines[k].kind == ALL) continue;
+        CHECK(line_row[k] != 0);
+        if (lines[k].row == 1549847829u && msg < 0) msg = line_row[k];
+        else if (lines[k].row == 1549847829u) CHECK(line_row[k] == msg);   // both variants on the one row
+    }
+    if (o) {
+        const uint8_t *t = o + at(o + 16);
+        uint32_t so = at(t + 40), ro = at(t + 32);
+        for (uint32_t r = 0; r < 5; r++) {
+            const char *got = at(t + ro + 8 * r + 4) ? (const char *)t + so + at(t + ro + 8 * r + 4) : NULL;
+            const char *want = NULL;
+            for (int k = 0; k < NLINES; k++)
+                if (lines[k].row == ids[r] && lines[k].kind != ALL && lines[k].kind != PROMPT_COOP) want = lines[k].text;
+            CHECK(want ? got && !strcmp(got, want) : !got);
+        }
+        free(o);
+    }
+    prompt_on = 0;
+    o = apply(f, n, &outn, &done);
+    CHECK(o && done == 0);
+    free(o);
+    active = 1;
+}
+
 int main(void) {
     char out[1400];
 
-    // Online mode Off: the text isn't wanted, so the game's own file is served and nothing is written.
-    active = 0;
+    // A game build without online play: the text isn't wanted, so the game's own file is served and nothing is written.
+    available = 0;
     CHECK(!sim_text_wanted(TEXT_KEY));
+    available = 1;
+    // Online mode Off: wanted all the same (the load's online prompt); another language's text file turns the prompt
+    // back to the game's, once.
+    active = 0;
+    CHECK(sim_text_wanted(TEXT_KEY));
+    sim_text_note_key("bdat/us/common_ms.bdat");
+    sim_text_note_key("bdat/us/other.bdat");
+    CHECK(prompt_offs == 0);
+    sim_text_note_key("bdat/fr/common_ms.bdat");
+    sim_text_note_key("bdat/fr/common_ms.bdat");
+    CHECK(prompt_offs == 1 && !sim_text_wanted("bdat/fr/common_ms.bdat"));
 
     // Online mode on (Simulated): one file, in <profile>/sim-online/, made from the game's copy.
     active = 1;
@@ -164,6 +261,7 @@ int main(void) {
     ncalls = 0;
     CHECK(sim_text_serve(TEXT_KEY, "romfs", NULL, out, sizeof out) == 1);
     CHECK(!strcmp(out, "PROFILE/sim-online/common_ms.bdat"));
+    CHECK(served[0] && !sim_text_prompt_ready());   // a file with no prompt rows in: the game's box stays
     int writes = 0;
     for (int i = 0; i < ncalls; i++) {
         printf("  %s\n", calls[i]);
@@ -175,6 +273,7 @@ int main(void) {
     CHECK(writes == 1 && written >= 16);
 
     check_apply();
+    check_prompt_rows();
 
     // A text mod's copy as the base: read from where the mod manager put it, written to the same one place.
     ncalls = 0;
@@ -182,6 +281,6 @@ int main(void) {
     CHECK(ncalls == 1 && !strcmp(calls[0], "read MODS/common_ms.bdat"));
 
     if (fails) return 1;
-    printf("ok: simulated online writes only <profile>/sim-online/common_ms.bdat, and nothing with Online mode Off\n");
+    printf("ok: simulated online writes only <profile>/sim-online/common_ms.bdat; its rows follow the Online mode\n");
     return 0;
 }
