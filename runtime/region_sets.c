@@ -14,6 +14,7 @@
 #include "region_sets.h"
 #include "bdat_merge.h"
 #include "host.h"
+#include "mod_ids.h"
 #include "romfs_mods.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,8 +24,8 @@
 #define ROW_PATH 64u
 #define SLOTS_AT 0xd4dcu                 // the manager's two loaded region ids
 #define ITEM_RANGES 0xc4u                // after the collection points' name: four distances, the continents' values
-#define SET_FIRST 20000u                 // set numbers the game's own zones never use
-#define SET_LAST 59999u
+#define SET_FIRST MOD_SET_FIRST          // set numbers the game's own zones never use
+#define SET_LAST MOD_SET_LAST
 
 // The kinds a mod's set can hold and where a row names their file. Enemies need tables of their own and pools sized
 // from the game's rows (main+0x37f530), so they are not among them.
@@ -57,11 +58,17 @@ static int row_fill(uint32_t id) {
     return files;
 }
 
-void region_set_add(uint32_t id, uint32_t set) {
+void region_set_add(uint32_t id, uint32_t set, const char *name) {
     if (!id || id > 255 || set_number[id]) return;
     if (set < SET_FIRST || set > SET_LAST) {
         rt_log("regions: FLD_RegionSet%u names set %u; a set's number is from %u to %u: not used", id, set, SET_FIRST,
                SET_LAST);
+        return;
+    }
+    char mod[65], its[MOD_ID_NAME];
+    if (!name && mod_ids_set_of(set, mod, sizeof mod, its, sizeof its)) {   // no mod has files in gimmick/<set>/
+        rt_log("regions: FLD_RegionSet%u names set %u, which was given to %s's set \"%s\": not used (name the region's "
+               "set in mod.json)", id, set, mod, its);
         return;
     }
     uint32_t first = id;
@@ -78,20 +85,22 @@ void region_set_add(uint32_t id, uint32_t set) {
     }
     set_region[id] = (uint8_t)first;
     set_number[id] = (uint16_t)set;
-    if (first == id && !row_fill(id)) rt_log("regions: no enabled mod has a file for region %u in gimmick/%u", id, set);
-    else if (first == id) rt_log("regions: region %u has its own field objects, gimmick/%u", id, set);
-    else rt_log("regions: region %u shares region %u's field objects, gimmick/%u", id, first, set);
+    char at[140];   // the folder its mod has them in
+    if (name) snprintf(at, sizeof at, "gimmick/@%s (set %u)", name, set);
+    else snprintf(at, sizeof at, "gimmick/%u", set);
+    if (first == id && !row_fill(id)) rt_log("regions: no enabled mod has a file for region %u in %s", id, at);
+    else if (first == id) rt_log("regions: region %u has its own field objects, %s", id, at);
+    else rt_log("regions: region %u shares region %u's field objects, %s", id, first, at);
 }
 
 // The empty base of a set's placement file (gimmick/<set>/arrangement_<kind>.gimk, a set some region names, one of the
 // kinds above): the game has no copy, so a mod's JSON records for it are combined onto this
 // (bdat_merge_add_gimk_base). NULL for any other key.
 uint8_t *region_sets_gimk_base(const char *key, size_t *n) {
-    if (!key || !__atomic_load_n(&any_set, __ATOMIC_ACQUIRE) || strncmp(key, "gimmick/", 8)) return NULL;
-    uint32_t set = 0;
-    const char *p = key + 8;
-    for (; *p >= '0' && *p <= '9' && set <= SET_LAST; p++) set = set * 10 + (uint32_t)(*p - '0');
-    if (*p != '/' || set < SET_FIRST || set > SET_LAST || p - key != 13) return NULL;
+    if (!key || !__atomic_load_n(&any_set, __ATOMIC_ACQUIRE)) return NULL;
+    const char *p;
+    uint32_t set = mod_set_of_key(key, &p);
+    if (!set) return NULL;
     int named = 0;
     for (uint32_t i = 1; i < 256 && !named; i++) named = set_number[i] == set;
     for (size_t k = 0; named && k < sizeof KINDS / sizeof *KINDS; k++)

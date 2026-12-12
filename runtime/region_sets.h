@@ -5,8 +5,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Region id (1..255) belongs to the set a mod numbered `set` (its FLD_RegionSet<id>). Once a boot, in id order.
-void region_set_add(uint32_t id, uint32_t set);
+// Region id (1..255) belongs to set `set`: the number its mod picked (its FLD_RegionSet<id>; name NULL), or the one the
+// set its mod.json names was given (name: that name, for the log). Once a boot, in id order.
+void region_set_add(uint32_t id, uint32_t set, const char *name);
 // After the last region_set_add: from here on the functions below answer for the sets, and the placement merge has an
 // empty base for the sets' files (region_sets_gimk_base).
 void region_sets_publish(void);

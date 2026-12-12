@@ -27,6 +27,10 @@
 // (gimmick/<zone>/arrangement_<x>/<any>.json). The game opens them at map loads; the combine runs when the archive
 // asks whether a mod has the file, so one that can't be made leaves the game reading its own.
 //
+// A mod region's set (docs/regions.md, "Region sets") is a folder the mod names, <id>/romfs/gimmick/@<set>/, which the
+// game opens as gimmick/<number>/, the number the set was given (runtime/mod_ids.c): the map keeps its files as
+// gimmick/@<id>/<set>/..., so two mods' sets of one name stay apart, and lookup_from turns the number into that key.
+//
 // A mod can also ship <id>/romfs/<path>.xpatch, a patch of the game's own copy of <path> (runtime/file_patch.c,
 // docs/file-patches.md). lookup decides between patches and whole copies: the higher mod's file wins whichever kind it
 // is, in one mod the patch wins, and only the top mod's patch is used (the lower ones are kept in the map to be counted
@@ -196,6 +200,17 @@ static void free_file(ModFile *f) {
     free(f->host);
 }
 
+// gimmick/@<set>/...: the mod's id goes in front of the set's name (the top of this file), in w->key. 0 when the key has
+// no room for it (the file is then left out, as one with too long a path is).
+static int set_key(Walk *w) {
+    size_t il = strlen(w->id), n = strlen(w->key);
+    if (n + il + 2 > sizeof w->key) return 0;
+    memmove(w->key + 9 + il + 1, w->key + 9, n - 9 + 1);
+    memcpy(w->key + 9, w->id, il);
+    w->key[9 + il] = '/';
+    return 1;
+}
+
 static int add_file(Walk *w) {
     for (size_t i = 0; i < w->n; i++)   // an earlier mod's file wins; lists are small enough for a scan at rebuild
         if (!strcmp(w->v[i].key, w->key)) return keeps_every_copy(w->key) ? add_alt(&w->v[i], w->host, w->id) : 1;
@@ -229,7 +244,16 @@ static int walk_entry(const char *name, int kind, uint64_t size, void *ctx) {
     w->hlen = hl + 1 + n;
     w->klen = (kl ? kl + 1 : 0) + n;
     if (kind == PLAT_FS_DIR) plat_fs_list(w->host, walk_entry, w);
-    else if (kind == PLAT_FS_FILE) add_file(w);
+    else if (kind == PLAT_FS_FILE) {
+        if (strncmp(w->key, "gimmick/@", 9)) add_file(w);
+        else {
+            char key[sizeof w->key];
+            memcpy(key, w->key, w->klen + 1);
+            if (set_key(w)) add_file(w);
+            else rt_log("romfs mods: %s: %s left out: its path is too long", w->id, key);
+            memcpy(w->key, key, w->klen + 1);
+        }
+    }
     w->hlen = hl;
     w->klen = kl;
     w->host[hl] = 0;
@@ -699,11 +723,141 @@ static int rank_of(const char *host) {
     return norder;
 }
 
+// Rows a mod.json names without an id wait for where their tables end (runtime/mod_ids.h, mod_ids_rows_waiting), and
+// a table's cells may name rows of another file ("@row:" a place name's text): so before the first data table is
+// merged, every file that holds a waiting table is looked at (bdat_merge_settle_rows), whichever file the game opens
+// first. The files: those a mod's JSON tables of that table belong to (a row says "$name" only in a JSON table).
+// Once per rebuild of the map; a table no such file holds keeps waiting (its rows get no number).
+// The ends of a table are the largest over its files (each language's copy may hold rows an older mod added), told to
+// the hand-out once. settle_lock: one look at a time; taken before the map's lock and the hand-out's. A premerge
+// (below-normal priority) can hold it while the game thread waits in lookup_from: the same accepted inversion as the
+// serve lock (runtime/bdat_merge_serve.c), as data tables are opened at start-up and a premerge runs after a list change.
+static PlatMutex settle_lock = PLAT_MUTEX_INIT;
+static uint64_t settled_gen = UINT64_MAX;          // the files_gen looked at (under settle_lock)
+
+// 1 when the JSON file at host path p is one of table's (its name, or the 8 hex digits of its hash).
+static int json_names_table(const char *p, uint32_t table) {
+    const char *slash = strrchr(p, '/'), *back = strrchr(p, '\\');
+    const char *f = slash && (!back || slash > back) ? slash + 1 : back ? back + 1 : p;
+    size_t n = strlen(f) > 5 ? strlen(f) - 5 : 0;   // without ".json"
+    uint32_t v = 0;
+    size_t hex = 0;   // 8 hex digits and nothing else, as the merge reads a table's file name (bdat_merge.c, table_of)
+    for (; n == 8 && hex < 8 && isxdigit((unsigned char)f[hex]); hex++) {
+        int c = tolower((unsigned char)f[hex]);
+        v = v << 4 | (uint32_t)(isdigit(c) ? c - '0' : c - 'a' + 10);
+    }
+    if (hex == 8 && v == table) return 1;
+    return n && bdat_merge_name_hash(f, n) == table;
+}
+
+static void settle_rows(const char *mount) {
+    uint32_t t[256];
+    int nt = mod_ids_rows_waiting(NULL, t, 256);
+    if (!nt) return;
+    plat_mutex_lock(&settle_lock);
+    static char keys[64][1100];
+    int nk = 0;
+    plat_mutex_lock_shared(&lock);
+    uint64_t gen = files_gen;
+    uint32_t mods_gen = __atomic_load_n(&generation, __ATOMIC_RELAXED);   // the mods the ends are found for (a rebuild
+                                                                           // bumps it with files_gen, under the lock)
+    for (size_t i = 0; gen != settled_gen && i < nfiles; i++) {
+        const ModFile *f = &files[i];
+        const char *slash = strrchr(f->key, '/');
+        if (strncmp(f->key, "bdat/", 5) || !ends(f->key, ".json") || !slash || slash - f->key < 6) continue;
+        int hit = 0;
+        for (int x = 0; x < nt && !hit; x++)
+            for (int a = 0; a < (f->nalts < 2 ? 1 : f->nalts) && !hit; a++)
+                hit = json_names_table(f->nalts < 2 ? f->host : f->alts[a], t[x]);
+        if (!hit) continue;
+        char k[1100];   // bdat/common/<table>.json: bdat/common.bdat
+        if (snprintf(k, sizeof k, "%.*s.bdat", (int)(slash - f->key), f->key) >= (int)sizeof k) continue;
+        int have = 0;
+        for (int x = 0; x < nk && !have; x++) have = !strcmp(keys[x], k);
+        if (!have && nk == 64) rt_log("bdat merge: more than 64 data table files hold rows named without an id; %s is "
+                                      "not looked at", k);
+        if (!have && nk < 64) snprintf(keys[nk++], sizeof keys[0], "%s", k);
+    }
+    // the same file in another language folder (bdat/<lang>/<file>.bdat): a text table's JSON in one language stands in
+    // for the others, and a mod's whole copy of another language's file may add rows there too
+    for (size_t i = 0, k0 = (size_t)nk; gen != settled_gen && i < nfiles; i++) {
+        const char *fk = files[i].key, *rest = strncmp(fk, "bdat/", 5) ? NULL : strchr(fk + 5, '/');
+        if (!rest || !ends(fk, ".bdat") || strchr(rest + 1, '/')) continue;
+        int same = 0, have = 0;
+        for (size_t x = 0; x < k0 && !same; x++) {
+            const char *r2 = strchr(keys[x] + 5, '/');
+            same = r2 && !strcmp(r2, rest);
+        }
+        for (int x = 0; x < nk && !have; x++) have = !strcmp(keys[x], fk);
+        if (same && !have && nk < 64) snprintf(keys[nk++], sizeof keys[0], "%s", fk);
+    }
+    plat_mutex_unlock_shared(&lock);
+    uint32_t et[256], ee[256];
+    int ne = 0;
+    // a file that could not be read (a copy locked a moment by another program) is looked at once more, before any
+    // table is merged, and only then do its tables count as not known
+    for (int attempt = 0, failed = 1; attempt < 2 && failed; attempt++) {
+        if (attempt) plat_sleep_ms(250);
+        ne = failed = 0;
+        for (int i = 0; i < nk; i++) {
+            BdatModFiles in[MOD_CAP];
+            int ok = 1, merge = 0, nin = 0;
+            plat_mutex_lock_shared(&lock);
+            if (files_gen == gen) nin = gather(keys[i], in, &ok, &merge);
+            plat_mutex_unlock_shared(&lock);
+            if (ok && nin && !bdat_merge_settle_rows(mount, keys[i], in, nin, et, ee, &ne, 256)) failed = 1;
+            free_gathered(in, nin);
+        }
+    }
+    // a waiting table no file said the end of: its rows get no number, which the hand-out says (MOD_IDS_END_UNKNOWN)
+    for (int x = 0; x < nt && gen != settled_gen; x++) {
+        int have = 0;
+        for (int i = 0; i < ne && !have; i++) have = et[i] == t[x] && ee[i];
+        if (!have && ne < 256) {
+            int i = 0;
+            while (i < ne && et[i] != t[x]) i++;
+            et[i] = t[x];
+            ee[i] = MOD_IDS_END_UNKNOWN;
+            if (i == ne) ne++;
+        }
+    }
+    if (ne) mod_ids_rows_end(et, ee, ne, mods_gen);
+    settled_gen = gen;
+    plat_mutex_unlock(&settle_lock);
+}
+
 // The host path of the mod file for key (lowercase, no leading '/'), copied to out; 0 when no enabled mod has it.
 // mount (the RomFS mount name; NULL when only asking whether a mod has the file) lets a data table be merged.
 // The kinds of handed-out numbers (runtime/mod_ids.h) whose moves make one mod's copy of key need rewriting: a data table
 // holds any kind, the raster only region ids.
 static uint32_t moved_kinds(const char *key) { return is_raster(key) ? 1u << BDAT_ID_REGION : MOD_IDS_ANY; }
+
+// The map's key for a file of a named set (the top of this file) asked for by the set's number, into out; 0 when key is
+// no such file. Asks the hand-out, so without the map's lock.
+static int named_set_key(const char *key, char *out, size_t cap) {
+    char mod[65], name[MOD_ID_NAME];
+    const char *file;
+    uint32_t set = mod_set_of_key(key, &file);
+    return set && set <= MOD_SET_GIVEN_LAST && mod_ids_set_of(set, mod, sizeof mod, name, sizeof name) &&
+           (size_t)snprintf(out, cap, "gimmick/@%s/%s%s", mod, name, file) < cap;
+}
+
+int romfs_mods_set_folders(uint32_t *out, int cap) {
+    int n = 0;
+    plat_mutex_lock_shared(&lock);
+    for (size_t i = 0; i < nfiles; i++) {   // by key: a folder's files stand together
+        const char *file;
+        uint32_t set = mod_set_of_key(files[i].key, &file);
+        if (!set || set > MOD_SET_GIVEN_LAST || (n && out[n - 1] == set)) continue;
+        if (n == cap) {
+            rt_log("romfs mods: more than %d region sets by number; the numbers of the rest may be given to others", cap);
+            break;
+        }
+        out[n++] = set;
+    }
+    plat_mutex_unlock_shared(&lock);
+    return n;
+}
 
 static int lookup_from(const char *key, char *out, size_t cap, const char *mount, int patches);
 static int lookup_mods(const char *key, char *out, size_t cap, const char *mount) {
@@ -712,14 +866,22 @@ static int lookup_mods(const char *key, char *out, size_t cap, const char *mount
 
 // lookup_mods; patches 0: not through a file patch of key (the raster's, when it couldn't be served)
 static int lookup_from(const char *key, char *out, size_t cap, const char *mount, int patches) {
-    if (mount && out && is_table(key)) note_table(key, mount);   // the game reading a data table
+    if (mount && out && is_table(key)) {
+        note_table(key, mount);   // the game reading a data table
+        settle_rows(mount);       // rows named without an id: numbered before any table names them
+        mod_ids_sets_start();     // the region sets this run uses: the numbers these tables hold
+    }
+    // a named set's file: at is its key in the map (key, the numbered one the game opens, stays the served file's)
+    // (whose number it is doesn't change once the game has read a data table, so a rebuilt map needs no second look)
+    char named[1100];
+    const char *at = named_set_key(key, named, sizeof named) ? named : key;
     plat_mutex_lock_shared(&lock);
-    ModFile *f = find(key);
+    ModFile *f = find(at);
     size_t lo = 0, hi = 0, nj = 0;
     int gimk = is_gimk(key), table = is_table(key) || gimk;
     if (table) {   // a data table's JSON tables, a placement file's records, the raster's paint files (<file>/<any>.json)
-        json_range(key, &lo, &hi);
-        for (size_t i = lo; i < hi; i++) nj += (size_t)is_json_of(files[i].key, json_prefix(key));
+        json_range(at, &lo, &hi);
+        for (size_t i = lo; i < hi; i++) nj += (size_t)is_json_of(files[i].key, json_prefix(at));
         nj += fallbacks(key);   // a language's text file: English tables of mods with none of their own (gather)
     }
     // a placement file is combined when a mod has records for it or two mods have it whole, and the raster is painted
@@ -730,7 +892,7 @@ static int lookup_from(const char *key, char *out, size_t cap, const char *mount
         // A file patch (<key>.xpatch, docs/file-patches.md): the top mod's patch put on the game's own copy, unless a
         // higher mod has the whole file
         char pk[1100];
-        ModFile *pf = (size_t)snprintf(pk, sizeof pk, "%s" FILE_PATCH_EXT, key) < sizeof pk ? find(pk) : NULL;
+        ModFile *pf = (size_t)snprintf(pk, sizeof pk, "%s" FILE_PATCH_EXT, at) < sizeof pk ? find(pk) : NULL;
         if (pf && (!f || rank_of(pf->host) <= rank_of(f->host))) {
             // made here also when asked only whether a mod has the file (the archive's claim): a file claimed must
             // then open, and one that can't be patched is left to a lower mod's whole copy or the game's own
@@ -797,7 +959,7 @@ static int lookup_from(const char *key, char *out, size_t cap, const char *mount
     uint64_t gen = files_gen;
     BdatModFiles in[MOD_CAP];
     int ok = 1, many = 0;
-    int nin = gather(key, in, &ok, &many);
+    int nin = gather(at, in, &ok, &many);
     (void)many;   // decided above, from the map as the game reads it
     ModFile *pf = painted && npatches ? find(BDAT_RASTER_KEY FILE_PATCH_EXT) : NULL;
     if (pf)   // painted cells are taken from whole copies and paint files, not from patches (docs/region-paint.md)
@@ -1262,6 +1424,7 @@ static void premerge_run(void *arg) {
     snprintf(mount, sizeof mount, "%s", start_mount);
     plat_mutex_unlock_shared(&lock);
     bdat_merge_next_clear();
+    if (mount[0]) settle_rows(mount);   // the rows of the next start's mods named without an id (lookup_from)
     Merged done[STARTED_CAP];
     int nd = 0;
     uint64_t t0 = plat_now_ms();

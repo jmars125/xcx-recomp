@@ -37,6 +37,10 @@ void romfs_mods_load_started(void);
 #define ROMFS_MODS_MAX 32
 int romfs_mods_enabled(char (*ids)[65], int cap);
 uint32_t romfs_mods_generation(void);
+// The region set numbers the enabled mods' files use as they are (a romfs/gimmick/<number>/ folder, MOD_SET_FIRST to
+// MOD_SET_GIVEN_LAST of runtime/mod_ids.h), each once, up to cap into out; how many. The hand-out gives them to no
+// set's name.
+int romfs_mods_set_folders(uint32_t *out, int cap);
 // The mods folder (XCX_MOD_DIR, else "mods" beside xcx.exe); NULL when there is none.
 const char *romfs_mods_dir(void);
 // Rebuilds the file map at the next lookup, for a mod whose files changed (an update) while its id stayed listed.

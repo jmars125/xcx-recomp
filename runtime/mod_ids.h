@@ -1,11 +1,12 @@
 // Numbers handed out to content mods (runtime/mod_ids.c, docs/mod-ids.md): a mod's mod.json names the region ids, mod
-// flags, survey reward indices and new rows it adds; the recomp gives each name a number no other enabled mod has, keeps
-// it across starts in <profile>/mod-ids.txt, and the data table merge (runtime/bdat_merge.c) and the mod state
-// (runtime/mod_state.c) use the numbers given.
+// flags, survey reward indices, new rows and region sets it adds; the recomp gives each name a number no other enabled
+// mod has, keeps it across starts in <profile>/mod-ids.txt, and the data table merge (runtime/bdat_merge.c) and the mod
+// state (runtime/mod_state.c) use the numbers given.
 #pragma once
 #include "bdat_merge.h"
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #define MOD_ID_NAME 96     // a name's bytes, with its NUL
 #define MOD_ID_SPOT 160    // a region's "after"/"before" value's bytes, with its NUL ("<mod id>/<name>" at most)
@@ -20,6 +21,24 @@
 // link columns are a byte.
 #define MOD_SITE_LOCAL_LAST 255u
 
+// Region sets (docs/regions.md, "Region sets"): a set's number is the folder its placement files are served under
+// (gimmick/<number>/) and the zone its item list is named by (Litemlist<number>). The game's own go up to 10000. A
+// mod may still pick one itself (MOD_SET_FIRST to MOD_SET_LAST); the ones handed out stay under 0x8000, so a set's
+// number in a data table is never one of the mods' rewards (0x8000 up) or flags (0xC000 up).
+#define MOD_SET_FIRST 20000u
+#define MOD_SET_LAST 59999u
+#define MOD_SET_GIVEN_LAST 32767u
+// The set number of a file's key gimmick/<number>/<file> when it is one a set may have, *file the rest from its "/";
+// 0 for any other key.
+static inline uint32_t mod_set_of_key(const char *key, const char **file) {
+    if (strncmp(key, "gimmick/", 8)) return 0;
+    uint32_t v = 0;
+    const char *p = key + 8;
+    for (; *p >= '0' && *p <= '9' && v <= MOD_SET_LAST; p++) v = v * 10 + (uint32_t)(*p - '0');
+    *file = p;
+    return *p == '/' && p - key == 13 && v >= MOD_SET_FIRST && v <= MOD_SET_LAST ? v : 0;
+}
+
 // One thing a mod.json names (kind: BDAT_ID_*).
 typedef struct {
     uint8_t kind, has_local;
@@ -27,6 +46,9 @@ typedef struct {
     uint32_t local;            // the number the mod's own files use for it
     uint32_t type;             // a flag's type (the game's flag test's first argument)
     uint32_t table;            // a row: its table's name hash
+    // a row without a number of its own (no "id"): the first row id it may be given, past the game's rows of its table
+    // and every row other mods add there without declaring rows of that table (mod_ids_rows_end); 0 not known yet
+    uint32_t end;
     uint32_t refs[2 * MOD_ID_REFS];
     int nrefs;
 } ModIdDecl;
@@ -35,6 +57,7 @@ typedef struct {
 typedef struct {
     char name[MOD_ID_NAME];    // the region's name (its ModIdDecl's; "#<id>" for a bare number)
     char spot[MOD_ID_SPOT];    // the neighbor its "after" or "before" names ("" none)
+    char set[MOD_ID_NAME];     // the region set its "set" names ("" none), a BDAT_ID_SET entry of the same mod
     uint32_t fixed;            // a region under 24 (ModManifest.fixed): its id; else UINT32_MAX (a number handed out)
     uint8_t before;            // 1: "before" it
 } ModIdPlace;
@@ -70,9 +93,27 @@ int mod_ids_number(const char *mod, int kind, const char *name, uint32_t *out);
 // one only when there is none yet (the mod state's first start, which may come from a flag call under its lock: once
 // per run, a few milliseconds); a later change is picked up by the caller's next refresh.
 void mod_ids_refresh(void);
-// The romfs_mods generation the hand-out is for (0 before the first): the mod state reloads its manifests when the
-// numbers it read were for another one.
+// Which hand-out the numbers are from (0 before the first; another value after each one: the enabled mods changed, or
+// rows waiting for their table's end got numbers): the mod state reloads its manifests when the numbers it read were
+// from another one.
 uint32_t mod_ids_generation(void);
+
+// Rows a mod.json names without an "id" (docs/mod-ids.md, "Names in place of numbers") are numbered from where their
+// table ends: past the game's rows and past every row an enabled mod adds there without declaring rows of that table
+// (an older mod without a mod.json: its rows keep their ids). Only the data table merge sees those copies, so each such
+// row waits for it: the tables of rows of the mod in folder mod (NULL: of every enabled mod) still waiting, up to cap
+// into tables; how many.
+int mod_ids_rows_waiting(const char *mod, uint32_t *tables, int cap);
+// 1 when the mod.json of the mod in folder mod declares a row of table (its copy of that table doesn't count for the
+// table's end: its rows are numbered).
+int mod_ids_declares_rows(const char *mod, uint32_t table);
+// Where tables[i] ends now (ends[i]; 0 skipped: not in the file merged): the rows waiting for it are handed out from
+// there (a larger end found later only moves the start for rows still waiting). Hands out again when an end is new.
+// gen: romfs_mods_generation() the ends were found for; they are dropped when the mods have changed since.
+// MOD_IDS_END_UNKNOWN: no file says where the table ends (no mod has a JSON table of it, or the file could not be
+// read): its rows get no number, with a line.
+#define MOD_IDS_END_UNKNOWN UINT32_MAX
+void mod_ids_rows_end(const uint32_t *tables, const uint32_t *ends, int n, uint32_t gen);
 
 // Everything the mod in folder mod (its id in romfs-enabled.txt) was given, as the data table merge takes it: one
 // malloc'd block (free it), NULL when none (*n = 0).
@@ -90,9 +131,21 @@ typedef struct {
     char mod[64];              // the mod's id (mod.json's, ModManifest.id)
     char name[MOD_ID_NAME];    // the region's name
     char spot[MOD_ID_SPOT];    // its "after"/"before" value ("" none)
+    char set[MOD_ID_NAME];     // the region set it names ("" none)
+    uint32_t set_number;       // that set's number (0: none, or it got none)
     int before;
 } ModIdRegion;
 int mod_ids_regions(ModIdRegion *out, int cap);
+// The region sets are the ones the game started with: its tables in memory hold their numbers, and a mod turned on or
+// off meanwhile can change the hand-out. Keeps them, once: the loader calls it when the game reads its first data
+// table, and later calls do nothing.
+void mod_ids_sets_start(void);
+// The regions that name a set, as kept (mod_ids_regions' order and fields). Keeps them when nothing has yet.
+int mod_ids_region_sets(ModIdRegion *out, int cap);
+// Whose region set number is, as kept (before that, as handed out): 1 with the enabled mod's folder (its name in
+// romfs-enabled.txt) and the set's name, whose files are that mod's romfs/gimmick/@<name>/; 0 when number was handed
+// out to no set.
+int mod_ids_set_of(uint32_t number, char *folder, size_t fcap, char *name, size_t ncap);
 // The folder (its name in romfs-enabled.txt) of the enabled mod whose mod.json id is mod, into out: 1, or 0 and "" when
 // no enabled mod.json has that id (or the folder doesn't fit cap).
 int mod_ids_folder(const char *mod, char *out, size_t cap);
@@ -115,9 +168,11 @@ typedef void (*ModIdLog)(void *ctx, int kind, const char *line);
 // The hand-out: mods[0..n) highest priority first with their declarations; recs (the file's records, *nrecs of them,
 // room for cap) updated in place: a name with a record keeps its number while no one else holds it, the rest get their
 // own number when free, else the first free one of their kind; when a kind runs out, the oldest records of mods that
-// are off give theirs back. numbers[i][d] gets the number of mods[i].decls[d] (UINT32_MAX: none). 0 when out of room.
-int mod_ids_assign(const ModManifest *mods, int n, ModIdRecord *recs, int *nrecs, int cap, uint32_t **numbers,
-                   ModIdLog log, void *ctx);
+// are off give theirs back. sets[0..nsets): the region set numbers mods picked themselves, which no name gets (one
+// recorded with such a number gets another). numbers[i][d] gets the number of mods[i].decls[d]
+// (UINT32_MAX: none). 0 when out of room.
+int mod_ids_assign(const ModManifest *mods, int n, const uint32_t *sets, int nsets, ModIdRecord *recs, int *nrecs,
+                   int cap, uint32_t **numbers, ModIdLog log, void *ctx);
 // The records file: one line per record ("<kind> <table hex or -> <number> <mod> <name>"), # comments.
 // *bad: the lines that are not comments and don't read as a record.
 int mod_ids_parse(const char *text, size_t len, ModIdRecord *recs, int cap, int *bad);

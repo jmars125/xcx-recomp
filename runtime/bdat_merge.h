@@ -15,12 +15,12 @@ typedef struct {
 // files use (if any) and the one it was given. The merge puts the given numbers in before anything is compared:
 // '@kind:name' in a JSON table's integer cells and "table" name, the local number in the cells known to hold one of
 // that kind, and a region's FLD_FieldNameList row or a new row at the row id it was given.
-enum { BDAT_ID_REGION, BDAT_ID_FLAG, BDAT_ID_REWARD, BDAT_ID_ROW, BDAT_ID_SITE, BDAT_ID_KINDS };
+enum { BDAT_ID_REGION, BDAT_ID_FLAG, BDAT_ID_REWARD, BDAT_ID_ROW, BDAT_ID_SITE, BDAT_ID_SET, BDAT_ID_KINDS };
 #define BDAT_FIELD_NAMES 0x97991FA4u   // FLD_FieldNameList: a region's row is its id
 #define BDAT_VEIN 0xF63C8049u          // FnetVeinList: a FrontierNav site's row is its number
 // A kind's name, as mod.json, '@kind:name' cells, the records file and the lines say it ("?" for no kind).
 static inline const char *bdat_id_kind_name(int kind) {
-    static const char *const names[] = {"region", "flag", "reward", "row", "site"};
+    static const char *const names[] = {"region", "flag", "reward", "row", "site", "set"};
     _Static_assert(sizeof names / sizeof names[0] == BDAT_ID_KINDS, "a name for every BDAT_ID_ kind");
     return kind >= 0 && kind < BDAT_ID_KINDS ? names[kind] : "?";
 }
@@ -47,6 +47,13 @@ typedef struct {
 // A name as the game's tables and bdat-toolset write it: "<8 hex digits>" is the hash itself, anything else its
 // murmur3 (seed 0).
 uint32_t bdat_merge_name_hash(const char *s, size_t n);
+
+// Where tables' rows end, for the rows a mod.json names without a number (runtime/mod_ids.c, docs/mod-ids.md): for
+// each tables[t], the row id past the last row of the game's copy (base) and of every mods[k] copy that
+// counts[k * nt + t] marks, each copy as the merge makes it (its JSON tables in its full copy, or in the game's), into
+// ends[t]; 0 when the game's copy has no such table. 0 when the game's copy can't be read.
+int bdat_merge_row_ends(const BdatInput *base, const BdatInput *mods, int n, const uint32_t *tables, int nt,
+                        const uint8_t *counts, uint32_t *ends);
 
 // For tests/bdat_merge_check.c: mod's entries of an ids file ({mod: [{kind, name, local, number, table, refs}]}, as
 // the check command line takes it) as one malloc'd block (free it); NULL when it has none or can't be read.
@@ -182,6 +189,14 @@ int bdat_merge_serve(const char *mount, const char *key, const BdatModFiles *mod
 // files this run serves are kept. What it said goes to the next-start lines and tags (bdat_merge_next_status,
 // bdat_merge_next_mod_tag), which bdat_merge_next_clear empties. 1 when a file was made or found.
 int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *mods, int n);
+// Rows a mod.json names without a number wait for where their tables end (runtime/mod_ids.h): for data table key,
+// where each waiting table it holds ends now, from the game's copy and mods' copies (as bdat_merge_serve reads them):
+// each table into tables[0..*nt) (up to cap) with the larger of its end there and in ends_out. runtime/romfs_mods.c
+// calls it for every file that holds such a table before the first merge (one file's cells name rows of another, a
+// place name's text; a text table has a copy per language), then tells the hand-out (mod_ids_rows_end) once.
+// 0 when it can't be done.
+int bdat_merge_settle_rows(const char *mount, const char *key, const BdatModFiles *mods, int n, uint32_t *tables,
+                           uint32_t *ends_out, int *nt, int cap);
 // The same for a zone's placement file (gimmick/<zone>/arrangement_*.gimk): each mod's JSON records put on its whole
 // copy or the game's (bdat_gimk_apply), then the copies combined (bdat_gimk_combine). Kept in <profile>/bdat-merge/
 // like a merged table. 0 when it can't be made: the caller serves the top mod's whole copy, or the game reads its own.

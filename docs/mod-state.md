@@ -26,7 +26,7 @@ still there when they are turned on again.
   {
     "id": "ashen-shoal",
     "version": "1",
-    "regions": [ { "name": "ashen-shoal", "id": 24 }, { "name": "ashen-reef", "id": 25 } ],
+    "regions": [ { "name": "ashen-shoal", "id": 24, "set": "ashen" }, { "name": "ashen-reef", "id": 25 } ],
     "flags":   [ { "name": "discovered/ashen-reef", "type": 1, "id": 49153 } ],
     "rewards": [ { "name": "ashen-reef/5", "index": 32788 } ]
   }
@@ -34,13 +34,17 @@ still there when they are turned on again.
 
   The recomp gives every region, flag and reward a number of its own ([mod-ids.md](mod-ids.md)): `id` and `index` are
   the numbers the mod's files use (optional for flags and rewards that the mod's JSON tables name as `@flag:` and
-  `@reward:`), and another mod that picked the same ones doesn't take them. The state is stored by mod id and name,
+  `@reward:`), and another mod that picked the same ones doesn't take them. Regions, sites and rows need no `id`
+  either: their rows in the mod's tables say `"$name"` ([mod-ids.md](mod-ids.md), "Names in place of numbers"). A
+  Collectopedia row named without an `id` gets its number before the first data table is merged; its marks are kept
+  by name from then on. The state is stored by mod id and name,
   not by number, so a later version of the mod may renumber its flags and rewards and keep the player's progress, as
   long as the names stay. `mod.json` may also name new rows and FrontierNav sites (`rows`, `sites`, [mod-ids.md](mod-ids.md)); `regions` may still
   be a list of bare numbers, as older files have it. `id` defaults to the folder's name; like folder
   ids it is lower case letters, digits, `.`, `_` and `-`, at most 63 bytes. Names are at most 95 bytes, with no
   quote, backslash or control character (UTF-8 is fine). `regions` lists the map regions that are the mod's own land
-  (see "Leaving a mod's land"), up to 16, by the numbers they were given. `type` is the game's flag type (the first argument of its flag test). A
+  (see "Leaving a mod's land"), up to 16, by the numbers they were given; a region's `set` names the region set its
+  field objects are in ([regions.md](regions.md), "Region sets"), of which the mod state keeps nothing. `type` is the game's flag type (the first argument of its flag test). A
   mod.json that breaks a rule, or isn't JSON (nested at most 32 deep), is left out with a log line; its saved state is
   kept.
 - A number another mod uses is handed out anew ([mod-ids.md](mod-ids.md)) and the mod's tables are rewritten to match;

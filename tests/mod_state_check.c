@@ -157,6 +157,13 @@ int romfs_mods_enabled(char (*ids)[65], int cap) {
     free(t);
     return n;
 }
+static uint32_t set_folders[8];   // "setfolder": the set numbers the mods' files use
+static int nset_folders;
+int romfs_mods_set_folders(uint32_t *out, int cap) {
+    int n = nset_folders < cap ? nset_folders : cap;
+    memcpy(out, set_folders, (size_t)n * sizeof *out);
+    return n;
+}
 uint32_t romfs_mods_generation(void) {
     char *t = list_text();
     uint32_t h = 2166136261u;
@@ -337,6 +344,45 @@ int main(int argc, char **argv) {
             for (int i = 0; i < n; i++)
                 printf("place %u %s %s %s %s\n", r[i].number, r[i].mod, r[i].name,
                        r[i].spot[0] ? (r[i].before ? "before" : "after") : "-", r[i].spot[0] ? r[i].spot : "-");
+        } else if (!strcmp(cmd, "enable")) {   // the Mods tab: these mods on, highest first, and no others
+            char path[1100];
+            snprintf(path, sizeof path, "%s/romfs-enabled.txt", getenv("XCX_MOD_DIR"));
+            FILE *f = fopen(path, "wb");
+            for (char *save = NULL, *m = strtok_r(line + 6, " \r\n", &save); m; m = strtok_r(NULL, " \r\n", &save))
+                fprintf(f, "%s\n", m);
+            fclose(f);
+        } else if (!strcmp(cmd, "start")) {   // the game reads its first data table
+            mod_ids_sets_start();
+        } else if (!strcmp(cmd, "keptsets")) {   // the regions' sets as the game started with them, and their owners
+            ModIdRegion r[64];
+            int n = mod_ids_region_sets(r, 64);
+            for (int i = 0; i < n; i++) {
+                char f[65], name[MOD_ID_NAME];
+                int ok = mod_ids_set_of(r[i].set_number, f, sizeof f, name, sizeof name);
+                printf("kept %u %s %u %s/%s\n", r[i].number, r[i].set, r[i].set_number, ok ? f : "-", ok ? name : "-");
+            }
+        } else if (!strcmp(cmd, "sets")) {   // the regions' sets (mod_ids_regions), each as its number's owner has it
+            ModIdRegion r[64];
+            int n = mod_ids_regions(r, 64);
+            for (int i = 0; i < n; i++) {
+                char f[65] = "-", name[MOD_ID_NAME] = "-";
+                if (!mod_ids_set_of(r[i].set_number, f, sizeof f, name, sizeof name)) strcpy(f, "-"), strcpy(name, "-");
+                printf("set %s/%s %s %u %s/%s\n", r[i].mod, r[i].name, r[i].set[0] ? r[i].set : "-", r[i].set_number, f,
+                       name);
+            }
+        } else if (!strcmp(cmd, "setfolder") && sscanf(line, "%*s %lu", &u1) == 1) {   // a mod's gimmick/<number>/
+            if (nset_folders < 8) set_folders[nset_folders++] = (uint32_t)u1;
+        } else if (!strcmp(cmd, "waiting") && sscanf(line, "%*s %127s", a) == 1) {   // mod_ids_rows_waiting
+            uint32_t t[64];
+            int n = mod_ids_rows_waiting(a, t, 64);
+            printf("waiting %s", a);
+            for (int i = 0; i < n; i++) printf(" %08X", t[i]);
+            printf("\n");
+        } else if (!strcmp(cmd, "rowend") && sscanf(line, "%*s %lx %lu", &u1, &u2) == 2) {   // mod_ids_rows_end
+            uint32_t t = (uint32_t)u1, e = (uint32_t)u2;
+            mod_ids_rows_end(&t, &e, 1, romfs_mods_generation());
+        } else if (!strcmp(cmd, "declares") && sscanf(line, "%*s %127s %lx", a, &u1) == 2) {   // mod_ids_declares_rows
+            printf("declares %s %d\n", a, mod_ids_declares_rows(a, (uint32_t)u1));
         } else if (!strcmp(cmd, "folder") && sscanf(line, "%*s %127s", a) == 1) {   // mod_ids_folder
             char f[65];
             int ok = mod_ids_folder(a, f, sizeof f);

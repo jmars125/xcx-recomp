@@ -411,16 +411,31 @@ static uint32_t bdat_cell(uint64_t t, uint32_t r, uint32_t col) {
     return s == 1 ? LD8(p) : s == 2 ? LD16(p) : LD32(p);
 }
 
-// The mod regions' sets (runtime/region_sets.c): FLD_RegionSet<id>, one row, the set's number in column 1 (an integer).
+// The mod regions' sets (runtime/region_sets.c): the one the region's mod.json entry names ("set", a number handed out),
+// else FLD_RegionSet<id>, one row, the set's number in column 1 (an integer).
 static void sets_setup(Cpu *c) {
+    static ModIdRegion mr[ROMFS_MODS_MAX * MOD_MANIFEST_REGIONS];
+    int nm = mod_ids_region_sets(mr, ROMFS_MODS_MAX * MOD_MANIFEST_REGIONS);
     for (uint32_t id = 1; id < 256; id++) {
-        if (id < REGION_SLOTS ? !(own_regions >> id & 1) : !far_vslot[id]) continue;
+        const ModIdRegion *r = NULL;   // the highest mod's entry for it
+        for (int i = 0; i < nm && !r; i++)
+            if (mr[i].number == id && mr[i].set[0]) r = &mr[i];
+        if (id < REGION_SLOTS ? !(own_regions >> id & 1) : !far_vslot[id]) {   // no mod region here
+            if (r) rt_log("regions: set \"%s\" is not used: %u is no region of a mod's with a SEG_TerminalZone%u table",
+                          r->set, id, id);
+            continue;
+        }
+        if (r) {
+            if (r->set_number) region_set_add(id, r->set_number, r->set);
+            else rt_log("regions: region %u's set \"%s\" was given no number: not used", id, r->set);
+            continue;
+        }
         char name[40];
         snprintf(name, sizeof name, "FLD_RegionSet%u", id);
         uint64_t t = rt_call(c, TABLE_BY_HASH, 1, (uint64_t)name_hash(name));
         if (!t) continue;
         uint32_t type = LD32(t + 8) > 1 && LD32(t + 12) ? LD8(t + LD32(t + 24) + 3) : 0;
-        if (type >= 1 && type <= 6) region_set_add(id, bdat_cell(t, 0, 1));
+        if (type >= 1 && type <= 6) region_set_add(id, bdat_cell(t, 0, 1), NULL);
         else rt_log("regions: %s has no row or no integer in column 1: not used", name);
     }
     region_sets_publish();

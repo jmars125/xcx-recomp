@@ -49,7 +49,7 @@ and the rows it adds to tables that other tables point at by row id.
   "id": "ashen-shoal",
   "version": "1",
   "regions": [
-    {"name": "ashen-shoal", "id": 24, "after": "primordia"}
+    {"name": "ashen-shoal", "id": 24, "after": "primordia", "set": "ashen"}
   ],
   "flags": [
     {"name": "discovered/ashen-shoal", "type": 1},
@@ -331,49 +331,63 @@ the game's grid and needs none.
 ## 6. Collection points
 
 Field objects (collection points, treasure boxes, sounds, locations) load per region. A far region gets them from a
-**region set** of its own ([regions.md](regions.md), "Region sets"): a one-row table naming the set's number, and the
-set's files in `romfs/gimmick/<number>/`. The number is your own pick, 20000 to 59999, one no other mod uses (it is not
-handed out).
+**region set** of its own ([regions.md](regions.md), "Region sets"). Its entry in `mod.json` names the set (step 1:
+`"set": "ashen"`), and the set's files are in `romfs/gimmick/@ashen/`. The recomp gives the set a number no other mod has
+and serves the files under it; another mod may call its set `ashen` too.
 
-The table is `FLD_RegionSet-ashen-shoal.json`:
+Ashen Shoal's set holds five collection points. The game has no file for a set, so the mod ships only its records, as
+JSON in a folder named after the file, `romfs/gimmick/@ashen/arrangement_itempopdata/points.json`. The recomp puts them
+on an empty file of that kind ([placement-files.md](placement-files.md), "An empty base"):
 
 ```json
 {
-  "table": "FLD_RegionSet@region:ashen-shoal",
-  "schema": [
-    {"name": "ID", "type": 9},
-    {"name": "Set", "type": 2}
-  ],
-  "rows": [
-    {"$id": 1, "ID": "ashen_shoal_set", "Set": 20240}
+  "records": [
+    {"label": "LI_A001", "zone": 1501, "x": -6330, "y": 9.5, "z": 7832, "size": [1, 0.1, 0], "kind": 1, "type": 4},
+    {"label": "LI_A002", "zone": 1501, "x": -6298, "y": 51.2, "z": 7952, "size": [1, 0.1, 0], "kind": 1, "type": 4},
+    {"label": "LI_A003", "zone": 1501, "x": -6242, "y": 38.1, "z": 7880, "size": [1, 0.1, 0], "kind": 1, "type": 4},
+    {"label": "LI_A004", "zone": 1501, "x": -6290, "y": 40.6, "z": 7896, "size": [1, 0.1, 0], "kind": 1, "type": 4},
+    {"label": "LI_A005", "zone": 1501, "x": -6346, "y": 2.6, "z": 7816, "size": [1, 0.1, 0], "kind": 1, "type": 4}
   ]
 }
 ```
 
-Ashen Shoal's set holds five collection points, `romfs/gimmick/20240/arrangement_itempopdata.gimk`, written whole by the
-mod's own script (448 bytes). The file, all little-endian:
+An empty file has no record to copy, so each record gives everything: its place, its three sizes (the first is the
+radius its item appears in, here 1 m), and the `kind` and `type` of a collection point (1 and 4). A record without one
+of them is refused, and with it every record the mod has for that file, with the reason in the log and the Mods tab.
 
-- a 16-byte header: `SPT `, then the u32s 1, 2 and 0;
-- the records: a 16-byte section header (`GIMK`, a u16 1, a u16 record count, a u32 16 + the records' size, a u32 0),
-  then 56 bytes per record: two u32 0s, x, y, z, three rotations (floats, radians), three sizes (floats; the first is
-  the radius the item appears in), the u32s type 4 and kind 1, and the u32 number of its label;
-- the labels: the same section header with `GMIP` and the label count, then 20 bytes per label, a 16-byte name and the
-  u32 zone. Label 0 is empty, so a file of five records has six labels.
+What a point gives is the row of an item list with its label's name: here `LI_A001` to `LI_A005`, rows of Primordia's
+list, `Litemlist1501`, which `zone` names.
 
-Each of Ashen Shoal's records is a point on the island with a radius of 1 m and a label of its own; a label's name and
-zone must be the key of a row of that zone's item lists, `FLD_Litemlist<zone>`, which says what the point gives (here
-`LI_A001` to `LI_A005`, rows of Primordia's list, zone 1501).
+For items of its own choice a mod leaves `zone` out, gives its points labels of its own, and adds a list for the set: a
+new table in `romfs/bdat/common/` (`Litemlist-ashen.json`, say). Like the hexagon table of step 3 it is whole, with no
+`"patch"`: the `schema` is the columns of `Litemlist1501` in their order, and `rows` has a row per label, every column
+in each, their `$id`s counting up from 1. The easiest start is a row of `Litemlist1501` with the label and the items
+changed (shortened here to the columns a mod changes):
 
-**Placement records as JSON** are the other way to place things: a mod writes only its records, as JSON,
-for a placement file the game has, and the recomp combines them with the game's copy and every other mod's (two mods
-adding collection points to Primordia both keep theirs), including enemy spawn groups in a continent's spawn file. A
-region set's own folder has no game copy to combine onto, so its files still ship whole.
+```json
+{
+  "table": "Litemlist@set:ashen",
+  "schema": [ {"name": "<DBEA0DF4>", "type": 9}, {"name": "<DBAF43F0>", "type": 7} ],
+  "rows": [
+    {"$id": 1, "<DBEA0DF4>": "shoal_pt1", "<DBAF43F0>": "shoal_pt1", "<44F6C2ED>": 27, "<85B80623>": 11, "<225DAE4E>": 25},
+    {"$id": 2, "<DBEA0DF4>": "shoal_pt2", "<DBAF43F0>": "shoal_pt2", "<44F6C2ED>": 27, "<85B80623>": 12, "<225DAE4E>": 25}
+  ]
+}
+```
+
+The first two columns both hold the label. Then come eight choices of three columns each, of which a pickup gives one:
+what kind of item (27: a collectible), its row in that kind's table (`ITM_CollectList`) and its weight (the game's add
+up to 100).
+
+The same JSON adds records to a placement file the game has: the recomp combines them with the game's copy and every
+other mod's (two mods adding collection points to Primordia both keep theirs), including enemy spawn groups in a
+continent's spawn file.
 
 **Collectibles of its own** get a Collectopedia page for the region, after the five continents
 ([regions.md](regions.md), "Collectopedia"): rows of `ITM_CollectList` with `"<8C44DF98>": "@region:ashen-shoal"` (its
 `zoneID`), at least one and at most 8 in each of the ten categories, their lucky panel, row and region rewards as
 `collepediareward` rows with the same `zoneID`, each row named in `mod.json`'s `rows` ([mod-state.md](mod-state.md),
-"Collectibles"). A collection point gives one when its `FLD_Litemlist` item names it as `"@row:<name>"`. Pictures
+"Collectibles"). A collection point gives one when its `Litemlist` row names it as `"@row:<name>"`. Pictures
 (a banner for the page, one per collectible) are DDS files beside the RomFS folder ([collectopedia-pictures.md](collectopedia-pictures.md)).
 
 ## 7. Enemy Index
@@ -420,11 +434,10 @@ mods/
     minimap/                 6_34.dds 6_35.dds 7_34.dds 7_35.dds
     romfs/
       bdat/common/           BTL_EnBookZone.json FLD_FieldNameList.json FLD_NameCondition.json
-                             FLD_RegionSet-ashen-shoal.json FLD_WeatherRefer.json FLD_ZoneEnvSe.json
-                             MNU_MapZoneInfo.json MNU_ZoneNameConvert.json SEG_ExploreReward.json
-                             SEG_TerminalZone-ashen-shoal.json
+                             FLD_WeatherRefer.json FLD_ZoneEnvSe.json MNU_MapZoneInfo.json
+                             MNU_ZoneNameConvert.json SEG_ExploreReward.json SEG_TerminalZone-ashen-shoal.json
       bdat/us/common_ms/     F05B0D47.json
-      gimmick/20240/         arrangement_itempopdata.gimk
+      gimmick/@ashen/        arrangement_itempopdata/points.json
       map/ma9990.pieces/     pieces.txt and the files it names
       zone/zone0001/         ashen.json
 ```
@@ -469,7 +482,5 @@ What a region mod can't do yet without the game's own content:
 - **Enemies of its own.** A region set holds no enemies, and an enemy keeps the region its enemy row names: an enemy
   that shows under the region's Enemy Index checkbox needs an enemy row of the mod's own, whose columns this guide
   doesn't cover.
-- **Placement records by JSON in a region set** (they combine only with placement files the game has); the set's
-  files are written whole.
 - **Columns by plain name.** Many columns are known only by their hashes; the cells this guide sets are described in its
   words, and other columns are left as the game or a row of the game's has them.

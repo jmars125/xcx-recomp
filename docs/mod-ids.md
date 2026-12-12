@@ -3,14 +3,15 @@
 A content mod adds things the game finds by number: a map region (its id is a row of `FLD_FieldNameList` and a byte
 of the world raster), a mod flag ([mod-state.md](mod-state.md)), a survey reward's claimed index, a FrontierNav site's
 number, a new row of a table other tables point at by row id (a place name's text, a name condition, a landing spot,
-a location, a probe list row). An author picks such numbers
-by hand from the free ones, and two authors who never heard of each other pick the same ones. The data table merge
+a location, a probe list row), a region's set of field objects (a folder's number). An author picks such numbers by hand
+from the free ones, and two authors who never heard of each other pick the same ones. The data table merge
 ([bdat-merge.md](bdat-merge.md)) would then take their rows for the same rows and keep one: the second mod's region
 loses its name, its rewards or its flags, or both mods share them.
 
-So each mod names those things in its `mod.json`, with the number its own files use for each, and the recomp gives
-every name a number no other enabled mod has. Before the data tables are merged, each mod's numbers are moved to the
-ones it was given, wherever its tables hold them; the game only ever sees the given numbers.
+So each mod names those things in its `mod.json`, and the recomp gives every name a number no other enabled mod has.
+The mod's files use the names (`"@region:ashen-reef"` in a cell, `"$name"` on a row it adds), or numbers of the mod's
+own that are moved to the ones it was given wherever its tables hold them, before the data tables are merged; the game
+only ever sees the given numbers.
 
 ## For mod authors
 
@@ -19,21 +20,26 @@ ones it was given, wherever its tables hold them; the game only ever sees the gi
 ```json
 {
   "id": "ashen-shoal",
-  "regions": [ { "name": "ashen-shoal", "id": 24 }, { "name": "ashen-reef", "id": 25 } ],
+  "regions": [ { "name": "ashen-shoal", "set": "ashen" }, { "name": "ashen-reef", "set": "ashen" } ],
   "flags":   [ { "name": "discovered/ashen-reef", "type": 1 } ],
   "rewards": [ { "name": "ashen-reef/5" } ],
-  "rows":    [ { "table": "FLD_NameCondition", "name": "cond/ashen-reef", "id": 23 },
-               { "table": "<F05B0D47>", "name": "name/ashen-reef", "id": 617,
-                 "refs": ["FLD_FieldNameList.name", "MNU_ZoneNameConvert.name"] },
-               { "table": "<D12FB959>", "name": "loc/ashen-site", "id": 467 },
-               { "table": "SEG_ProbeList", "name": "probe/ashen-site", "id": 107 } ],
-  "sites":   [ { "name": "fn/ashen-site", "id": 110 } ]
+  "rows":    [ { "table": "FLD_NameCondition", "name": "cond/ashen-reef" },
+               { "table": "<F05B0D47>", "name": "name/ashen-reef" },
+               { "table": "<D12FB959>", "name": "loc/ashen-site" },
+               { "table": "SEG_ProbeList", "name": "probe/ashen-site" } ],
+  "sites":   [ { "name": "fn/ashen-site" } ]
 }
 ```
 
+No entry needs a number: the rows the mod's tables add for its regions, sites and rows say `"$name"` ("Names in place
+of numbers", below), and its cells say `"@kind:name"`. An entry may instead give `id` (`index` for a reward), the
+number the mod's own files use for it, which is then moved to the number given.
+
 - **Regions** (ids 24 to 255: past the game's 24 segment slots, ids 0 to 23, and within a byte of the world raster):
-  `id`, which a region must have, is the region id the mod's own files use: its `FLD_FieldNameList` row, its
-  region-named tables (`SEG_TerminalZone<id>` and the others below). Every author may write 24. A bare number
+  Without an `id`, the region's `FLD_FieldNameList` row says `"$name"`, its region-named tables are named
+  `"SEG_TerminalZone@region:<name>"` (and the others below), and its world raster cells come from paint files
+  ([region-paint.md](region-paint.md)). `id`, when given, is the region id the mod's own files use: its
+  `FLD_FieldNameList` row, its region-named tables (`SEG_TerminalZone<id>`). Every author may write 24. A bare number
   (`"regions": [24, 25]`, also accepted) is a region named after its number (`#24`). A region under 24 (a row of the
   game's region list a mod takes over, [regions.md](regions.md)) is the mod's land as it is: never handed out or moved.
   Ids 80, 90 and 100 are never handed out: the game's zone table (`gimmick/world_info.bin`) keys story versions of its
@@ -44,16 +50,25 @@ ones it was given, wherever its tables hold them; the game only ever sees the gi
   is used only through `@flag:` / `@reward:` cells (below). The hand-out gives flags from 0xC000 to 0xFDFF: 0xFE00 to
   0xFEFF are the mod regions' own discovery flags (0xFE00 + the region id, [regions.md](regions.md)).
 - **Sites** (110 to 143): a FrontierNav site's number is its row of `FnetVeinList`, which the game's FrontierNav keeps
-  144 of (its own sites are rows 0 to 109). `id`, which a site must have, is the row the mod's own copy adds the site
-  at (110 to 255: a site added after the game's rows, not one of the game's unused rows taken over; it is moved to
-  one of 110 to 143). Its location row,
+  144 of (its own sites are rows 0 to 109). Without an `id`, the `FnetVeinList` row the mod adds says `"$name"`.
+  `id`, when given, is the row the mod's own copy adds the site at (110 to 255: a site added after the game's rows,
+  not one of the game's unused rows taken over; it is moved to one of 110 to 143). Its location row,
   probe list row and hexagon are `rows` (below).
+- **Sets** (20000 to 32767): a region set's number, the folder the game opens its placement files in and the number
+  its item list is named by ([regions.md](regions.md), "Region sets"). There is no list of them: a region's `"set"`
+  names one, and regions of the mod that name the same one share it. A set has no number of the mod's own; its files
+  are in `romfs/gimmick/@<set>/`, and a table is named after it as `"Litemlist@set:<set>"`. Since the name is a
+  folder's too, it is lower case letters, digits, `.`, `_` and `-`, a letter first, no `.` last, at most 63 bytes; any
+  other value is left out with a line, and the region has no set. The range starts past the game's own folders (its
+  highest is 10000) and ends before the rewards and flags, so a set's number in a data table is never taken for one of
+  those.
 - A number outside its kind's range is left out with a line (moving it would rewrite the game's own values), and so is
   a second name with the same number in one mod (moving one of them would move every use of both).
 - **Rows**: a row the mod adds to a table that other tables point at by row id (not `FLD_FieldNameList` or
   `FnetVeinList`, whose rows are `regions` and `sites`). `table` is the table's name or
-  `<8 hex digits>` (its hash), `id` the row id it has in the mod's own copy (after the game's last row). `refs`
-  lists further `Table.column` pairs that hold this row's id. Some tables' pointers are known and need no `refs`:
+  `<8 hex digits>` (its hash). Without an `id`, the row says `"$name"` and other tables point at it with `"@row:"`
+  cells. `id`, when given, is the row id it has in the mod's own copy (after the game's last row), and `refs` lists
+  further `Table.column` pairs that hold that number, to be moved. Some tables' pointers are known and need no `refs`:
   `FLD_NameCondition` rows (from `FLD_FieldNameList.nameCondition`); location rows (`<D12FB959>`: a location's id is
   its row id; from its own id column, a site's location in `FnetVeinList`, map marks, hexagons' field location and
   Segments-tab markers in the hexagon and marker tables of every zone and mod region), whose row of the map's location menu (`<06FBB0CF>`) goes with it; and
@@ -62,13 +77,29 @@ ones it was given, wherever its tables hold them; the game only ever sees the gi
 - Names: as in [mod-state.md](mod-state.md) (at most 95 bytes, no quote, backslash or control character), and no
   space at either end. A name is the mod's own: two mods may both have a region called `isle`.
 
-In a JSON table ([bdat-merge.md](bdat-merge.md), "Tables as JSON", a table of only some rows included), an
-integer cell may hold **`"@kind:name"`**
-instead of a number (`"@region:ashen-reef"`, `"@flag:discovered/ashen-reef"`, `"@reward:ashen-reef/5"`,
-`"@row:name/ashen-reef"`, `"@site:fn/ashen-site"`): the number that name was given. A JSON table may also say which table it is with a
-**`"table"`** key, the name in which may end in a name of the same kind: `"table": "SEG_TerminalZone@region:ashen-reef"`
-is the table `SEG_TerminalZone26` when Ashen Reef was given 26. A table named that way that the game doesn't have is a
-new table of the mod ([bdat-merge.md](bdat-merge.md), "New tables"). A name the mod's `mod.json` doesn't declare leaves that table out, with a line.
+In a JSON table ([bdat-merge.md](bdat-merge.md), "Tables as JSON", a table of only some rows included), an integer
+cell may hold **`"@kind:name"`** instead of a number (`"@region:ashen-reef"`, `"@flag:discovered/ashen-reef"`,
+`"@reward:ashen-reef/5"`, `"@row:name/ashen-reef"`, `"@site:fn/ashen-site"`, `"@set:ashen"`): the number that name was
+given. A JSON table may also say which table it is with a **`"table"`** key, the name in which may end in a name of
+the same kind: `"table": "SEG_TerminalZone@region:ashen-reef"` is the table `SEG_TerminalZone26` when Ashen Reef was
+given 26. A table named that way that the game doesn't have is a new table of the mod ([bdat-merge.md](bdat-merge.md),
+"New tables"). A name the mod's `mod.json` doesn't declare leaves that table out, with a line.
+
+### Names in place of numbers
+
+In a JSON table of only some rows (`"patch": true`, [bdat-merge.md](bdat-merge.md), "Tables of only some rows"), a row
+with **`"$name": "<name>"`** is a row the mod adds: the region (in `FLD_FieldNameList`), the site (in
+`FnetVeinList`) or the row of that table its `mod.json` names without an `id`. The table says which kind. A location
+menu row (`<06FBB0CF>`) names the location row (`<D12FB959>`) it goes with. The row goes at the end of the mod's
+copy, as an added row does, and the merge puts it at the number its name was given. Such a row has no `$id` and a key
+of its own; a name no entry of that table declares (or that got no number), a name on two rows, or a row of a whole
+table (one without `"patch"`) leaves that table out with a line. A mod whose copy of a table adds rows, none of them
+by the name an entry gives, gets a line for that entry.
+
+```json
+{ "patch": true, "rows": [
+  { "$name": "cond/ashen-reef", "ID": "ashen_reef_cond", "<B5FBED01>": "@row:name/ashen-reef", "<3D6B02F6>": 1 } ] }
+```
 
 ## How numbers are given
 
@@ -83,6 +114,19 @@ new table of the mod ([bdat-merge.md](bdat-merge.md), "New tables"). A name the 
   it sits above it.
 - A row's number is looked for from the row id its mod's own copy uses, upward; a number among the game's own rows is
   refused by the merge, which moves nothing for it.
+- A row without an `id` is numbered from where its table ends: past the game's rows and past every row an enabled mod
+  adds to that table without declaring rows of it (a mod without a `mod.json`, such as one with a whole copy of the
+  file, whose rows keep their ids). Before the first data table is merged (at start-up, or for a merge made ahead),
+  the files those rows' tables belong to (the files of the mods' JSON tables of them, and for a text table the same
+  file in every language a mod has a copy of) are read for where each table ends; a table ends at the largest of
+  those, and every waiting row is handed out from there in Mod priority order; the log says where each table's rows
+  start. A table's cells may name a row of another file (a region's row names its place name's text), so all of them
+  are numbered before any is merged. That read costs one pass over those files (the game's copy and each mod's) on the
+  first data table open, and is not made when no row waits. From then on the number is recorded like any other:
+  a mod turned on later that adds more rows there doesn't move it (its own rows move instead, as the merge's caveat
+  says). The text tables of every language share the number.
+- A set never gets a number that an enabled mod uses for a set it numbered itself (a `gimmick/<number>/` folder in its
+  files), and one given such a number before that mod was turned on gets another, with a line.
 - A name a mod that is on no longer declares (renamed, or taken out) gives its number back.
 - The numbers are kept in `<profile>/mod-ids.txt`, one line per name: kind, table (rows), number, mod, name. When a
   kind runs out, or the file would pass 16384 records, the oldest names of mods that are off give theirs back. A line
@@ -148,8 +192,12 @@ exact, a local number only where the census knows the column.
 
 - Region ids are a byte: 24 to 255, less 80, 90 and 100, which the game's zone table keys story versions of its zones
   by (229 regions over all mods). The panels list as many as [regions.md](regions.md) says.
-- A region set's number (`FLD_RegionSet<id>`, the `gimmick/<number>/` folder, [regions.md](regions.md)) is not handed
-  out: it is the mod's own pick, and two mods that pick the same one share a set.
+- A region set a mod numbers itself (`FLD_RegionSet<id>`, a `gimmick/<number>/` folder, [regions.md](regions.md)) is
+  never moved, and two mods that pick the same number share a set. A set named by its region's `"set"` is the mod's
+  own. What the hand-out sees of a numbered one is its folder: a `Litemlist<number>` table of a mod's own with a number
+  from 20000 to 32767 and no such folder may meet the list of a set that was given the number, so name it
+  `Litemlist@set:<set>`.
+- A build from before sets by name ignores a region's `"set"`: the region is there, with no field objects of its own.
 - FrontierNav sites: 34 over all mods (110 to 143). The game's FrontierNav keeps its sites in a fixed list of 144; a
   site row past it is not loaded, and a network link to one stops the game at start-up.
 - Moving a local number is only as good as the census of where such numbers live; a mod that keeps a region id or a
@@ -173,7 +221,13 @@ exact, a local number only where the census knows the column.
   ([placement-files.md](placement-files.md)), the numbers in a whole copy kept as they are (a patch of a placement file
   that is not combined is used as it is, its numbers too); a spawn group written as JSON names a mod's enemy row as
   `"@row:<name>"`.
-- One `mod.json` declares at most 4096 names, and the enabled mods' rows at most 252 tables; past either, the
+- A row without an `id` gets no number, with a line, when no JSON table of the mods holds its table or its file could
+  not be read. Ends are kept for at most 256 tables at once, and at most 64 files are read for them; past either, the
+  rest get no number, with a line.
+- A build from before names in place of numbers drops the records of names without an `id` (it reads such a
+  `mod.json` entry as one it can't use). Back on this build they are handed out again, and a region or site may then
+  get another number than before.
+- One `mod.json` declares at most 4096 names, and the enabled mods' rows at most 251 tables; past either, the
   rest get no number, with a line. A row name is one name across tables (`@row:` names no table).
 - The records file is per profile (per game folder). A save copied to another computer with another records file may
   meet other numbers for mods that were set up there in another order.

@@ -50,7 +50,7 @@ reads rows by id in the data the game loaded, whatever put them there ([installe
   region can uncover hexagons of a neighboring far region this way.
 - **Missions** (optional): a mission counts for the region its point lies in on the region map, so missions on the
   region's cells count for it in the Map tab's Region Intel.
-- **Field objects** (optional): `FLD_RegionSet<id>` and the files it names, see "Region sets" below. Without it the
+- **Field objects** (optional): a region set and its files, see "Region sets" below. Without it the
   region loads no collection points, treasure boxes, sounds or locations of its own.
 - **Enemy Index** (optional): a `BTL_EnBookZone` row with the region's id as `ZoneID` gives the region a checkbox of its
   own in the filter's "Region Found" section; its enemies are those whose enemy row has that `ZoneID`. An enemy of the
@@ -67,30 +67,47 @@ files its row in `gimmick/world_info.bin` names, and a collection point appears 
 far region has no row there (80, 90 and 100 do, which is why they are not for mods). A mod region names a set instead,
 which the objects' loading and lookups use in place of any row of the game's, and a mod needs no copy of that file:
 
-- **`FLD_RegionSet<id>`**: one row with the set's number in column 1 (an integer, 20000 to 59999; pick one no other mod
-  uses). When the region's id is handed out ([mod-ids.md](mod-ids.md)), the table is renamed with it. Regions that
-  name the same number share the set, for example an island and the water around it: to the field objects they are one
-  region.
-- **The files**, in `gimmick/<number>/`, each optional: `arrangement_itempopdata.gimk` (collection points),
-  `arrangement_tboxpopdata.gimk` (treasure boxes), `arrangement_sepopdata.gimk` (sounds) and
-  `arrangement_locationdata.gimk` (locations). Their layout is the game's. They are looked for among the
-  enabled mods' loose files; the log says so when a set has none. Instead of a whole file a mod may give only its
-  records, as JSON in a folder named after the file (`gimmick/<number>/arrangement_itempopdata/<any>.json`,
-  [placement-files.md](placement-files.md)): they are put on an empty file of that kind, and several mods' records for
-  one set are combined, as are two mods' whole copies of one file. A collection point's record gives `zone`, the zone
-  of the item list its label is a row of (without it the label carries the set's number, which needs a
-  `FLD_Litemlist<number>` table of the mod's own):
+- **Its name**: the region's entry in `mod.json` names the set, and the recomp gives the set a number no other mod has
+  ([mod-ids.md](mod-ids.md)). Regions of a mod that name the same set share it, for example an island and the water
+  around it: to the field objects they are one region. Two mods may both call a set `ashen`; each has its own.
+
+```json
+"regions": [ { "name": "ashen-shoal", "set": "ashen" }, { "name": "ashen-reef", "set": "ashen" } ]
+```
+
+  The region needs its hexagon table (`SEG_TerminalZone<id>`, above): without one it is no region of the mod's to the
+  runtime, and the log says that its set is not used.
+
+- **The files**, in the mod's `romfs/gimmick/@<set>/` (`romfs/gimmick/@ashen/`), each optional:
+  `arrangement_itempopdata.gimk` (collection points), `arrangement_tboxpopdata.gimk` (treasure boxes),
+  `arrangement_sepopdata.gimk` (sounds) and `arrangement_locationdata.gimk` (locations). Their layout is the game's.
+  They are looked for among the enabled mods' loose files; the log says so when a set has none. Instead of a whole
+  file a mod may give only its records, as JSON in a folder named after the file
+  (`gimmick/@<set>/arrangement_itempopdata/<any>.json`, [placement-files.md](placement-files.md)): they are put on an
+  empty file of that kind:
 
 ```json
 {
   "records": [
-    { "label": "LI_A001", "zone": 1501, "x": -6310.0, "y": 2.5, "z": 7840.0, "size": [1, 0.1, 0], "kind": 1, "type": 4 }
+    { "label": "shoal_a", "x": -6310.0, "y": 2.5, "z": 7840.0, "size": [1, 0.1, 0], "kind": 1, "type": 4 },
+    { "label": "LI_A001", "zone": 1501, "x": -6298.0, "y": 51.2, "z": 7952.0, "size": [1, 0.1, 0], "kind": 1, "type": 4 }
   ]
 }
 ```
 
-A collection point's items come from the list its label names (`FLD_Litemlist<zone>`, with the zone beside the label),
-so they don't depend on the region.
+- **The item list**: what a collection point gives is its label's row of `Litemlist<zone>` in `bdat/common.bdat`, with
+  the zone beside the label, so it doesn't depend on the region. A record without `zone` has the set's own number there:
+  its list is a new table of the mod's, `"table": "Litemlist@set:ashen"`, with the columns of the game's lists
+  (`Litemlist1501`) and a row per label ([making-a-region-mod.md](making-a-region-mod.md), step 6, has one). A record
+  with `zone` uses a row of that zone's list (`1501`: Primordia's). The labels of a whole `arrangement_itempopdata.gimk`
+  hold a zone number as they are, and no number is moved in a placement file: such a file can use the game's lists, and
+  points with the set's own list are JSON records.
+
+A mod may also number its set itself, as mods did before sets had names: a table `FLD_RegionSet<id>`
+(`"table": "FLD_RegionSet@region:<name>"`) of one row with the number in column 1 (an integer, 20000 to 59999), and the
+files in `romfs/gimmick/<number>/`. Two mods that pick the same number share the set, and their records for it are
+combined. A region whose `mod.json` entry names a set uses that one, whatever its table says. A number with no mod's
+files in its folder may be given to another mod's named set; the table's region then has no set, and the log says why.
 
 ## Placing a region in the lists
 
@@ -291,9 +308,11 @@ game.
   with 5 KB more.
 - With mod regions: the panels and the Segments tab do the game's own work for each extra region. The segment manager
   is 0x2510 bytes bigger per far region, plus one slot it skips (the 25th would overlap its own fields).
-- Region sets: one more table lookup per mod region once a boot, 1620 bytes per set, and four checks for a mod's file
-  once a boot and whenever a set is about to be loaded. A collection point's update makes one or two short calls into
-  the runtime, with or without sets.
+- Region sets: one more table lookup per mod region once a boot (none for a set by name), 1620 bytes per set, and four
+  checks for a mod's file once a boot and whenever a set is about to be loaded. A check of a named set's file first asks
+  whose number it is, a look through the sets the game started with; no file outside `gimmick/20000/` to
+  `gimmick/32767/` asks. A collection point's update makes one or two short calls into the runtime, with or without
+  sets.
 - Minimap tiles: every RomFS open and archive lookup compares its path with the minimap's (a short lowercase copy and
   two compares). A minimap path also takes a lock; while the grid for the enabled mods isn't made yet it looks for a
   mod's copy of the grid first. With mod tiles, the first minimap lookup after start-up or a change of the mods lists
@@ -321,9 +340,10 @@ game.
   inside its region is gone once that continent's set has been replaced; put it in the region's set.
 - A mod region without a set (and without a row of the game's: 23 has an empty one) loads nothing and keeps the last
   two regions' objects loaded. Collection points among them don't appear there.
-- Which regions are mod regions is decided once a boot: a mod with regions switched on or off while the game runs takes
-  effect at the next start (as its data tables do). So is their order in the lists: a change of the Mods tab's
-  priority or of a `mod.json` takes effect at the next start.
+- Which regions are mod regions is decided once a boot: a mod with regions switched on or off while the game runs
+  takes effect at the next start (as its data tables do). Their sets, and whose each set's number is, stay as they
+  were too. So is their order in the lists: a change of the Mods tab's priority or of a `mod.json` takes effect at the
+  next start.
 - The minimap outlines a hexagon only while the player is in that hexagon's region (the region map decides, cell by
   cell), as for the game's regions; paint a region's cells to match its hexagons.
 - The Segments tab's region list holds 24 entries (the five continents and 19 mod regions): it lives inside the map

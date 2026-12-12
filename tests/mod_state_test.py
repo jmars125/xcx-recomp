@@ -156,6 +156,16 @@ class ModState(unittest.TestCase):
         out = self.run_script(*self.load(), f'get 1 {reg + 301}', f'get 1 {rew + 116}')
         self.assertEqual(self.answers(out, 'get'), [['1', '1'], ['1', '1']])
 
+    def test_a_collectible_named_without_an_id_is_kept_by_name_once_it_has_its_number(self):
+        # its number waits for the merge of ITM_CollectList (rowend); the mod state reads the manifests again then
+        self.mod('isle', {'id': 'isle', 'regions': [24], 'rows': [{'table': 'ITM_CollectList', 'name': 'melon'}]})
+        reg = 0x10000
+        out = self.run_script('waiting isle', f'get 1 {reg + 301}', 'present 40', 'rowend F18610CA 301', 'present 40',
+                              f'set 1 {reg + 301} 1', *self.save())
+        self.assertIn('waiting isle F18610CA', out)
+        self.assertNotIn('was given no number', '\n'.join(out))
+        self.assertEqual(self.state()['mods']['isle']['flags'], {'collect/melon': 1})
+
     def test_collectopedia_game_checks_ignore_mod_rows(self):
         # at the game's "every row of a category registered" and "every reward paid" checks a mod row reads as set
         set_id = 0x30000
@@ -661,6 +671,48 @@ class ModState(unittest.TestCase):
         self.assertIn(f'flag - {0xC000} named a', rec)        # isle's flags are FLAG and FLAG + 1 (0xC001, 0xC002)
         self.assertIn(f'reward - {0x8000} named r', rec)
 
+    def test_names_without_ids_get_numbers_and_rows_wait_for_where_their_table_ends(self):
+        # a region and a site get the first free numbers at once; a row waits until a merge says where its table ends
+        # (the game's rows and other mods' added rows), then the mods' rows follow it in priority order
+        cond = '7A058ADA'   # FLD_NameCondition
+        self.mod('named', {'id': 'named', 'regions': [{'name': 'cove'}], 'sites': [{'name': 'fn/cove'}],
+                           'rows': [{'table': 'FLD_NameCondition', 'name': 'cond'}]})
+        self.mod('other', {'id': 'other', 'rows': [{'table': 'FLD_NameCondition', 'name': 'cond'}]})
+        self.enable('isle', 'named', 'other')
+        out, rec = self.handed('waiting named', f'declares named {cond}', f'declares isle {cond}', f'rowend {cond} 22',
+                               'waiting named', 'waiting other')
+        self.assertEqual([x for x in out if x.startswith(('waiting', 'declares'))],
+                         [f'waiting named {cond}', 'declares named 1', 'declares isle 0', 'waiting named',
+                          'waiting other'])
+        self.assertIn('region - 25 named cove', rec)          # isle has 24
+        self.assertIn('site - 110 named fn/cove', rec)
+        self.assertIn(f'row {cond} 22 named cond', rec)
+        self.assertIn(f'row {cond} 23 other cond', rec)
+        self.assertNotIn('moves from', '\n'.join(out))
+        # the next start: recorded, so nothing waits, and a larger end found later moves nothing
+        self.mod('late', {'id': 'late', 'rows': [{'table': 'FLD_NameCondition', 'name': 'cond'}]})
+        self.enable('isle', 'named', 'other', 'late')
+        out, rec2 = self.handed('waiting named', 'waiting late', f'rowend {cond} 22')
+        self.assertEqual([x for x in out if x.startswith('waiting')], ['waiting named', f'waiting late {cond}'])
+        self.assertEqual(sorted(x for x in rec2 if 'late' not in x), sorted(rec))
+        self.assertIn(f'row {cond} 24 late cond', rec2)        # past the two taken
+        out, rec3 = self.handed(f'rowend {cond} 40')
+        self.assertEqual(sorted(rec3), sorted(rec2))
+
+    def test_a_row_whose_table_end_is_not_known_gets_no_number_with_a_line(self):
+        # no file said where the table ends (MOD_IDS_END_UNKNOWN): the row stops waiting and gets none, said once;
+        # an end found later still numbers it, and an unknown end never replaces a known one
+        cond = '7A058ADA'
+        self.mod('named', {'id': 'named', 'rows': [{'table': 'FLD_NameCondition', 'name': 'cond'}]})
+        self.enable('named')
+        out, rec = self.handed(f'rowend {cond} 4294967295', 'waiting named')
+        text = '\n'.join(out)
+        self.assertIn(f'mod ids: named: row "cond" gets no number (where table {cond} ends is not known', text)
+        self.assertIn('waiting named', out)
+        self.assertFalse([x for x in rec if x.startswith('row ')], rec)
+        out, rec = self.handed(f'rowend {cond} 4294967295', f'rowend {cond} 22', f'rowend {cond} 4294967295')
+        self.assertIn(f'row {cond} 22 named cond', rec)
+
     def test_region_ids_the_zone_table_keys_story_zones_by_are_not_handed_out(self):
         # 80, 90 and 100 key story versions of the game's zones in gimmick/world_info.bin: a region that names one
         # moves, and a record of one is dropped
@@ -681,6 +733,59 @@ class ModState(unittest.TestCase):
         out, rec2 = self.handed(f'get 1 {FLAG}')                         # the next start keeps the new numbers
         self.assertNotIn('moves from', '\n'.join(out))
         self.assertEqual(sorted(rec2), sorted(rec))
+
+    def test_region_sets_by_name(self):
+        # two mods with a set of one name get a number each, two regions of a mod that name one set share its number,
+        # and a game region a mod takes over may have one too
+        self.mod('north', {'id': 'north', 'regions': [{'name': 'isle', 'set': 'ashen'}, {'name': 'water', 'set': 'ashen'},
+                                                      {'name': 'bare'}, {'name': 'taken', 'id': 20, 'set': 'old'}]})
+        self.mod('south', {'id': 'south', 'regions': [{'name': 'isle', 'set': 'ashen'}]})
+        self.enable('north', 'south')
+        out, rec = self.handed('sets')
+        self.assertEqual([x for x in out if x.startswith('set ')],
+                         ['set north/isle ashen 20000 north/ashen', 'set north/water ashen 20000 north/ashen',
+                          'set north/bare - 0 -/-', 'set north/taken old 20001 north/old',
+                          'set south/isle ashen 20002 south/ashen'])
+        self.assertEqual(sorted(x for x in rec if x.startswith('set ')),
+                         ['set - 20000 north ashen', 'set - 20001 north old', 'set - 20002 south ashen'])
+        self.enable('south')                       # alone it keeps its number
+        out, _ = self.handed('sets')
+        self.assertIn('set south/isle ashen 20002 south/ashen', out)
+
+    def test_a_set_never_gets_a_number_a_mods_files_use(self):
+        # a mod whose files are in gimmick/20000/ (a set it numbered itself): no name gets 20000, and one recorded
+        # with it, from before that mod was on, gets another
+        self.mod('north', {'id': 'north', 'regions': [{'name': 'isle', 'set': 'ashen'}]})
+        self.enable('north')
+        out, rec = self.handed('sets')
+        self.assertIn('set - 20000 north ashen', rec)
+        out, rec = self.handed('setfolder 20000', 'setfolder 20001', 'sets')
+        self.assertIn('mod ids: north\'s set "ashen" gives up 20000', '\n'.join(out))
+        self.assertIn('set north/isle ashen 20002 north/ashen', out)
+        self.assertEqual([x for x in rec if x.startswith('set ')], ['set - 20002 north ashen'])
+
+    def test_a_set_keeps_its_number_and_owner_while_the_game_runs(self):
+        # mods turned on and off after the game read its tables: the sets it started with stay, whoever gets their
+        # numbers in the new hand-out, and a set that came later is the next start's
+        self.mod('north', {'id': 'north', 'regions': [{'name': 'isle', 'set': 'ashen'}, {'name': 'bare'}]})
+        self.mod('south', {'id': 'south', 'regions': [{'name': 'cove', 'set': 'ashen'}]})
+        self.enable('north')
+        out, rec = self.handed('start', 'setfolder 20000', 'enable south north', 'sets', 'keptsets', 'enable south',
+                               'keptsets')
+        self.assertIn('set south/cove ashen 20001 -/-', out)
+        self.assertIn('set north/isle ashen 20002 -/-', out)
+        kept = [x for x in out if x.startswith('kept ')]
+        self.assertEqual(kept, ['kept 24 ashen 20000 north/ashen'] * 2)
+        self.assertFalse([x for x in rec if ' 20000 ' in x and x.startswith('set ')])
+
+    def test_a_bad_set_name_is_left_out_and_the_region_kept(self):
+        for bad in ('Ashen', 'a/b', '', '@ashen', 'ashen.', 'ashen\0x', 20240, None, 'a' * 64):
+            self.mod('north', {'id': 'north', 'regions': [{'name': 'isle', 'set': bad}]})
+            self.enable('north')
+            out, rec = self.handed('sets')
+            self.assertIn('set north/isle - 0 -/-', out, bad)
+            self.assertIn('a region\'s "set" left out: not a set\'s name', '\n'.join(out), bad)
+            self.assertFalse([x for x in rec if x.startswith('set ')], bad)
 
     def test_a_damaged_records_file_is_kept_and_its_bad_lines_ignored(self):
         prof = Path(self.tmp.name) / 'profile'

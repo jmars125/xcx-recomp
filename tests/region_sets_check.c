@@ -17,6 +17,14 @@ int romfs_mod_file(const char *path, char *out, size_t cap) {
     return 0;
 }
 
+// The hand-out's side: 20400 was given to a mod's set.
+int mod_ids_set_of(uint32_t number, char *folder, size_t fcap, char *name, size_t ncap) {
+    if (number != 20400) return 0;
+    snprintf(folder, fcap, "north");
+    snprintf(name, ncap, "ashen");
+    return 1;
+}
+
 // The placement merge's side: the base maker the sets add, and the empty files they ask for (their magic).
 static BdatGimkBaseFn added;
 static int nadded;
@@ -63,19 +71,20 @@ int main(void) {
 
     // region 24 and its water, 25, share a set; 30 has one of its own; the game's zone numbers are refused
     have[0] = "gimmick/20024/arrangement_itempopdata.gimk";
-    region_set_add(24, 20024);
-    region_set_add(25, 20024);
-    region_set_add(30, 20030);   // no file: the log says so
+    region_set_add(24, 20024, NULL);
+    region_set_add(25, 20024, "isle");   // a set's name is only for the log
+    region_set_add(30, 20030, "cove");   // no file: the log says so
     CHECK(logged == 3 && region_set_of(25) == 25);   // nothing answers before the sets are published
     CHECK(!nadded && base_is("gimmick/20024/arrangement_itempopdata.gimk", "GMIP") == 0);
     region_sets_publish();
     int before = logged;
-    region_set_add(31, 1501);
-    region_set_add(32, 0);
-    region_set_add(33, 70000);
-    CHECK(logged == before + 3);
-    region_set_add(0, 20001);
-    region_set_add(256, 20001);
+    region_set_add(31, 1501, NULL);
+    region_set_add(32, 0, NULL);
+    region_set_add(33, 70000, NULL);
+    region_set_add(34, 20400, NULL);   // a table's number that a named set was given: not that set's region
+    CHECK(logged == before + 4 && region_set_of(34) == 34);
+    region_set_add(0, 20001, NULL);
+    region_set_add(256, 20001, NULL);
     CHECK(region_set_of(24) == 24 && region_set_of(25) == 24 && region_set_of(30) == 30);
     CHECK(region_set_of(31) == 31 && region_set_of(0) == 0 && region_set_of(256) == 256);
     cpu.x[0] = 25;

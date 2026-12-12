@@ -27,7 +27,7 @@ section (its own magic, the same 16-byte header) of fixed-size entries.
 | +52 | u32: the index of the record's label |
 
 Several records may share a label (the boxes of one location). The labels are what the data tables find: a location
-row's key is the hash of its label's name, a collection point's items are its label's row of `FLD_Litemlist<zone>`.
+row's key is the hash of its label's name, a collection point's items are its label's row of `Litemlist<zone>`.
 
 | File | Label entry |
 |---|---|
@@ -65,7 +65,7 @@ Records by label, for files whose labels are names (all but the enemy spawn file
   `type` and `zone` are whole numbers from 0; a label is 1 to 16 printable ASCII characters.
 
 `zone` is for a new label in the NPC and collection point files, whose 20-byte labels end in a zone: the zone whose
-list the label is a row of (`FLD_Litemlist<zone>` for a collection point's items). Without it a new label keeps the
+list the label is a row of (`Litemlist<zone>` for a collection point's items). Without it a new label keeps the
 zone of the entry it copies, or in a file with no labels gets the number of the file's folder. It is refused on a
 label the file has (its zone stays), in a file of 16-byte labels, and on a later record of a new label that gives
 another zone than the label has.
@@ -112,8 +112,9 @@ magic with no entries. Its entry size comes from the magic: 20 for 'GMNP' and 'G
 JSON records go on it as on any other file, but with nothing to copy a new record is the fields given on zeros, so it
 needs `x`, `y`, `z`, `size` as a list of three, `kind` and `type`; one without them is refused with the reason. A new
 label is its name on zeros; a 20-byte one then carries the zone, the number of the file's `gimmick/<zone>` folder, at
-+16, unless the record gives `zone`. A region set's folder is the set's number, not a zone, so its collection points
-give `zone`: the zone whose item list their labels are rows of. A spawn group in an enemy spawn file with no groups
++16, unless the record gives `zone`. In a region set that number is the set's: its collection points
+give `zone` (the zone whose item list their labels are rows of), or the mod adds a list of the set's own,
+`Litemlist@set:<set>` ([regions.md](regions.md), "Region sets"). A spawn group in an enemy spawn file with no groups
 starts as zeros; it needs `enemies` and `count` (`like` is not given), and its points need the same fields as a new
 record. Zeros are not enough for it to appear: word 30 at 0 is needed but its other words matter too, and a group of
 zeros never spawns. Give it the words a self-spawning field group has, for example those of an ordinary group of
@@ -191,5 +192,6 @@ moment, while the mod list itself is read).
   against that before they are put on, counting each object as one that might add a record and a label, so a file
   very near the limit may be refused although the result would fit.
 - What a new label does in the game also needs its data rows: an NPC's row in the zone's NPC table, a collection
-  point's row of `FLD_Litemlist<zone>`, a location's row. Those are tables of only some rows
-  ([bdat-merge.md](bdat-merge.md)).
+  point's row of `Litemlist<zone>`, a location's row. Those are tables of only some rows
+  ([bdat-merge.md](bdat-merge.md)), but for a region set's own item list, which is a new table
+  ([regions.md](regions.md), "Region sets").

@@ -96,6 +96,10 @@ def engines():
     return out
 
 
+# rows by name ("$name") and the ends command are the C engine's: the Python reference has neither
+needs_c = unittest.skipUnless(clang(), 'needs clang: rows by name are the C engine\'s')
+
+
 def json_of(t, cells=None, table=None):
     """t as bdat-toolset JSON; cells {(row, col): value} put in (names); table: a "table" name of its own."""
     rows = []
@@ -211,6 +215,22 @@ class ModIds(unittest.TestCase):
         self.assertIn(mm3(b'SEG_TerminalZone30'), t)
         self.assertEqual(t[mm3(b'SEG_TerminalZone30')].rows[0][1:], (30, 0xC123))
 
+    def test_tables_named_after_region_sets_of_one_name(self):
+        # two mods, each with the item list of a set it calls "ashen" (the game reads Litemlist<number>): two tables
+        item = Table(mm3(b'Litemlist1501'), [(0x1B, 9), (0x1C, 2)], [(0x99990002, 5)])
+        lists = {k: {'items': json_of(item, {(0, 1): v}, table='Litemlist@set:ashen')}
+                 for k, v in (('x', 7), ('y', '@set:ashen'))}
+        ids = {'x': [{'kind': 'set', 'name': 'ashen', 'number': 20000}],
+               'y': [{'kind': 'set', 'name': 'ashen', 'number': 20001}]}
+        mods = [(k, None, lists[k]) for k in 'xy']
+        t, notes = self.merge(game(), mods, ids)
+        self.assertEqual(t[mm3(b'Litemlist20000')].rows, [(0x99990002, 7)])
+        self.assertEqual(t[mm3(b'Litemlist20001')].rows, [(0x99990002, 20001)])
+        self.assertFalse([n for n in notes if 'left out' in n or 'caveat' in n], notes)
+        outs = [self.run_merge(c, game(), mods, ids, tag='set-' + e) for e, c in sorted(self.cmds.items())]
+        for o in outs[1:]:   # the C engine and the script, byte for byte
+            self.assertEqual(o, outs[0])
+
     def test_a_name_no_mod_json_declares_leaves_its_table_out(self):
         w = game()[2]
         w.rows.append((0x99990001, 24, 2))
@@ -230,6 +250,101 @@ class ModIds(unittest.TestCase):
         added = {r[0]: r[1:] for r in t[WEATHER].rows[19:]}
         self.assertEqual(added, {0x99990001: (24, 3), 0x99990002: (26, 3)})
         self.assertFalse([n for n in notes if 'left out' in n], notes)
+
+    # ---- rows added by name ("$name"; docs/mod-ids.md, "Names in place of numbers")
+
+    def name_only(self, tag, key):
+        """A region and its place name added by name only: the region's row and the name's row say "$name"."""
+        return {'%08X' % NAMES: json.dumps({'patch': True, 'rows': [
+                    {'$name': 'isle', '<00000011>': '<%08X>' % key, '<%08X>' % H_NAME: '@row:text/isle',
+                     '<%08X>' % H_COND: 21 + (key & 15), '<%08X>' % H_FLG: 0xC000 + (key & 15)}]}),
+                '%08X' % TEXT: json.dumps({'patch': True, 'rows': [
+                    {'$name': 'text/isle', '<00000019>': '<%08X>' % (key + 1), '<0000001A>': '%s isle' % tag}]})}
+
+    @needs_c
+    def test_rows_named_by_name_go_to_the_numbers_given(self):
+        # both mods add their region and its name as the row after the game's last; neither writes a number
+        ids = {'x': [{'kind': 'region', 'name': 'isle', 'number': 24},
+                     {'kind': 'row', 'name': 'text/isle', 'table': '<%08X>' % TEXT, 'number': 31}],
+               'y': [{'kind': 'region', 'name': 'isle', 'number': 25},
+                     {'kind': 'row', 'name': 'text/isle', 'table': '<%08X>' % TEXT, 'number': 32}]}
+        t, notes = self.merge(game(), [('x', None, self.name_only('x', 0x99990001)),
+                                       ('y', None, self.name_only('y', 0x99990003))], ids)
+        self.assertEqual([r[:2] for r in t[NAMES].rows[23:]], [(0x99990001, 31), (0x99990003, 32)])
+        self.assertEqual([r[1] for r in t[TEXT].rows[30:]], [b'x isle', b'y isle'])
+        self.assertFalse([n for n in notes if 'caveat' in n or 'left out' in n], notes)
+
+    @needs_c
+    def test_a_named_row_past_a_gap_is_put_at_its_number(self):
+        # x is off: y's numbers are past x's, and its rows land there with gap rows before them
+        ids = {'y': [{'kind': 'region', 'name': 'isle', 'number': 25},
+                     {'kind': 'row', 'name': 'text/isle', 'table': '<%08X>' % TEXT, 'number': 33}]}
+        t, notes = self.merge(game(), [('y', None, self.name_only('y', 0x99990003))], ids)
+        self.assertEqual(len(t[NAMES].rows), 25)
+        self.assertEqual(t[NAMES].rows[24][:2], (0x99990003, 33))
+        self.assertEqual(t[TEXT].rows[32][1], b'y isle')
+        self.assertEqual(len(t[TEXT].rows), 33)
+
+    @needs_c
+    def test_rows_by_name_that_break_a_rule_leave_their_table_out(self):
+        row = {'<00000019>': '<99990009>', '<0000001A>': 'odd'}
+        decl = [{'kind': 'row', 'name': 'text/isle', 'table': '<%08X>' % TEXT, 'number': 31}]
+        cases = [
+            ({'$name': 'nowhere'}, 'no row of this table its mod.json names without an id'),
+            ({'$name': 'text/isle', '$id': 5}, 'a row with $name is a new row (no $id)'),
+            ({'$name': 'text/isle', '<00000019>': '<%08X>' % game()[5].rows[3][0]}, 'its key is one of the table'),
+            ({'$name': 7}, '$name is not a name'),
+        ]
+        for extra, why in cases:
+            jsons = {'%08X' % TEXT: json.dumps({'patch': True, 'rows': [dict(row, **extra)]})}
+            t, notes = self.merge(game(), [('n', None, jsons)], {'n': decl})
+            self.has(notes, 'left out', 'is not used', why)
+            self.assertEqual(len(t[TEXT].rows), 30, extra)
+        # two rows with one name
+        jsons = {'%08X' % TEXT: json.dumps({'patch': True, 'rows': [dict(row, **{'$name': 'text/isle'}),
+                                                                    {'$name': 'text/isle', '<00000019>': '<9999000A>'}]})}
+        _, notes = self.merge(game(), [('n', None, jsons)], {'n': decl})
+        self.has(notes, 'left out', 'a second row with $name text/isle')
+        # a whole table: rows by name only in tables of only some rows
+        g = game()[5]
+        whole = json.loads(json_of(g))
+        whole['rows'][0]['$name'] = 'text/isle'
+        _, notes = self.merge(game(), [('n', None, {'%08X' % TEXT: json.dumps(whole)})], {'n': decl})
+        self.has(notes, 'left out', '$name is for tables of only some rows')
+        # rows added, none by the declared name: said
+        jsons = {'%08X' % TEXT: json.dumps({'patch': True, 'rows': [row]})}
+        _, notes = self.merge(game(), [('n', None, jsons)], {'n': decl})
+        self.has(notes, 'left out', 'its row "text/isle": no row of table %08X says "$name": "text/isle"' % TEXT)
+
+    @needs_c
+    def test_where_tables_end(self):
+        # the game's place names end at 31; an older mod's whole copy adds two, a JSON mod three
+        old = game()
+        old[5].rows += [(0x9600, b'old 0'), (0x9601, b'old 1')]
+        added = json.dumps({'patch': True, 'rows': [{'<00000019>': '<%08X>' % (0x9700 + i), '<0000001A>': 'j'}
+                                                   for i in range(3)]})
+        d = self.dir / 'ends'
+        d.mkdir(exist_ok=True)
+        (d / 'game.bdat').write_bytes(write_file(game()))
+        (d / 'old.bdat').write_bytes(write_file(old))
+        (d / 'j').mkdir(exist_ok=True)
+        (d / 'j' / ('%08X.json' % TEXT)).write_text(added)
+
+        def ends(*extra):
+            r = subprocess.run(self.cmds['c'] + ['ends', str(d / 'game.bdat'), '%08X,%08X,12345678' % (TEXT, COND),
+                                                  'old=%s' % (d / 'old.bdat'), 'j=%s' % (d / 'j' / ('%08X.json' % TEXT))]
+                               + list(extra), capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            return dict(x.split()[1:] for x in r.stdout.splitlines() if x.startswith('end '))
+        self.assertEqual(ends(), {'%08X' % TEXT: '34', '%08X' % COND: '22', '12345678': '0'})
+        self.assertEqual(ends('--declares=j:%08X' % TEXT)['%08X' % TEXT], '33')    # j's own rows are numbered
+        self.assertEqual(ends('--declares=j:%08X' % TEXT, '--declares=old:%08X' % TEXT)['%08X' % TEXT], '31')
+        # a copy with another base (or past every number a row can get) sets no end: as the merge, which takes no row of it
+        for base in (5, 0xFFFFFFF0):
+            odd = game()
+            odd[5].base = base
+            (d / 'old.bdat').write_bytes(write_file(odd))
+            self.assertEqual(ends('--declares=j:%08X' % TEXT)['%08X' % TEXT], '31', base)
 
     def test_a_name_no_mod_json_declares_in_a_table_of_only_some_rows(self):
         jsons = {'%08X' % WEATHER: json.dumps({'patch': True, 'rows': [
@@ -454,6 +569,57 @@ class ModIds(unittest.TestCase):
         ids = {'m': [{'kind': 'site', 'name': 'fn/0', 'local': 47, 'number': 110}]}
         _, notes = self.merge(self.site_game(), [('m', m, None)], ids)
         self.has(notes, 'left out: m', 'its site "fn/0" (row 47 of table F63C8049): not a row it adds there')
+
+    @needs_c
+    def test_a_site_and_its_location_by_name_get_their_own_numbers(self):
+        # the rows say "$name" and leave out the columns that hold their own number: the merge writes it there
+        k = '<%08X>'
+        def jsons(menu):
+            out = {'%08X' % VEIN: json.dumps({'patch': True, 'rows': [
+                       {'$name': 'fn/0', k % 0x21: k % 0xB000, k % V_LOC: '@row:loc/0', k % V_LINK0: 1}]}),
+                   '%08X' % LOCATIONS: json.dumps({'patch': True, 'rows': [
+                       {'$name': 'loc/0', k % 0x22: k % 0xB001, k % L_FLAG: 0xC000, k % L_SPOT: '@site:fn/0'}]})}
+            if menu is not None:
+                out['%08X' % LOC_MENU] = json.dumps({'patch': True, 'rows': [dict(menu, **{k % 0x23: k % 0xB002,
+                                                                                          k % 0x24: 77})]})
+            return out
+        ids = {'m': [{'kind': 'site', 'name': 'fn/0', 'number': 112},
+                     {'kind': 'row', 'name': 'loc/0', 'table': k % LOCATIONS, 'number': 22}]}
+        t, notes = self.merge(self.site_game(), [('m', None, jsons({'$name': 'loc/0'}))], ids)
+        self.assertEqual(t[VEIN].rows[112][:4], (0xB000, 22, 112, 1))
+        self.assertEqual(t[LOCATIONS].rows[21], (0xB001, 22, 0xC000, 112))
+        self.assertEqual(t[LOC_MENU].rows[21], (0xB002, 77))
+        self.assertFalse([n for n in notes if 'left out' in n or 'caveat' in n], notes)
+        # a menu row added without the location's name: said (the location keeps its place)
+        t, notes = self.merge(self.site_game(), [('m', None, jsons({}))], ids)
+        self.assertEqual(t[LOCATIONS].rows[21], (0xB001, 22, 0xC000, 112))
+        self.has(notes, 'left out: m', 'no row of table %08X says "$name": "loc/0" (it has none there)' % LOC_MENU)
+
+    @needs_c
+    def test_named_rows_beside_edited_and_plain_added_rows(self):
+        # one table: a game row edited, a row added without a name, and three rows by name with numbers not in order
+        rows = [{'$id': game()[5].base + 2, '<0000001A>': 'edited'},
+                {'<00000019>': '<99990010>', '<0000001A>': 'plain'}]
+        rows += [{'$name': 'text/%d' % i, '<00000019>': '<%08X>' % (0x99990020 + i), '<0000001A>': 'n%d' % i}
+                 for i in range(3)]
+        ids = {'n': [{'kind': 'row', 'name': 'text/%d' % i, 'table': '<%08X>' % TEXT, 'number': num}
+                     for i, num in enumerate((33, 31, 32))]}
+        t, notes = self.merge(game(), [('n', None, {'%08X' % TEXT: json.dumps({'patch': True, 'rows': rows})})], ids)
+        text = t[TEXT]
+        self.assertEqual(text.rows[2][1], b'edited')
+        by_key = {r[0]: (i, r[1]) for i, r in enumerate(text.rows)}
+        self.assertEqual([by_key[0x99990020 + i] for i in range(3)], [(32, b'n0'), (30, b'n1'), (31, b'n2')])
+        self.assertIn(0x99990010, by_key)
+        self.assertNotIn(by_key[0x99990010][0], (30, 31, 32))
+        self.assertFalse([n for n in notes if 'left out' in n], notes)
+
+    @needs_c
+    def test_a_name_with_an_id_of_its_own_is_not_one_by_name(self):
+        decl = [{'kind': 'row', 'name': 'text/isle', 'table': '<%08X>' % TEXT, 'local': 30, 'number': 31}]
+        jsons = {'%08X' % TEXT: json.dumps({'patch': True, 'rows': [
+            {'$name': 'text/isle', '<00000019>': '<99990009>', '<0000001A>': 'odd'}]})}
+        _, notes = self.merge(game(), [('n', None, jsons)], {'n': decl})
+        self.has(notes, 'left out', 'no row of this table its mod.json names without an id')
 
     # ---- C and the reference agree
 
