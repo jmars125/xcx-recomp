@@ -159,6 +159,13 @@ uint32_t mem_unmap(uint64_t dst, uint64_t src, uint64_t n);                     
 uint32_t mem_query(uint64_t a, RtMemoryInfo *out);                              // 0x06
 uint32_t mem_map_physical(uint64_t a, uint64_t n);                              // 0x2C
 uint32_t mem_unmap_physical(uint64_t a, uint64_t n);                            // 0x2D
+// The mapped pages of the alias region in [lo, hi), as runs: fn(ctx, start, bytes) is called with the memory lock held,
+// so no page of a run is unmapped or decommitted until fn returns. The lock is let go between runs of at most a few
+// thousand pages, so the game's MapPhysicalMemory and UnmapPhysicalMemory wait for one run at most; fn must not call
+// any mem_* function and should only read. Moved thread stacks are left out.
+void mem_alias_runs(uint64_t lo, uint64_t hi, void (*fn)(void *ctx, uint64_t a, uint64_t n), void *ctx);
+// Copies n bytes at a when every page of them is mapped in the alias region (not a moved thread stack); 0 otherwise.
+int mem_alias_read(uint64_t a, void *out, size_t n);
 int mem_info(uint32_t id, uint64_t *out);                  // GetInfo memory ids 2-7, 12-17, 21, 22, 28; 0 if not a memory id
 void *mem_kernel_alloc(uint64_t size, uint64_t align);     // zeroed, guest-visible, in the kernel region; align <= 64 KiB
 uint64_t mem_written_pages(uint64_t addr, uint64_t size, uint64_t *pages, uint64_t max);

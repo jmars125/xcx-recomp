@@ -866,6 +866,68 @@ out:
 uint32_t mem_map_physical(uint64_t a, uint64_t n) { return alias_map(0, a, n); }
 uint32_t mem_unmap_physical(uint64_t a, uint64_t n) { return alias_map(1, a, n); }
 
+// ---- reading the alias region from runtime code: only mapped pages, under the lock, so no page is unmapped,
+// decommitted or moved away as a thread stack (PLAT_PROT_NONE) while it is read.
+static uint64_t stack_cut(uint64_t at, uint64_t end, uint64_t *resume) {   // under lock: the start of the first moved
+    uint64_t cut = end;                                                    // stack source in [at, end), end if none
+    *resume = end;
+    for (unsigned i = 0; i < nstack_maps; i++) {
+        const StackMap *s = &stack_maps[i];
+        if (!overlaps(at, end - at, s->src, s->size)) continue;
+        uint64_t b = s->src > at ? s->src : at;
+        if (b < cut) {
+            cut = b;
+            *resume = s->src + s->size < end ? s->src + s->size : end;
+        }
+    }
+    return cut;
+}
+
+#define ALIAS_WALK_PAGES 4096   // pages of the map one hold of the lock covers: the game maps and unmaps between holds
+
+void mem_alias_runs(uint64_t lo, uint64_t hi, void (*fn)(void *ctx, uint64_t a, uint64_t n), void *ctx) {
+    if (!alias_pages) return;
+    uint64_t base = L.alias.base, top = base + L.alias.size;
+    lo = lo < base ? base : lo & ~(PAGE - 1);
+    hi = hi > top ? top : hi & ~(PAGE - 1);
+    if (hi <= lo) return;
+    for (uint64_t p = (lo - base) / PAGE, last = (hi - base) / PAGE; p < last;) {
+        uint64_t stop = last - p > ALIAS_WALK_PAGES ? p + ALIAS_WALK_PAGES : last;
+        plat_mutex_lock(&lock);
+        while (p < stop) {
+            uint64_t eight;
+            if (!(p & 7) && p + 8 <= stop && (memcpy(&eight, alias_pages + p, sizeof eight), !eight)) {
+                p += 8;   // eight unmapped pages at once: most of the region is not mapped
+                continue;
+            }
+            if (!alias_pages[p]) {
+                p++;
+                continue;
+            }
+            uint64_t q = p;
+            while (q < stop && alias_pages[q]) q++;
+            for (uint64_t at = base + p * PAGE, end = base + q * PAGE; at < end;) {
+                uint64_t resume, cut = stack_cut(at, end, &resume);
+                if (cut > at) fn(ctx, at, cut - at);
+                at = resume;
+            }
+            p = q;
+        }
+        plat_mutex_unlock(&lock);
+    }
+}
+
+int mem_alias_read(uint64_t a, void *out, size_t n) {
+    if (!alias_pages || !n || !inside(a, n, L.alias)) return 0;
+    uint64_t first = (a - L.alias.base) / PAGE, last = (a + n - 1 - L.alias.base) / PAGE, resume;
+    plat_mutex_lock(&lock);
+    int ok = stack_cut(a, a + n, &resume) == a + n;
+    for (uint64_t p = first; ok && p <= last; p++) ok = alias_pages[p];
+    if (ok) memcpy(out, (const void *)(uintptr_t)a, n);
+    plat_mutex_unlock(&lock);
+    return ok;
+}
+
 // ---- 0x06 QueryMemory
 // The region around a that no known region covers: everything else below 2^39 belongs to the host and is reported
 // as taken (Code, RX), so the SDK never picks it.

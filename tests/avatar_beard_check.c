@@ -9,6 +9,8 @@
 //     skip     lines that are not ours are dropped at the next write
 //     header   a picks file with another first line is left as it is
 //     toolong  a picks file with more lines than this build keeps is left as it is
+//     field    the player's own avatar in the field: the picks of the game data's record, which models are asked about
+//              (the answers of runtime/player_model.c are stood in for)
 //     styles   the manifest's styles line against each line's: the same, another (kept, nothing worn), none, and a
 //              version 1 file
 //     write    the picks file is written a second after the last change, when the creator closes, and at the exit
@@ -19,9 +21,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#endif
+
 #include "avatar_beard.h"
 #include "creator_ui.h"
+#include "flag_store.h"
 #include "host.h"
+#include "player_model.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
 #include "test_hooks.h"
@@ -48,9 +58,7 @@ static char folder[600], profile[700], moddir[700], side_file[800], manifest_fil
 static RtConfig config;
 const RtConfig *rt_config(void) { return &config; }
 
-// One thread here: the locks have nothing to keep apart.
-void plat_mutex_lock(PlatMutex *m) { (void)m; }
-void plat_mutex_unlock(PlatMutex *m) { (void)m; }
+#include "plat_mutex_check.h"   // the locks are checked: none is taken twice or released unheld
 
 // runtime/creator_ui.c reads the UI object's state word only while its page is committed. Here the page counts as given
 // back, so the creator is gone once its update stops, as before the question check (tests/avatar_hair_check.c covers it).
@@ -76,6 +84,40 @@ uint32_t romfs_mods_generation(void) { return generation; }
 int romfs_mod_file(const char *path, char *out, size_t cap) {
     if (!mod_on) return 0;
     return snprintf(out, cap, "%s/romfs/%s", moddir, path) < (int)cap;
+}
+
+uint64_t plat_now_ns(void) { return 0; }
+
+// player_model.c's answers: a table of controllers, every other one not known
+static struct { const void *ctl; int answer; } answers[3];
+static int questions;
+int player_model_is_players(uint64_t c) {
+    questions++;
+    for (size_t i = 0; i < sizeof answers / sizeof *answers; i++)
+        if (answers[i].ctl && (uint64_t)(uintptr_t)answers[i].ctl == c) return answers[i].answer;
+    return PLAYER_MODEL_UNKNOWN;
+}
+PlayerModelCounts player_model_counts(void) {
+    PlayerModelCounts c;
+    memset(&c, 0, sizeof c);
+    return c;
+}
+
+// The game data pointer at its real address (main + GAME_DATA), null until check_field points it at a record.
+#define MAIN_BASE 0x7000000000ull
+#define GD_PTR (MAIN_BASE + GAME_DATA)
+static void map_game_data_ptr(void) {
+    uint64_t at = GD_PTR & ~0xffffull;
+#ifdef _WIN32
+    void *p = VirtualAlloc((void *)(uintptr_t)at, 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    void *p = mmap((void *)(uintptr_t)at, 0x10000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (p == MAP_FAILED) p = NULL;
+#endif
+    if (p != (void *)(uintptr_t)at) {
+        printf("fatal cannot map the game data pointer's address\n");
+        exit(2);
+    }
 }
 
 // ---- checks
@@ -620,6 +662,137 @@ static void check_left_alone(const char *first, int lines, const char *why) {
     CHECK(count(7, 2) == 5, "%s: the grids are not the mod's", why);
 }
 
+// ---- the field: the player's own avatar
+
+#define GD_RECORD 0xf8
+static _Alignas(16) uint8_t gamedata[0x200], players[0x300], party[0x300], copy[0x300], elma[0x300];
+
+static void gd_fill(uint8_t seed) {
+    for (int i = 0; i < RECORD_BYTES; i++) gamedata[GD_RECORD + i] = (uint8_t)(seed + i * 3);
+}
+static uint64_t gd_key(void) {
+    uint64_t h = 1469598103934665603ull;
+    for (int i = 0; i < RECORD_BYTES; i++) {
+        uint8_t b = gamedata[GD_RECORD + i];
+        if (i == RECORD_FLAGS) b &= (uint8_t)~0x60;
+        h = (h ^ b) * 1099511628211ull;
+    }
+    return h;
+}
+// Another component set of the loop that is running: no new loop
+static void set_comp_again(uint32_t index) {
+    Cpu c;
+    memset(&c, 0, sizeof c);
+    c.x[0] = addr(finder);
+    c.x[1] = index;
+    head_reset();
+    avatar_beard_component(&c);
+}
+static void numbered_off(const char *what) {
+    static const int numbered[] = {C_U1, C_U2, C_U3, C_U4, C_D1, C_D2, C_D8};
+    for (size_t i = 0; i < sizeof numbered / sizeof *numbered; i++)
+        CHECK(comp(numbered[i]) == 0.0f, "%s: %s is %g", what, comp_names[numbered[i]], comp(numbered[i]));
+}
+
+static void check_field(void) {
+    put64((uint8_t *)(uintptr_t)GD_PTR, addr(gamedata));
+    put32(players + 0x2bc, 0xc);   // male avatars
+    put32(party + 0x2bc, 0xc);
+    put32(copy + 0x2bc, 0xc);
+    put32(elma + 0x2bc, 0x14);     // a female one
+    answers[0].ctl = players, answers[0].answer = PLAYER_MODEL_YES;
+    answers[1].ctl = party, answers[1].answer = PLAYER_MODEL_NO;
+    answers[2].ctl = elma, answers[2].answer = PLAYER_MODEL_YES;   // never asked: not a male avatar
+    manifest("xcx-facial-hair-styles 1\nupper 4\nlower 8\nstyles cdf26da00f3223d9\n");
+    head_init();
+    ticks = 5000;
+
+    // five lines: another avatar's, the player's (Mustache 2, Beard 8, styles not known), one that wears nothing, one
+    // picked from another list of styles than the mod's, one from the mod's
+    gd_fill(70);
+    uint64_t nothing = gd_key();
+    gd_fill(100);
+    uint64_t stale = gd_key();
+    gd_fill(130);
+    uint64_t same = gd_key();
+    gd_fill(40);
+    uint64_t mine = gd_key();
+    gd_fill(10);
+    char text[400];
+    snprintf(text, sizeof text, "xcx-facial-hair-sidecar 2\n%016llx 3 3 cdf26da00f3223d9\n%016llx 2 8 0000000000000000\n"
+             "%016llx 0 0 cdf26da00f3223d9\n%016llx 4 5 1111111111111111\n%016llx 1 8 cdf26da00f3223d9\n", 0x1234ull,
+             (unsigned long long)mine, (unsigned long long)nothing, (unsigned long long)stale, (unsigned long long)same);
+    write_text(side_file, text);
+
+    // the record has no line: no model is asked about, the numbered components are off, the game's own its own
+    CHECK(set_comp(players, C_UA, 1.0f) == 1.0f && comp(C_UA) == UNSET, "no picks: the game's own Mustache was set");
+    numbered_off("no picks");
+    CHECK(questions == 0, "no picks: %d questions", questions);
+
+    // the player's record: read again after 30 ticks, not before
+    gd_fill(40);
+    ticks += 10;
+    set_comp(players, C_UA, 1.0f);
+    CHECK(questions == 0 && comp(C_U2) == 0.0f, "the record was read again within 30 ticks");
+    ticks += 30;
+    float v = set_comp(players, C_UA, 1.0f);
+    CHECK(questions == 1, "the player's model: %d questions", questions);
+    CHECK(v == 0.0f && comp(C_UA) == 0.0f && comp(C_DA) == 0.0f, "the player's model: the game's own left on");
+    CHECK(comp(C_U2) == 1.0f && comp(C_D8) == 1.0f, "the player's model: higeU2 %g, higeD8 %g", comp(C_U2), comp(C_D8));
+    static const int others[] = {C_U1, C_U3, C_U4, C_D1, C_D2, C_U10};
+    for (size_t i = 0; i < sizeof others / sizeof *others; i++)
+        CHECK(comp(others[i]) == 0.0f, "the player's model: %s is %g", comp_names[others[i]], comp(others[i]));
+    set_comp_again(C_DA);
+    set_comp_again(C_U1);
+    CHECK(questions == 1 && comp(C_D8) == 1.0f, "one loop asked %d times", questions);
+
+    // a party member, a model with no holder found, a female avatar: the numbered ones off, the game's own its own
+    const void *models[3] = {party, copy, elma};
+    const int asked[3] = {2, 3, 3};
+    for (int i = 0; i < 3; i++) {
+        CHECK(set_comp(models[i], C_UA, 0.75f) == 0.75f && comp(C_UA) == UNSET, "model %d: the game's own were set", i);
+        numbered_off("not the player's");
+        CHECK(questions == asked[i], "model %d: %d questions, not %d", i, questions, asked[i]);
+    }
+
+    // every loop asks again: the answer may change when a model is built at the same address
+    set_comp(players, C_UA, 1.0f);
+    CHECK(questions == 4 && comp(C_U2) == 1.0f, "a new loop: %d questions", questions);
+
+    // a record whose line wears nothing: no question
+    gd_fill(70);
+    ticks += 30;
+    set_comp(players, C_UA, 1.0f);
+    CHECK(questions == 4 && comp(C_UA) == UNSET, "a line of none: %d questions", questions);
+    numbered_off("a line of none");
+
+    // a line picked from another list of styles: kept, nothing worn, no question; a line of the mod's styles: worn
+    gd_fill(100);
+    ticks += 30;
+    set_comp(players, C_UA, 1.0f);
+    CHECK(questions == 4 && comp(C_UA) == UNSET, "a line of other styles: %d questions", questions);
+    numbered_off("a line of other styles");
+    gd_fill(130);
+    ticks += 30;
+    set_comp(players, C_UA, 1.0f);
+    CHECK(questions == 5 && comp(C_U1) == 1.0f && comp(C_D8) == 1.0f && comp(C_U2) == 0.0f,
+          "a line of the mod's styles: %d questions, higeU1 %g, higeD8 %g", questions, comp(C_U1), comp(C_D8));
+
+    // no game data (the title screen): no question
+    gd_fill(40);
+    put64((uint8_t *)(uintptr_t)GD_PTR, 0);
+    ticks += 30;
+    set_comp(players, C_UA, 1.0f);
+    CHECK(questions == 5, "no game data: %d questions", questions);
+
+    // without the mod: no question
+    put64((uint8_t *)(uintptr_t)GD_PTR, addr(gamedata));
+    ticks += 30;
+    no_mod();
+    set_comp(players, C_UA, 1.0f);
+    CHECK(questions == 5 && comp(C_UA) == UNSET, "no mod: %d questions", questions);
+}
+
 // The picks file is written once a second passed without a change, when the creator is gone and at the exit, once each.
 static void check_write(void) {
     avatar_up();
@@ -666,7 +839,7 @@ static void check_write(void) {
 
 int main(int argc, char **argv) {
     if (argc != 3) {
-        printf("usage: avatar_beard_check main|full|skip|header|toolong|write|styles|ioerr <folder>\n");
+        printf("usage: avatar_beard_check main|full|skip|header|toolong|field|write|styles|ioerr <folder>\n");
         return 2;
     }
     snprintf(folder, sizeof folder, "%s", argv[2]);
@@ -675,12 +848,14 @@ int main(int argc, char **argv) {
     snprintf(side_file, sizeof side_file, "%s/facial-hair.txt", profile);
     snprintf(manifest_file, sizeof manifest_file, "%s/facial-hair-styles.txt", moddir);
     config.profile = profile;
+    map_game_data_ptr();
     const char *mode = argv[1];
     if (!strcmp(mode, "main")) check_main();
     else if (!strcmp(mode, "full")) check_full();
     else if (!strcmp(mode, "skip")) check_skip();
     else if (!strcmp(mode, "header")) check_left_alone("xcx-facial-hair-sidecar 3", 3, "another first line");
     else if (!strcmp(mode, "toolong")) check_left_alone("xcx-facial-hair-sidecar 1", 513, "513 lines");
+    else if (!strcmp(mode, "field")) check_field();
     else if (!strcmp(mode, "write")) check_write();
     else if (!strcmp(mode, "styles")) check_styles();
     else if (!strcmp(mode, "ioerr")) check_left_alone("xcx-facial-hair-sidecar 1", 3, "a read error");

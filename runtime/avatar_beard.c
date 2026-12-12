@@ -10,11 +10,15 @@
 //   - switches on exactly the components of those items on the creator's avatar,
 //   - keeps the picks in <profile>/facial-hair.txt, keyed by a hash of the avatar record, so a saved avatar loaded in
 //     the creator gets its styles back.
+//   - in the field, gives the player's own avatar the styles of its record's line in that file (player_model.c says
+//     which model is the player's).
 // Every other model keeps the game's own components and has the numbered ones off: they start at 1 and the game never
 // sets them. Without the mod there are no numbered components and every hook leaves the game's values alone.
 #include "avatar_beard.h"
 #include "creator_ui.h"
+#include "flag_store.h"
 #include "host.h"
+#include "player_model.h"
 #include "romfs_mods.h"
 #include "test_hooks.h"
 #include "platform/platform.h"
@@ -203,7 +207,11 @@ static SideLine side[SIDE_MAX];
 static int side_n;
 static enum { SIDE_UNREAD, SIDE_READ, SIDE_REFUSED } side_state;
 static uint64_t own_key;      // the line this creator visit added or renamed last: an edit of that record may rename it
-static PlatMutex side_lock;   // the table: the creator's thread changes it, a present or the exit writes it
+// The table's lock. It is not recursive, so each holder takes it once and calls nothing that takes it again:
+// avatar_beard_pick around its side_put, avatar_beard_loaded for its whole body (the creator's thread changes the
+// table), side_flush around the file's write (a present or the exit), and field_picks around its side_find (the
+// field's read). No other lock is taken while it is held.
+static PlatMutex side_lock;
 static int side_dirty;        // atomic: the table has changes the file does not have
 static uint64_t side_changed; // frame_step_ticks() of the last change (the creator's thread alone)
 
@@ -503,6 +511,65 @@ void avatar_beard_loaded(uint64_t ui, uint64_t rec) {
     plat_mutex_unlock(&side_lock);
 }
 
+// XCX_BEARD_TRACE: what the hooks were asked and what they cost (one thread at a time asks: the counts are a guide)
+static struct { unsigned components, creator, field, loops, keys; uint64_t ns; unsigned since; } calls;
+
+// ---- the field: the player's own avatar
+//
+// The game data object keeps the player's avatar record GD_PLAYER_RECORD bytes in, in the layout the creator edits, so
+// its key finds the line the creator wrote for it. While that line has a style, a male avatar's head is styled with it
+// when player_model.c says its model is the player's own. Without one no model is asked about and every numbered
+// component stays off, as on any other model. A line whose picks were made from another list of styles than the
+// installed mod's (side_stale) wears nothing here either, as in the creator.
+#define GD_PLAYER_RECORD 0xf8
+#define FIELD_READ_GAP 30     // ticks between two reads of the player's record: each facial-hair loop sets eight components
+#define CTL_FLAGS 0x2bc       // u32 of the model controller: & AVATAR_MASK is AVATAR_MALE on a male avatar
+#define AVATAR_MASK 0x1c
+#define AVATAR_MALE 0xc
+
+static uint64_t field_at;     // frame_step_ticks() + 1 of the last read, 0 before any
+static uint32_t field_word;   // what it found: Mustache | Beard << 8, 0 when the record has no line or no style
+
+static uint32_t field_picks(void) {
+    uint64_t now = frame_step_ticks(), at = __atomic_load_n(&field_at, __ATOMIC_RELAXED);
+    if (at && now + 1 - at < FIELD_READ_GAP) return __atomic_load_n(&field_word, __ATOMIC_RELAXED);
+    __atomic_store_n(&field_at, now + 1, __ATOMIC_RELAXED);
+    uint64_t gd = LD64(MAIN_BASE + GAME_DATA), key = gd ? record_key(gd + GD_PLAYER_RECORD) : 0;
+    uint32_t w = 0;
+    if (verbose()) calls.keys += gd != 0;
+    if (gd) {
+        plat_mutex_lock(&side_lock);
+        int i = side_find(key);
+        if (i >= 0 && !side_stale(i)) w = side[i].st[0] | (uint32_t)side[i].st[1] << 8;
+        plat_mutex_unlock(&side_lock);
+    }
+    static uint64_t logged_key = 1;
+    if (verbose() && key != logged_key) {
+        logged_key = key;
+        rt_log("avatar beard: the player's record is %016llx: Mustache %u, Beard %u", (unsigned long long)key, w & 0xff, w >> 8);
+    }
+    __atomic_store_n(&field_word, w, __ATOMIC_RELAXED);
+    return w;
+}
+
+static __thread uint64_t asked_ctl;   // the controller this thread's facial-hair loop asked about, and the answer
+static __thread int asked;
+
+// The styles the model of the running facial-hair loop draws as the player's own: 1 with them in want.
+static int field_styled(uint32_t want[2]) {
+    uint32_t w = field_picks();
+    if (!w || (LD32(cur_ctl + CTL_FLAGS) & AVATAR_MASK) != AVATAR_MALE) return 0;
+    if (asked_ctl != cur_ctl) {
+        asked_ctl = cur_ctl;
+        asked = player_model_is_players(cur_ctl);
+        if (verbose()) rt_log("avatar beard: controller %#llx is the player's: %d (tick %llu)", (unsigned long long)cur_ctl, asked, (unsigned long long)frame_step_ticks());
+    }
+    if (asked != PLAYER_MODEL_YES) return 0;
+    want[0] = w & 0xff;
+    want[1] = w >> 8 & 0xff;
+    return 1;
+}
+
 // ---- the head's components
 
 static int hige_at(uint64_t name) {   // the name starts with "hige"
@@ -515,43 +582,63 @@ static uint32_t style_at(uint64_t name, int *beard) {   // higeU<n> or higeD<n> 
     return d - '0';
 }
 
-static struct { unsigned components, creator, loops; unsigned since; } calls;   // XCX_BEARD_TRACE: what the hooks were asked
 static void trace_calls(void) {
     unsigned now = (unsigned)frame_step_ticks();
     if (now - calls.since < 600) return;
-    rt_log("avatar beard: in the last %u ticks: %u facial-hair loops, %u component sets (%u on the creator's avatar)", now - calls.since, calls.loops, calls.components, calls.creator);
-    calls.components = calls.creator = calls.loops = 0;
+    rt_log("avatar beard: in the last %u ticks: %u facial-hair loops, %u component sets (%u on the creator's avatar, %u on the player's, %llu us), %u record keys",
+           now - calls.since, calls.loops, calls.components, calls.creator, calls.field, (unsigned long long)(calls.ns / 1000), calls.keys);
+    PlayerModelCounts m = player_model_counts();
+    rt_log("avatar beard: player model: %u questions, %u looks, %u not known again without a look (%u us, %u pages, %u request reads, holders up to %u KiB from their controller, %u controllers with two holders); %u holders kept, %u of them the player's",
+           m.questions, m.looks, m.unknowns, m.look_us, m.pages, m.reads, m.far_kib, m.clashes, m.holders, m.players);
+    calls.components = calls.creator = calls.field = calls.loops = calls.keys = 0;
+    calls.ns = 0;
     calls.since = now;
 }
 
 void avatar_beard_ctl(Cpu *c) {
     cur_ctl = c->x[0];
+    asked_ctl = 0;
     if (verbose()) calls.loops++;
 }
 
 // Every time the game sets one of the head's facial-hair components, the head's whole list is set: on the creator's
-// avatar each numbered component is 1 only for the item picked or under the cursor and the game's own are 0; on any
-// other model the numbered ones are 0 and the game's own are left to it.
+// avatar each numbered component is 1 only for the item picked or under the cursor, on the player's own avatar in the
+// field only for its picks, and the game's own are 0; on any other model the numbered ones are 0 and the game's own are
+// left to it.
+static void component(Cpu *c);
 void avatar_beard_component(Cpu *c) {
+    if (!verbose()) {
+        component(c);
+        return;
+    }
+    uint64_t t0 = plat_now_ns();
+    component(c);
+    calls.ns += plat_now_ns() - t0;
+}
+
+static void component(Cpu *c) {
     uint64_t finder = c->x[0], def = LD64(finder), arr = LD64(finder + COMP_ARRAY);
     uint32_t index = (uint32_t)c->x[1], count = def ? LD32(def + COMP_COUNT) : 0;
     if (index >= count || index >= COMP_MAX || !arr) return;
     uint64_t name = LD64(arr + (uint64_t)index * COMP_STRIDE);
     if (!name || !hige_at(name)) return;
     int creator = cur_ctl && cur_ctl == styled_ctl && creator_ui() && feature_on();
+    uint32_t want[2] = {eff(0), eff(1)};
+    int field = !creator && cur_ctl && feature_on() && field_styled(want);
+    int styled = creator || field;
     if (verbose()) {
         calls.components++;
         calls.creator += (unsigned)creator;
+        calls.field += (unsigned)field;
         trace_calls();
     }
-    uint32_t want[2] = {eff(0), eff(1)};
     for (uint32_t i = 0; i < count && i < COMP_MAX; i++) {
         uint64_t e = arr + (uint64_t)i * COMP_STRIDE, nm = LD64(e);
         if (!nm || !hige_at(nm)) continue;
         int beard = 0;
         uint32_t n = style_at(nm, &beard);
-        if (!creator && !n) continue;
-        float v = creator && n && n == want[beard] ? 1.0f : 0.0f;
+        if (!styled && !n) continue;
+        float v = styled && n && n == want[beard] ? 1.0f : 0.0f;
         uint32_t bits;
         memcpy(&bits, &v, sizeof bits);
         ST32(e + COMP_VALUE, bits);
