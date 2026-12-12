@@ -542,7 +542,7 @@ void rt_boot(void) {
         test_perf_init();          // the perf stepper, plan lines "perf" and "perfstep"
     }
     voice_lang_init();
-    minimap_tiles_init();   // the field minimap's grid and tiles for mods' tiles (runtime/minimap_tiles.c)
+    minimap_tiles_init();   // the minimap's and map screen's grids and tiles for mods' tiles (runtime/minimap_tiles.c)
     romfs_mods_claim_also(collect_sheets_claims);   // the Collectopedia's picture sheets (runtime/collect_sheets.c)
     cheats_start();
     achievements_start();

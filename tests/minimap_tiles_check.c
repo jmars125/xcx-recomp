@@ -1,14 +1,15 @@
 // runtime/minimap_tiles.c's core on files made here (no game data): a grid shaped as the game's (39 x 39, two layers,
 // padding after an odd cell count) and a tile shaped as the game's (LAHD header, texture from the second 4 KB page to
-// the LBIM footer in the file's last 40 bytes; 256 x 256 BC7, 9 mips). Checks that the grid grown to its own size is the same bytes, that a grown grid keeps
-// every cell at its column and row in both layers and flags the mods' cells, that a cell outside is refused, the DDS
-// checks, a mod's tile file names, that a built tile holds the DDS's blocks in every mip and the game tile's header and
-// footer, and that the blank tile (every block zero) keeps them too. Grids of one layer, as the game's small ones
-// (3 x 3 and 2 x 2), grown to their own size are the same bytes.
-// With a path argument (the game's ui/seg/minimap01.seg, extracted by hand), it also grows that file to its own size
-// and checks the bytes are the same.
-// The block-linear copies are a small reference of this file's own (GOBs of 64 bytes x 8 rows, block heights from
-// runtime/nvn_tex.c); the runtime's own tiler (tex_deswizzle.c) needs the Vulkan headers. Prints "ok" and exits 0.
+// the LBIM footer in the file's last 40 bytes; 256 x 256 BC7, 9 mips). Checks that the grid grown to its own size is
+// the same bytes, that a grown grid keeps every cell at its column and row in both layers and flags the mods' cells,
+// that a cell outside is refused, the DDS checks, a mod's tile file names, that a built tile holds the DDS's blocks in
+// every mip and the game tile's header and footer, and that the blank tile (every block zero) keeps them too. Grids of
+// one layer, as the game's small ones (3 x 3 and 2 x 2), grown to their own size are the same bytes; a grid of four
+// layers, as the map screen's (24 x 22), grown keeps each layer's flags; one of five layers is refused. With a path
+// argument (the game's ui/seg/minimap01.seg, extracted by hand), it also grows that file to its own size and checks the
+// bytes are the same. The block-linear copies are a small reference of this file's own (GOBs of 64 bytes x 8 rows,
+// block heights from runtime/nvn_tex.c); the runtime's own tiler (tex_deswizzle.c) needs the Vulkan headers. Prints
+// "ok" and exits 0.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,16 +51,16 @@ static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v;
 static uint32_t seed = 12345;
 static uint8_t rnd(void) { seed = seed * 1103515245u + 12345u; return (uint8_t)(seed >> 16); }
 
-// A grid of cols x rows, flags from rnd (1 in 3 set), words 4..7 of each header 0.
-static uint8_t *make_seg(uint32_t cols, uint32_t rows, size_t *n) {
+// A grid of cols x rows in layers layers, flags from rnd (1 in 3 set), words 4..7 of each header 0.
+static uint8_t *make_seg(uint32_t cols, uint32_t rows, int layers, size_t *n) {
     size_t cells = (size_t)cols * rows, lay = (32 + cells + 3) & ~(size_t)3;
-    uint8_t *d = calloc(1, 2 * lay);
-    for (int k = 0; k < 2; k++) {
+    uint8_t *d = calloc(1, layers * lay);
+    for (int k = 0; k < layers; k++) {
         uint8_t *l = d + k * lay;
         wr32(l, 256), wr32(l + 4, 256), wr32(l + 8, cols), wr32(l + 12, rows);
         for (size_t i = 0; i < cells; i++) l[32 + i] = rnd() % 3 == 0;
     }
-    *n = 2 * lay;
+    *n = layers * lay;
     return d;
 }
 
@@ -76,7 +77,7 @@ static int check_same(const uint8_t *d, size_t n, const char *what) {
 int main(int argc, char **argv) {
     // the grid
     size_t n;
-    uint8_t *g = make_seg(39, 39, &n);
+    uint8_t *g = make_seg(39, 39, 2, &n);
     if (n != 3112) FAIL("made grid %zu bytes, not the game's 3112", n);
     if (check_same(g, n, "made grid")) return 1;
     uint32_t cells[] = {99, 12, 117, 38, 3, 40, 12, 30};   // two past the columns, one past the rows, one game cell
@@ -114,6 +115,27 @@ int main(int argc, char **argv) {
     memset(g + 36, 0, 8);
     if (minimap_seg_parse(g, 36, &a) || a.layers != 1 || a.cols != 2) FAIL("a 2 x 2 grid not parsed");
     if (check_same(g, 36, "2 x 2 grid")) return 1;
+    free(g);
+    // four layers, as the map screen's grid (24 x 22: 2240 bytes), grown past its columns and rows: every layer keeps
+    // its flags, only the first gets the mods' cells; a fifth layer is past what a grid may have
+    g = make_seg(24, 22, 4, &n);
+    if (n != 2240) FAIL("made map grid %zu bytes, not the game's 2240", n);
+    if (check_same(g, n, "map grid")) return 1;
+    uint32_t mcells[] = {44, 7, 50, 29, 3, 25};
+    if (!(o = minimap_seg_grow(g, n, 51, 30, mcells, 3, &on)) || minimap_seg_parse(o, on, &b) ||
+        minimap_seg_parse(g, n, &a) || b.layers != 4 || b.cols != 51 || b.rows != 30)
+        FAIL("grown map grid not parsed");
+    for (int k = 0; k < 4; k++)
+        for (uint32_t r = 0; r < 30; r++)
+            for (uint32_t c = 0; c < 51; c++) {
+                int want = c < 24 && r < 22 ? g[a.layer[k] + 32 + r * 24 + c] : 0;
+                for (int i = 0; i < 3; i++) want |= !k && mcells[2 * i] == c && mcells[2 * i + 1] == r;
+                if (o[b.layer[k] + 32 + (size_t)r * 51 + c] != want) FAIL("map layer %d cell %u,%u", k, c, r);
+            }
+    free(o);
+    free(g);
+    g = make_seg(24, 22, 5, &n);
+    if (!minimap_seg_parse(g, n, &a)) FAIL("a five-layer grid parsed");
     free(g);
 
     // tile names: "%02d%02d" of column and row, rows below 100

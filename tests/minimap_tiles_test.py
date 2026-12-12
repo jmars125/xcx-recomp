@@ -1,4 +1,4 @@
-"""runtime/minimap_tiles.c: the field minimap's grid grown for mods' tiles and a tile built from a DDS.
+"""runtime/minimap_tiles.c: the minimap's and map screen's grids grown for mods' tiles and a tile built from a DDS.
 
 Builds tests/minimap_tiles_check.c with the core of runtime/minimap_tiles.c (MINIMAP_TILES_CORE_ONLY) and runs it on a
 grid and a tile it makes itself (no game data). XCX_MINIMAP_SEG=<the game's ui/seg/minimap01.seg> also checks that the

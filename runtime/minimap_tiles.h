@@ -1,5 +1,6 @@
-// Minimap pictures for mods (runtime/minimap_tiles.c, docs/regions.md "The minimap's picture"): the field minimap's
-// tile grid grown and the mods' tiles served, built from DDS files a mod ships outside its RomFS.
+// Minimap and map screen pictures for mods (runtime/minimap_tiles.c, docs/regions.md "The minimap's picture"): the
+// field minimap's and the field map screen's tile grids grown and the mods' tiles served, built from DDS files a mod
+// ships outside its RomFS.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -12,8 +13,10 @@
 #define MINIMAP_COLS 1000
 #define MINIMAP_ROWS 100
 
-// A .seg file: layers (minimap01 has two, the game's small grids one), each a 32-byte header (tile width, tile height,
-// columns, rows, four words) and a flag byte per cell in rows (1 = the cell has a picture), padded to 4 bytes.
+// A .seg file: layers (minimap01 has two, the map screen's map01 four, the game's small grids one), each a 32-byte
+// header (tile width, tile height, columns, rows, four words) and a flag byte per cell in rows, padded to 4 bytes. The
+// first layer's flag says the cell has a picture; what the other layers mean isn't known (map01's three flag three
+// cells each), so they are kept as the game has them. MINIMAP_SEG_LAYERS is map01's count: a grid of more isn't grown.
 #define MINIMAP_SEG_LAYERS 4
 typedef struct { uint32_t tw, th, cols, rows; int layers; size_t layer[MINIMAP_SEG_LAYERS]; } MinimapSeg;
 int minimap_seg_parse(const uint8_t *d, size_t n, MinimapSeg *s);
@@ -40,8 +43,9 @@ int minimap_tile_info(const uint8_t *tmpl, size_t n, uint32_t *w, uint32_t *h, u
 int minimap_tile_name_cell(const char *digits, size_t n, uint32_t *col, uint32_t *row);
 
 #ifndef MINIMAP_TILES_CORE_ONLY
-// The minimap file a RomFS path names when this serves it (the grown ui/seg/minimap01.seg, a mod's
-// ui/image/minimap01_<col><row>.wilay): 1 and the host file in out (may be NULL); 0 otherwise. Built on first ask.
+// The minimap or map screen file a RomFS path names when this serves it (the grown ui/seg/minimap01.seg or
+// ui/seg/map01.seg, a mod's ui/image/minimap01_<col><row>.wilay or map01_<col><row>.wilay): 1 and the host file in out
+// (may be NULL); 0 otherwise. Built on first ask.
 int minimap_tiles_file(const char *path, char *out, size_t cap);
 // Registers the claims on the archive's lookups (romfs_mods_claim_also); at boot.
 void minimap_tiles_init(void);

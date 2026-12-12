@@ -18,6 +18,7 @@
 static const char *const MOD_ROOT[] = {"mod.json",    // its names for data tables (mod_state.c, mod_manifest_read)
                                        "cheats/",     // its Atmosphere cheat files (cheats.c, load_mod)
                                        "minimap/",    // its minimap tiles (minimap_tiles.c)
+                                       "mapscreen/",  // its map screen tiles (minimap_tiles.c)
                                        "collectopedia/"};   // collectible pictures, region banners (collect_sheets.c)
 
 // zip: the whole archive in memory. folder: an existing, empty directory. NULL on success, else an English reason

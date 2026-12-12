@@ -4,8 +4,8 @@
 //   mods/<id>/romfs/...      a game-file mod (runtime/romfs_mods.c), on when listed in romfs-enabled.txt
 //   mods/<id>/mod.ini ...    a Lua mod (runtime/mod_package.c), listed in catalog.txt, on when in enabled.txt
 //   mods/<id>/library.ini    name, author, version and kind of a mod either manager installed
-//   mods/<id>/mod.json       cheats/, minimap/, collectopedia/: what the game reads from a mod's own folder (MOD_ROOT,
-//                            mod_zip.h), from beside the romfs folder of a zip, or of a mod unpacked by hand
+//   mods/<id>/mod.json       cheats/, minimap/, mapscreen/, collectopedia/: what the game reads from a mod's own folder
+//                            (MOD_ROOT, mod_zip.h), from beside the romfs folder of a zip, or of a mod unpacked by hand
 //   mods/<anything else>     a mod unpacked there by hand, moved to mods/<id>/romfs when the library is read (normalise)
 //
 // Jobs run one at a time on a thread of their own: the index download, an install (download, size and SHA-256

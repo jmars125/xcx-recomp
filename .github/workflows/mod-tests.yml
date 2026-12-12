@@ -5,7 +5,8 @@
 # the checked hook sites of recomp/mod_state.py
 # and recomp/render_lists.py, reading cheats-enabled.txt (runtime/cheats.c), the built-in cheats' registers
 # (tools/cheats.py register_leaks), the mod regions' own field objects (runtime/region_sets.c), where mod regions go
-# in the map's lists (runtime/region_order.c) and the minimap's grid and tiles for mods (runtime/minimap_tiles.c).
+# in the map's lists (runtime/region_order.c) and the minimap's and map screen's grids and tiles for mods
+# (runtime/minimap_tiles.c).
 # Windows builds with MSYS2 UCRT64 clang, the mingw target the release's llvm-mingw has; Linux with the
 # runner's clang. No game files.
 name: Mod manager tests

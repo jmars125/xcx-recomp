@@ -86,13 +86,14 @@ what is in `mods/`:
   the archive's `romfs/` folder (or from the top folder, for an archive without one): the mod's `mod.json`, which
   names its regions, flags, rewards and rows ([mod-state.md](mod-state.md)), its `cheats/` for the Cheats tab (a
   cheat that changes code is built in at the next Setup run, like any cheat file put in `mods/`), its `minimap/`
-  tiles for the field minimap ([regions.md](regions.md), "The minimap's picture") and its `collectopedia/` pictures
-  for its collectibles ([collectopedia-pictures.md](collectopedia-pictures.md)). The names match in
-  any case and are installed as the game spells them. An archive with two `romfs/` folders has no one folder of the
-  mod, so nothing is taken from beside them. The game's F1 Mods tab does the same for the zips it installs. Releases
-  up to 0.1.23, Setup and game alike, unpack only `romfs/`, so a mod installed with them loses these files; the
-  library's lists do not tell such zips apart. The list is `MOD_ROOT` in `installer/mod_layout.py` and in
-  `runtime/mod_zip.h`; a new file the game reads there is one entry in each.
+  tiles for the field minimap and `mapscreen/` tiles for the map screen ([regions.md](regions.md), "The minimap's
+  picture") and its `collectopedia/` pictures for its collectibles
+  ([collectopedia-pictures.md](collectopedia-pictures.md)). The names match in any case and are installed as the game
+  spells them. An archive with two `romfs/` folders has no one folder of the mod, so nothing is taken from beside them.
+  The game's F1 Mods tab does the same for the zips it installs. Releases up to 0.1.23, Setup and game alike, unpack
+  only `romfs/`, so a mod installed with them loses these files; the library's lists do not tell such zips apart. The
+  list is `MOD_ROOT` in `installer/mod_layout.py` and in `runtime/mod_zip.h`; a new file the game reads there is one
+  entry in each.
 - Some sites let people download only from the mod's own page (Nexus Mods). The library lists such a mod with
   `"download": "manual"`, the file's page, its name, size and SHA-256. **Install** then explains that, opens the page
   in the browser on request and asks for the downloaded file; the manager checks it against the library like a
@@ -149,9 +150,9 @@ what is in `mods/`:
   either manager lists the mods: a folder named after the mod (`Unburger Patch` becomes `unburger-patch`), the Switch SD
   card layout (`atmosphere/contents/0100453019AA8000/romfs`, `contents/<title id>/romfs`, `<title id>/romfs`), a bare
   `romfs/` (those three become `romfs-mod`, `romfs-mod-2` ...) and `romfs/mod/`. It starts off. What sat beside the
-  `romfs` folder from `MOD_ROOT` (`mod.json`, `cheats/`, `minimap/`, `collectopedia/`, in any case) moves to
-  `mods/<id>/` first, never over a name already there; when that fails, the `romfs` folder stays where it was (a folder
-  named after the mod also keeps its name), the line says so, and the next listing tries again. A mod already in
+  `romfs` folder from `MOD_ROOT` (`mod.json`, `cheats/`, `minimap/`, `mapscreen/`, `collectopedia/`, in any case) moves
+  to `mods/<id>/` first, never over a name already there; when that fails, the `romfs` folder stays where it was (a
+  folder named after the mod also keeps its name), the line says so, and the next listing tries again. A mod already in
   `mods/<id>/romfs/` is left as it is, so there the names must be spelled as the game opens them on Linux; a mod an
   older Setup or game moved keeps its `mod.json` where that left it (`mods/<id>/<folder>/mod.json`): move it up by hand.
   A folder neither manager can use (no `romfs` folder, two of them, another game's title ID, a Lua mod with a folder

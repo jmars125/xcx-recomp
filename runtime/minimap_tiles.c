@@ -1,25 +1,32 @@
-// Minimap pictures for mods (docs/regions.md, "The minimap's picture"): the field minimap draws a mod's own tiles,
-// past the game's world map too.
+// Minimap and map screen pictures for mods (docs/regions.md, "The minimap's picture"): the field minimap and the field
+// map screen draw a mod's own tiles, past the game's world map too. The minimap_* names (and the profile's
+// minimap-tiles folder) cover both grids.
 //
-// The field minimap (MNU_MapInfo row 4, level_name "minimap01"; on foot, in a Skell and in flight alike) draws 256 x 256
-// pixel tiles of 2 m: the tile under a spot is column (x + 9984) / 512, row (z + 9984) / 512, from a fixed corner
+// The field minimap (MNU_MapInfo row 4, level_name "minimap01"; on foot, in a Skell and in flight alike) draws 256 x
+// 256 pixel tiles of 2 m: the tile under a spot is column (x + 9984) / 512, row (z + 9984) / 512, from a fixed corner
 // whatever the grid's size, and its picture is ui/image/minimap01_<col><row>.wilay ("%02d%02d"). ui/seg/minimap01.seg
 // says which cells have a picture (the game's grid is 39 x 39, with 512 of them); the game asks for a cell's file only
-// when the cell is inside that grid and flagged, so a spot past the game's world map gets an empty minimap.
+// when the cell is inside that grid and flagged, so a spot past the game's world map gets an empty minimap. The field
+// map screen (Y; row 1, "map01") is the same kind of grid: tiles of 4.866 m a pixel (1245.7 m a tile) from the fixed
+// corner (-14948, -13703), 24 x 22 cells, all flagged. Its scrolling stops at the grid's edge, so a wider grid lets it
+// reach the land past Mira; an unflagged cell is drawn as an empty background.
 //
 // A mod ships its tiles as BC7 DDS files with all their mips, outside its RomFS (the game never reads them):
-//   <mod>/minimap/<col>_<row>.dds      (decimal column and row of that grid; 256 x 256, as the game's tiles)
-// When an enabled mod has any, this serves the grid grown to the largest column and row a tile needs (the game's
-// cells keep their flags at their own column and row; a mod tile's cell is flagged) and, for each such cell, a picture
-// file built from a game tile's header with the mod's blocks as its texture: nothing of the game's is shipped, and
-// nothing is encoded here. A cell two mods ship belongs to the higher mod (romfs-enabled.txt, the top line first); a
-// mod tile over a game cell replaces the game's picture. Without mod tiles nothing is claimed and the game reads its
-// own files. A cell a served grid flagged always has a file: when its tile can't be built, or the mods changed after the
-// game read the grid, it gets a blank tile (st.flagged).
+//   <mod>/minimap/<col>_<row>.dds      (decimal column and row of the minimap's grid; 256 x 256, as the game's tiles)
+//   <mod>/mapscreen/<col>_<row>.dds    (the same for the map screen's grid)
+// Each grid is served on its own. When an enabled mod has tiles for it, this serves the grid grown to the largest
+// column and row a tile needs (the game's cells keep their flags at their own column and row; a mod tile's cell is
+// flagged) and, for each such cell, a picture file built from a game tile's header with the mod's blocks as its
+// texture: nothing of the game's is shipped, and nothing is encoded here. A cell two mods ship belongs to the higher
+// mod (romfs-enabled.txt, the top line first); a mod tile over a game cell replaces the game's picture. Without mod
+// tiles nothing is claimed and the game reads its own files. A cell a served grid flagged always has a file (the game
+// stops on a flagged cell with none): when its tile can't be built, or the mods changed after the game read the grid,
+// it gets a blank tile (Grid.flagged).
 //
 // Limits: rows stay under 100 and columns under 1000 (a name of more digits on both would be two cells' name), so the
-// grid reaches about 41 km south of Mira's center and about 500 km east of it; nothing covers z below -9984 (the north
-// edge: a row can't be negative). The map screen (Y, map01) is a different grid and isn't changed.
+// minimap's grid reaches about 41 km south of Mira's center and about 500 km east of it, the map screen's about 110 km
+// south and 1200 km east; nothing covers the north edge (z below -9984 on the minimap, -13703 on the map screen: a row
+// can't be negative) or the west edge.
 #include "minimap_tiles.h"
 #include "nvn_tex.h"
 #ifndef MINIMAP_TILES_CORE_ONLY
@@ -212,8 +219,6 @@ int minimap_tile_name_cell(const char *d, size_t n, uint32_t *col, uint32_t *row
 #include "rom_archive.h"
 #include "romfs_mods.h"
 
-#define SEG_KEY "ui/seg/minimap01.seg"
-#define TILE_KEY "ui/image/minimap01_"
 #define MAX_TILES 8192
 #define DDS_HEAD 128u   // "DDS " and the header
 #define DX10_HEAD 20u   // the DX10 header after it
@@ -227,17 +232,23 @@ typedef struct {
     char file[1100];   // the mod's DDS
 } Tile;
 
-static PlatMutex lock = PLAT_MUTEX_INIT;
-static int off;   // region_tables 0: nothing is served (read once a boot, minimap_tiles_init)
-// Under lock: the plan for the mods of generation gen, the grown grid, the game tile the pictures are built on.
-static struct {
+// One grid this serves, each on its own: the field minimap's and the map screen's. Under its lock: the plan for the
+// mods of generation gen, the grown grid, the game tile the pictures are built on. Each grid has a lock of its own, so
+// the map screen's plan or tile builds never hold up the minimap's lookups, nor the other way round.
+typedef struct {
+    PlatMutex lock;
+    const char *name;     // MNU_MapInfo level_name: ui/seg/<name>.seg and ui/image/<name>_<col><row>.wilay
+    const char *folder;   // a mod's tiles: <mod>/<folder>/<col>_<row>.dds
+    const char *what;     // the grid in the log
+    char seg_key[32], tile_key[32];   // ui/seg/<name>.seg, ui/image/<name>_ (minimap_tiles_init)
+    size_t tile_key_n;
     int ready;
     uint32_t gen;
     Tile *tiles;
     int n, cap;
     uint16_t *at;    // per cell (col + row * MINIMAP_COLS): 1 + the index of its tile in this plan, 0 none
-    int seg_state;   // 1 served (dir/seg_name), -1 nothing to serve
-    char dir[1100], seg_name[32];
+    int seg_state;   // 1 served (seg_name under dir), -1 nothing to serve
+    char seg_name[32];
     uint8_t *tmpl;
     size_t tmpl_n;
     int tmpl_tried;
@@ -247,15 +258,31 @@ static struct {
     // tile of the plan when it has one, a mod's own whole copy, or else the blank tile (the template with every block
     // zero, which BC7 decodes as transparent), so a flagged cell always has a file.
     uint8_t *flagged;
-    int blank;   // the blank tile is written (dir/minimap01_blank.wilay)
-    int cleared;   // the run's first plan cleared the files the runs before left
+    int blank;   // the blank tile is written (<name>_blank.wilay under dir)
     uint64_t build_ns_max;
-} st;
+    uint64_t plan_ns;               // the last plan's time, counted in the grid's log line (make_seg)
+    char ids[ROMFS_MODS_MAX][65];   // the enabled mods, read by plan: per grid, since each plan runs under its own lock
+} Grid;
+
+static Grid grids[] = {
+    {.lock = PLAT_MUTEX_INIT, .name = "minimap01", .folder = "minimap", .what = "minimap"},   // MNU_MapInfo row 4
+    {.lock = PLAT_MUTEX_INIT, .name = "map01", .folder = "mapscreen", .what = "map screen"},  // row 1: Y
+};
+#define NGRIDS ((int)(sizeof grids / sizeof grids[0]))
+
+static int off;   // region_tables 0: nothing is served (read once a boot, minimap_tiles_init)
+// <profile>/minimap-tiles, every grid's files, named after the grid; set by the run's first plan, which first clears
+// the files the runs before left (under dir_lock: before either grid writes a file). Read-only once set: every grid
+// plans, taking dir_lock, before it writes or names a file, and the profile is set at start-up (runtime/main.c), so
+// the first plan sets it.
+static PlatMutex dir_lock = PLAT_MUTEX_INIT;
+static char dir[1100];
+static int cleared;
 
 static uint8_t *game_copy(const char *key, size_t *n) { return rom_archive_file(key, n); }
 
 static int path_of(const char *name, char *out, size_t cap) {
-    return snprintf(out, cap, "%s/%s", st.dir, name) < (int)cap;
+    return snprintf(out, cap, "%s/%s", dir, name) < (int)cap;
 }
 
 // Written without a flush: every run builds its files before it serves them, so a torn one from a crash is never read.
@@ -263,12 +290,12 @@ static int path_of(const char *name, char *out, size_t cap) {
 // written over.
 static int write_file(const char *name, const uint8_t *d, size_t n) {
     char path[1100];
-    if (!st.dir[0] || !path_of(name, path, sizeof path)) return 0;
-    plat_file_mkdir_p(st.dir);
+    if (!dir[0] || !path_of(name, path, sizeof path)) return 0;
+    plat_file_mkdir_p(dir);
     return plat_file_write(path, d, n);
 }
 
-typedef struct { const char *dir, *id; int mod, skipped, clashed; } ListCtx;
+typedef struct { Grid *g; const char *dir, *id; int mod, skipped, clashed; } ListCtx;
 
 // A mod's tile file, checked from its header and size (the game asks for a flagged cell's file, so a cell is planned
 // only for a file this can build); why says what is wrong.
@@ -293,42 +320,43 @@ static int tile_header_ok(const char *path, const char **what) {
 
 // A tile left out, with a log line for the first 8 of each kind a mod has (plan logs how many more).
 static int leave(ListCtx *x, const char *name, const char *why, int clash) {
-    if ((clash ? x->clashed++ : x->skipped++) < 8) rt_log("minimap: %s: %s left out: %s", x->id, name, why);
+    if ((clash ? x->clashed++ : x->skipped++) < 8) rt_log("%s: %s: %s left out: %s", x->g->what, x->id, name, why);
     return 1;
 }
 
 static int add_tile(const char *name, void *vctx) {
     ListCtx *x = vctx;
+    Grid *g = x->g;
     uint32_t c, r;
     int named = minimap_tile_file_cell(name, &c, &r);
     if (!named) return 1;   // not a .dds file
     if (named < 0) return leave(x, name, "not named <column>_<row>.dds (column below 1000, row below 100)", 0);
-    if (st.at && st.at[c + r * MINIMAP_COLS]) {
-        const Tile *o = &st.tiles[st.at[c + r * MINIMAP_COLS] - 1];
+    if (g->at && g->at[c + r * MINIMAP_COLS]) {
+        const Tile *o = &g->tiles[g->at[c + r * MINIMAP_COLS] - 1];
         if (o->mod != x->mod) return leave(x, name, "a higher mod has that tile", 1);
         char same[96];
         snprintf(same, sizeof same, "the same cell as %s", strrchr(o->file, '/') + 1);
         return leave(x, name, same, 0);
     }
-    if (st.n >= MAX_TILES) return leave(x, name, "more than 8192 mod tiles", 0);
+    if (g->n >= MAX_TILES) return leave(x, name, "more than 8192 mod tiles", 0);
     // checked before anything is allocated: a mod whose files are all refused costs nothing
     char file[1100];
     if (snprintf(file, sizeof file, "%s/%s", x->dir, name) >= (int)sizeof file)
         return leave(x, name, "its path is too long", 0);
     const char *what;
     if (!tile_header_ok(file, &what)) return leave(x, name, what, 0);
-    if (st.n == st.cap) {
-        int cap = st.cap ? st.cap * 2 : 64;
-        Tile *t = realloc(st.tiles, sizeof(Tile) * (size_t)cap);
+    if (g->n == g->cap) {
+        int cap = g->cap ? g->cap * 2 : 64;
+        Tile *t = realloc(g->tiles, sizeof(Tile) * (size_t)cap);
         if (!t) return leave(x, name, "out of memory", 0);
-        st.tiles = t, st.cap = cap;
+        g->tiles = t, g->cap = cap;
     }
-    if (!st.at && !(st.at = calloc(CELLS, sizeof *st.at))) return leave(x, name, "out of memory", 0);
-    Tile *t = &st.tiles[st.n];
+    if (!g->at && !(g->at = calloc(CELLS, sizeof *g->at))) return leave(x, name, "out of memory", 0);
+    Tile *t = &g->tiles[g->n];
     memset(t, 0, sizeof *t);
     memcpy(t->file, file, sizeof file);
     t->col = (uint16_t)c, t->row = (uint16_t)r, t->mod = (int16_t)x->mod;
-    st.at[c + r * MINIMAP_COLS] = (uint16_t)(++st.n);
+    g->at[c + r * MINIMAP_COLS] = (uint16_t)(++g->n);
     return 1;
 }
 
@@ -340,47 +368,53 @@ static int clear_one(const char *name, void *ctx) {
     return 1;
 }
 
-static void plan(uint32_t gen) {
-    for (int i = 0; i < st.n; i++) st.at[st.tiles[i].col + st.tiles[i].row * MINIMAP_COLS] = 0;
-    st.n = 0;
-    __atomic_store_n(&st.seg_state, 0, __ATOMIC_RELAXED);   // also read without the lock (minimap_tiles_file)
-    __atomic_store_n(&st.gen, gen, __ATOMIC_RELAXED);
-    __atomic_store_n(&st.ready, 1, __ATOMIC_RELEASE);
+static void plan(Grid *g, uint32_t gen) {
+    g->plan_ns = 0;
+    for (int i = 0; i < g->n; i++) g->at[g->tiles[i].col + g->tiles[i].row * MINIMAP_COLS] = 0;
+    g->n = 0;
+    __atomic_store_n(&g->seg_state, 0, __ATOMIC_RELAXED);   // also read without the lock (minimap_tiles_file)
+    __atomic_store_n(&g->gen, gen, __ATOMIC_RELAXED);
+    __atomic_store_n(&g->ready, 1, __ATOMIC_RELEASE);
+    plat_mutex_lock(&dir_lock);
     const RtConfig *cfg = rt_config();
-    if (!st.dir[0] && cfg && cfg->profile &&
-        snprintf(st.dir, sizeof st.dir, "%s/minimap-tiles", cfg->profile) >= (int)sizeof st.dir)
-        st.dir[0] = 0;
-    if (!st.cleared && st.dir[0]) {
-        st.cleared = 1;
-        plat_file_list(st.dir, ".wilay", clear_one, NULL);
-        plat_file_list(st.dir, ".seg", clear_one, NULL);
+    if (!cleared && cfg && cfg->profile) {   // once a run, before either grid has written a file
+        cleared = 1;
+        if (snprintf(dir, sizeof dir, "%s/minimap-tiles", cfg->profile) < (int)sizeof dir) {
+            plat_file_list(dir, ".wilay", clear_one, NULL);
+            plat_file_list(dir, ".seg", clear_one, NULL);
+        } else {
+            dir[0] = 0;   // nothing is written (write_file), so nothing is served
+        }
     }
+    plat_mutex_unlock(&dir_lock);
+    uint64_t t0 = plat_now_ns();   // the listing and checking of the mods' tiles, counted in the grid's log line
     const char *mods = romfs_mods_dir();
     if (!mods) return;
-    static char ids[ROMFS_MODS_MAX][65];
+    char (*ids)[65] = g->ids;
     int nm = romfs_mods_enabled(ids, ROMFS_MODS_MAX);   // the top (winning) mod first
     for (int i = 0; i < nm; i++) {
-        char dir[1100];
-        if (snprintf(dir, sizeof dir, "%s/%s/minimap", mods, ids[i]) >= (int)sizeof dir) {
-            rt_log("minimap: %s: the mod's path is too long; its tiles are left out", ids[i]);
+        char mdir[1100];
+        if (snprintf(mdir, sizeof mdir, "%s/%s/%s", mods, ids[i], g->folder) >= (int)sizeof mdir) {
+            rt_log("%s: %s: the mod's path is too long; its tiles are left out", g->what, ids[i]);
             continue;
         }
-        if (!plat_dir_exists(dir)) continue;
-        ListCtx x = {dir, ids[i], i, 0, 0};
-        int before = st.n;
-        plat_file_list(dir, "", add_tile, &x);   // every name: the case of ".dds" is checked here, on every system
+        if (!plat_dir_exists(mdir)) continue;
+        ListCtx x = {g, mdir, ids[i], i, 0, 0};
+        int before = g->n;
+        plat_file_list(mdir, "", add_tile, &x);   // every name: the case of ".dds" is checked here, on every system
         if (x.skipped > 8 || x.clashed > 8)
-            rt_log("minimap: %s: %d more tile(s) left out", ids[i], (x.skipped > 8 ? x.skipped - 8 : 0) +
-                                                                     (x.clashed > 8 ? x.clashed - 8 : 0));
-        rt_log("minimap: %s: %d tile(s)", ids[i], st.n - before);
+            rt_log("%s: %s: %d more tile(s) left out", g->what, ids[i],
+                   (x.skipped > 8 ? x.skipped - 8 : 0) + (x.clashed > 8 ? x.clashed - 8 : 0));
+        rt_log("%s: %s: %d tile(s)", g->what, ids[i], g->n - before);
     }
+    g->plan_ns = plat_now_ns() - t0;
 }
 
-static void load_template(const uint8_t *g, const MinimapSeg *gs);
+static void load_template(Grid *g, const uint8_t *gd, const MinimapSeg *gs);
 
-// The blank tile, once a run, before any grid is served: the template with every block zero.
-static int make_blank(void) {
-    if (st.blank) return 1;
+// The blank tile, once a run, before the grid is served: the template with every block zero.
+static int make_blank(Grid *g) {
+    if (g->blank) return 1;
     uint8_t *zero = calloc(1, MIPS_BYTES);
     const uint8_t *mip[9];
     const char *why = "out of memory";
@@ -392,39 +426,41 @@ static int make_blank(void) {
             mip[m] = zero + at;
             at += s * s * 16;
         }
-        o = minimap_tile_build(st.tmpl, st.tmpl_n, mip, &on, &why);
+        o = minimap_tile_build(g->tmpl, g->tmpl_n, mip, &on, &why);
     }
     free(zero);
-    st.blank = o && write_file("minimap01_blank.wilay", o, on);
-    if (!st.blank)
-        rt_log("minimap: the blank tile can't be made (%s); the mods' tiles are left out",
+    char name[64];
+    snprintf(name, sizeof name, "%s_blank.wilay", g->name);
+    g->blank = o && write_file(name, o, on);
+    if (!g->blank)
+        rt_log("%s: the blank tile can't be made (%s); the mods' tiles are left out", g->what,
                o ? "can't be written under the profile" : why);
     free(o);
-    return st.blank;
+    return g->blank;
 }
 
-// The grown grid, on the highest mod's own copy of the grid when one parses (a mod that drew Mira's tiles anew), else
-// the game's.
-static void make_seg(const char *src) {
-    __atomic_store_n(&st.seg_state, -1, __ATOMIC_RELAXED);
-    if (!st.n) return;
+// The grown grid, on the highest mod's own copy of the grid when one parses (a mod that drew the game's tiles anew),
+// else the game's.
+static void make_seg(Grid *g, const char *src) {
+    __atomic_store_n(&g->seg_state, -1, __ATOMIC_RELAXED);
+    if (!g->n) return;
     uint64_t t0 = plat_now_ns();
     size_t gn = 0;
-    uint8_t *g = game_copy(SEG_KEY, &gn);
+    uint8_t *gd = game_copy(g->seg_key, &gn);
     MinimapSeg gs;
-    if (g && minimap_seg_parse(g, gn, &gs)) {
-        free(g);
-        g = NULL;
+    if (gd && minimap_seg_parse(gd, gn, &gs)) {
+        free(gd);
+        gd = NULL;
     }
     // every flagged cell needs its picture: without a game tile to build them on, the game's grid stays
-    if (!g) {
-        rt_log("minimap: %s can't be read; the mods' tiles are left out", SEG_KEY);
+    if (!gd) {
+        rt_log("%s: %s can't be read; the mods' tiles are left out", g->what, g->seg_key);
         return;
     }
-    load_template(g, &gs);
-    if (!st.tmpl || !make_blank()) {
-        if (!st.tmpl) rt_log("minimap: no game tile to build the mods' tiles on; they are left out");
-        free(g);
+    load_template(g, gd, &gs);
+    if (!g->tmpl || !make_blank(g)) {
+        if (!g->tmpl) rt_log("%s: no game tile to build the mods' tiles on; they are left out", g->what);
+        free(gd);
         return;
     }
     uint8_t *d = NULL;
@@ -436,40 +472,40 @@ static void make_seg(const char *src) {
         d = plat_file_read(src, &n64);
         n = (size_t)n64;
         if (d && (minimap_seg_parse(d, n, &s) || s.cols > MINIMAP_COLS || s.rows > MINIMAP_ROWS)) {
-            rt_log("minimap: %s: a mod's copy isn't a grid this can grow (or is past %d columns or %d rows, where two "
-                   "cells would share a name); the game's is used", SEG_KEY, MINIMAP_COLS, MINIMAP_ROWS);
+            rt_log("%s: %s: a mod's copy isn't a grid this can grow (or is past %d columns or %d rows, where two "
+                   "cells would share a name); the game's is used", g->what, g->seg_key, MINIMAP_COLS, MINIMAP_ROWS);
             free(d);
             d = NULL;
         }
         from_mod = d != NULL;
     }
     if (d) {
-        free(g);
+        free(gd);
     } else {
-        d = g, n = gn, s = gs;
+        d = gd, n = gn, s = gs;
     }
     uint32_t cols = 0, rows = 0;
-    uint32_t *cr = malloc(sizeof(uint32_t) * 2 * (size_t)st.n);
-    if (!cr || (!st.flagged && !(st.flagged = calloc(CELLS, 1)))) {
-        rt_log("minimap: out of memory; the mods' tiles are left out");
+    uint32_t *cr = malloc(sizeof(uint32_t) * 2 * (size_t)g->n);
+    if (!cr || (!g->flagged && !(g->flagged = calloc(CELLS, 1)))) {
+        rt_log("%s: out of memory; the mods' tiles are left out", g->what);
         free(cr);
         free(d);
         return;
     }
-    for (int i = 0; i < st.n; i++) {
-        cr[2 * i] = st.tiles[i].col, cr[2 * i + 1] = st.tiles[i].row;
-        if (st.tiles[i].col + 1u > cols) cols = st.tiles[i].col + 1u;
-        if (st.tiles[i].row + 1u > rows) rows = st.tiles[i].row + 1u;
+    for (int i = 0; i < g->n; i++) {
+        cr[2 * i] = g->tiles[i].col, cr[2 * i + 1] = g->tiles[i].row;
+        if (g->tiles[i].col + 1u > cols) cols = g->tiles[i].col + 1u;
+        if (g->tiles[i].row + 1u > rows) rows = g->tiles[i].row + 1u;
     }
     size_t on = 0;
-    uint8_t *o = minimap_seg_grow(d, n, cols, rows, cr, st.n, &on);
+    uint8_t *o = minimap_seg_grow(d, n, cols, rows, cr, g->n, &on);
     free(cr);
     free(d);
     MinimapSeg os;
     char name[32];
-    snprintf(name, sizeof name, "minimap01.g%u.seg", st.gen);
+    snprintf(name, sizeof name, "%s.g%u.seg", g->name, g->gen);
     if (!o || minimap_seg_parse(o, on, &os) || !write_file(name, o, on)) {
-        rt_log("minimap: the grid with the mods' tiles can't be made; the game's is used");
+        rt_log("%s: the grid with the mods' tiles can't be made; the game's is used", g->what);
         free(o);
         return;
     }
@@ -477,41 +513,43 @@ static void make_seg(const char *src) {
     for (uint32_t r = 0; r < os.rows && r < MINIMAP_ROWS; r++)
         for (uint32_t c = 0; c < os.cols && c < MINIMAP_COLS; c++)
             if (o[os.layer[0] + SEG_HEAD + r * os.cols + c] &&
-                !(c < gs.cols && r < gs.rows && st.game_cell[c + r * MINIMAP_COLS]))
-                st.flagged[c + r * MINIMAP_COLS] = 1;
+                !(c < gs.cols && r < gs.rows && g->game_cell[c + r * MINIMAP_COLS]))
+                g->flagged[c + r * MINIMAP_COLS] = 1;
     free(o);
-    snprintf(st.seg_name, sizeof st.seg_name, "%s", name);
-    __atomic_store_n(&st.seg_state, 1, __ATOMIC_RELAXED);
-    rt_log("minimap: %d mod tile(s) on %s grid, %u x %u (%.2f ms)", st.n, from_mod ? "a mod's" : "the game's",
-           cols > s.cols ? cols : s.cols, rows > s.rows ? rows : s.rows, (double)(plat_now_ns() - t0) / 1e6);
+    snprintf(g->seg_name, sizeof g->seg_name, "%s", name);
+    __atomic_store_n(&g->seg_state, 1, __ATOMIC_RELAXED);
+    rt_log("%s: %d mod tile(s) on %s grid, %u x %u (%.2f ms, the mods' tiles listed and checked included)", g->what,
+           g->n, from_mod ? "a mod's" : "the game's", cols > s.cols ? cols : s.cols, rows > s.rows ? rows : s.rows,
+           (double)(plat_now_ns() - t0 + g->plan_ns) / 1e6);
 }
 
-// A game tile to build on: the first flagged cell of the game's grid g; and which cells the game has. Tried once a run.
-static void load_template(const uint8_t *g, const MinimapSeg *gs) {
-    if (st.tmpl_tried) return;
-    st.tmpl_tried = 1;
-    if (!(st.game_cell = calloc(CELLS, 1))) return;
+// A game tile to build on: the first flagged cell of the game's grid gd; and which cells the game has. Tried once a
+// run.
+static void load_template(Grid *g, const uint8_t *gd, const MinimapSeg *gs) {
+    if (g->tmpl_tried) return;
+    g->tmpl_tried = 1;
+    if (!(g->game_cell = calloc(CELLS, 1))) return;
     for (uint32_t i = 0; i < gs->cols * gs->rows; i++)
-        if (g[gs->layer[0] + SEG_HEAD + i] && i % gs->cols < MINIMAP_COLS && i / gs->cols < MINIMAP_ROWS)
-            st.game_cell[i % gs->cols + i / gs->cols * MINIMAP_COLS] = 1;
-    for (uint32_t i = 0; i < gs->cols * gs->rows && !st.tmpl; i++) {
-        if (!g[gs->layer[0] + SEG_HEAD + i]) continue;
+        if (gd[gs->layer[0] + SEG_HEAD + i] && i % gs->cols < MINIMAP_COLS && i / gs->cols < MINIMAP_ROWS)
+            g->game_cell[i % gs->cols + i / gs->cols * MINIMAP_COLS] = 1;
+    for (uint32_t i = 0; i < gs->cols * gs->rows && !g->tmpl; i++) {
+        if (!gd[gs->layer[0] + SEG_HEAD + i]) continue;
         char key[64];
-        snprintf(key, sizeof key, TILE_KEY "%02u%02u.wilay", i % gs->cols, i / gs->cols);
+        snprintf(key, sizeof key, "%s%02u%02u.wilay", g->tile_key, i % gs->cols, i / gs->cols);
         uint32_t w = 0, h = 0, m = 0;
-        st.tmpl = game_copy(key, &st.tmpl_n);
-        if (st.tmpl && (!minimap_tile_info(st.tmpl, st.tmpl_n, &w, &h, &m) || w != 256 || h != 256 || m != 9)) {
-            rt_log("minimap: the game's %s isn't the tile this expects (%ux%u, %u mips)", key, w, h, m);
-            free(st.tmpl);
-            st.tmpl = NULL;
+        g->tmpl = game_copy(key, &g->tmpl_n);
+        if (g->tmpl && (!minimap_tile_info(g->tmpl, g->tmpl_n, &w, &h, &m) || w != 256 || h != 256 || m != 9)) {
+            rt_log("%s: the game's %s isn't the tile this expects (%ux%u, %u mips)", g->what, key, w, h, m);
+            free(g->tmpl);
+            g->tmpl = NULL;
             break;
         }
     }
 }
 
-static void make_tile(Tile *t) {
+static void make_tile(Grid *g, Tile *t) {
     t->state = -1;
-    if (!st.tmpl) return;   // make_seg loaded it before any cell was flagged
+    if (!g->tmpl) return;   // make_seg loaded it before any cell was flagged
     uint64_t t0 = plat_now_ns();
     // its size first: a file changed since the plan is never read whole when it is larger than a tile
     PlatFile *pf = plat_file_open(t->file);
@@ -527,22 +565,23 @@ static void make_tile(Tile *t) {
     const char *why = "not a tile it can read";
     uint8_t *o = NULL;
     size_t on = 0;
-    if (f && !minimap_tile_dds(f, n, 256, 256, 9, mip)) o = minimap_tile_build(st.tmpl, st.tmpl_n, mip, &on, &why);
+    if (f && !minimap_tile_dds(f, n, 256, 256, 9, mip)) o = minimap_tile_build(g->tmpl, g->tmpl_n, mip, &on, &why);
     free(f);
     char name[64];
-    snprintf(name, sizeof name, "minimap01_%02u%02u.g%u.wilay", t->col, t->row, st.gen);
+    snprintf(name, sizeof name, "%s_%02u%02u.g%u.wilay", g->name, t->col, t->row, g->gen);
     if (!o || !write_file(name, o, on)) {
-        rt_log("minimap: %s: %s; the blank tile is drawn there", t->file,
-               o ? "can't be written under the profile" : why);
+        rt_log("%s: %s: %s; the %s tile is drawn there", g->what, t->file,
+               o ? "can't be written under the profile" : why,
+               g->game_cell && g->game_cell[t->col + t->row * MINIMAP_COLS] ? "game's own" : "blank");
         free(o);
         return;
     }
     free(o);
     t->state = 1;
     uint64_t ns = plat_now_ns() - t0;
-    if (ns > st.build_ns_max) {
-        st.build_ns_max = ns;
-        rt_log("minimap: tile %u_%u built in %.2f ms (the slowest yet)", t->col, t->row, (double)ns / 1e6);
+    if (ns > g->build_ns_max) {
+        g->build_ns_max = ns;
+        rt_log("%s: tile %u_%u built in %.2f ms (the slowest yet)", g->what, t->col, t->row, (double)ns / 1e6);
     }
 }
 
@@ -555,49 +594,60 @@ int minimap_tiles_file(const char *path, char *out, size_t cap) {
     size_t kn = strlen(p);
     if (kn >= sizeof key) return 0;
     for (size_t i = 0; i <= kn; i++) key[i] = p[i] == '\\' ? '/' : (char)tolower((unsigned char)p[i]);
-    int seg = !strcmp(key, SEG_KEY);
+    Grid *g = NULL;
+    int seg = 0;
     uint32_t col = 0, row = 0;
-    if (!seg) {
-        size_t tn = sizeof TILE_KEY - 1;
-        if (strncmp(key, TILE_KEY, tn) || kn < tn + 4 + 6 || strcmp(key + kn - 6, ".wilay") ||
-            !minimap_tile_name_cell(key + tn, kn - 6 - tn, &col, &row))
-            return 0;
+    for (int i = 0; i < NGRIDS && !g; i++) {
+        Grid *c = &grids[i];
+        size_t tn = c->tile_key_n;
+        if (!tn) continue;   // minimap_tiles_init not run
+        if (!strcmp(key, c->seg_key)) g = c, seg = 1;
+        else if (!strncmp(key, c->tile_key, tn) && kn >= tn + 4 + 6 && !strcmp(key + kn - 6, ".wilay") &&
+                 minimap_tile_name_cell(key + tn, kn - 6 - tn, &col, &row))
+            g = c;
     }
+    if (!g) return 0;
     uint32_t gen = romfs_mods_generation();
     // a mod's own copy of the grid, looked up before the lock (the mods' file map has a lock of its own), and only
     // while this generation's grid isn't made yet
     char src[1100] = "";
-    int settled = __atomic_load_n(&st.ready, __ATOMIC_ACQUIRE) && __atomic_load_n(&st.gen, __ATOMIC_RELAXED) == gen &&
-                  __atomic_load_n(&st.seg_state, __ATOMIC_RELAXED);
-    if (!settled && !romfs_mod_file(SEG_KEY, src, sizeof src)) src[0] = 0;
-    int ok = 0;
+    int settled = __atomic_load_n(&g->ready, __ATOMIC_ACQUIRE) && __atomic_load_n(&g->gen, __ATOMIC_RELAXED) == gen &&
+                  __atomic_load_n(&g->seg_state, __ATOMIC_RELAXED);
+    if (!settled && !romfs_mod_file(g->seg_key, src, sizeof src)) src[0] = 0;
+    int ok = 0, blank = 0;
     char name[64] = "";
-    plat_mutex_lock(&lock);
+    plat_mutex_lock(&g->lock);
     // A caller that read an older generation before another planned a newer one keeps the newer plan: only a newer
     // generation plans again (the mods' list only moves forward).
-    if (!st.ready || (int32_t)(gen - st.gen) > 0) plan(gen);
-    if (!st.seg_state) make_seg(src);
+    if (!g->ready || (int32_t)(gen - g->gen) > 0) plan(g, gen);
+    if (!g->seg_state) make_seg(g, src);
     if (seg) {
-        if (st.seg_state > 0) snprintf(name, sizeof name, "%s", st.seg_name);
+        if (g->seg_state > 0) snprintf(name, sizeof name, "%s", g->seg_name);
     } else {
         uint32_t c = col + row * MINIMAP_COLS;
-        Tile *t = st.seg_state > 0 && st.at && st.at[c] ? &st.tiles[st.at[c] - 1] : NULL;
-        if (t && !t->state) make_tile(t);
-        if (t && t->state > 0) snprintf(name, sizeof name, "minimap01_%02u%02u.g%u.wilay", t->col, t->row, st.gen);
+        Tile *t = g->seg_state > 0 && g->at && g->at[c] ? &g->tiles[g->at[c] - 1] : NULL;
+        if (t && !t->state) make_tile(g, t);
+        if (t && t->state > 0) snprintf(name, sizeof name, "%s_%02u%02u.g%u.wilay", g->name, t->col, t->row, g->gen);
         // a cell a served grid flagged with no tile of this plan for it: the blank, unless a mod has a whole copy (the
         // claim on the archive's lookups is asked only when none has; the open asks here first)
-        else if (st.flagged && st.flagged[c] && st.blank) snprintf(name, sizeof name, "minimap01_blank.wilay");
+        else if (g->flagged && g->flagged[c] && g->blank)
+            snprintf(name, sizeof name, "%s_blank.wilay", g->name), blank = 1;
     }
     if (*name) ok = !out || path_of(name, out, cap);
-    plat_mutex_unlock(&lock);
-    if (ok && out && !seg && !strcmp(name, "minimap01_blank.wilay") && romfs_mod_file(path, NULL, 0)) ok = 0;
+    plat_mutex_unlock(&g->lock);
+    if (ok && out && blank && romfs_mod_file(path, NULL, 0)) ok = 0;
     return ok;
 }
 
 static int claims(const char *key) { return minimap_tiles_file(key, NULL, 0); }
 void minimap_tiles_init(void) {
+    for (int i = 0; i < NGRIDS; i++) {
+        snprintf(grids[i].seg_key, sizeof grids[i].seg_key, "ui/seg/%s.seg", grids[i].name);
+        snprintf(grids[i].tile_key, sizeof grids[i].tile_key, "ui/image/%s_", grids[i].name);
+        grids[i].tile_key_n = strlen(grids[i].tile_key);
+    }
     const char *v = cfg_get("XCX_REGION_TABLES");
-    off = v && !strcmp(v, "0");   // region_tables (docs/regions.md, "Setting"): off, the game's minimap files alone
+    off = v && !strcmp(v, "0");   // region_tables (docs/regions.md, "Setting"): off, the game's own files alone
     if (!off) romfs_mods_claim_also(claims);
 }
 #endif

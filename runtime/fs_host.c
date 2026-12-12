@@ -983,14 +983,14 @@ static uint32_t open_file(uint64_t *out, const char *path, int mode) {
             return 0;
         }
         // An enabled loose mod's file comes before the RomFS image (runtime/romfs_mods.c), read-only like the RomFS; a
-        // panel layout while mod regions exist is served with a row for each (runtime/region_layout.c), the field
-        // minimap's grid and the mods' tiles while a mod has tiles (runtime/minimap_tiles.c), and the creator's list
-        // layout, when no mod has it, with room for 8 rows once that copy was made this run (claimed while the 8-row
-        // list was wanted: runtime/creator_layout.c); the Collectopedia's banner sheet while mod regions exist, and the
-        // collectibles' picture sheet while an enabled mod has pictures for it, are served grown with them
+        // panel layout while mod regions exist is served with a row for each (runtime/region_layout.c), the minimap's
+        // or map screen's grid and the mods' tiles while a mod has tiles (runtime/minimap_tiles.c), and the creator's
+        // list layout, when no mod has it, with room for 8 rows once that copy was made this run (claimed while the
+        // 8-row list was wanted: runtime/creator_layout.c); the Collectopedia's banner sheet while mod regions exist,
+        // and the collectibles' picture sheet while an enabled mod has pictures for it, are served grown with them
         // (runtime/collect_sheets.c), built on a mod's own copy when there is one
         if (mode == FS_OPEN_READ && region_layout_file(path, p, sizeof p)) fs_trace("regions", path);
-        else if (mode == FS_OPEN_READ && minimap_tiles_file(path, p, sizeof p)) fs_trace("minimap", path);
+        else if (mode == FS_OPEN_READ && minimap_tiles_file(path, p, sizeof p)) fs_trace("tiles", path);
         else if (mode == FS_OPEN_READ && collect_sheets_file(path, p, sizeof p)) fs_trace("collect", path);
         else if (mode == FS_OPEN_READ && romfs_mod_file(path, p, sizeof p)) fs_trace("mod", path);
         else if (mode == FS_OPEN_READ && creator_layout_file(path, p, sizeof p)) fs_trace("creator", path);
@@ -1173,8 +1173,9 @@ static uint32_t rename_file(const char *from, const char *to) {
 static uint32_t entry_type(int *out, const char *path) {
     if (romfs_owns(path)) {
         // a served map file (runtime/map_overlay.c), a loose mod's file (runtime/romfs_mods.c), a panel layout
-        // served with rows for mod regions, the minimap's grid and tiles for mods' tiles, or the creator's 8-row list
-        // layout, or a Collectopedia picture sheet grown with mods' pictures (runtime/collect_sheets.c)
+        // served with rows for mod regions, the minimap's or map screen's grid and tiles for mods' tiles, or the
+        // creator's 8-row list layout, or a Collectopedia picture sheet grown with mods' pictures
+        // (runtime/collect_sheets.c)
         if (out && (map_overlay_serves(path) || romfs_mod_file(path, NULL, 0) || region_layout_file(path, NULL, 0) ||
                     minimap_tiles_file(path, NULL, 0) || creator_layout_file(path, NULL, 0) ||
                     collect_sheets_file(path, NULL, 0))) {

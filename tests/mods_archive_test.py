@@ -117,23 +117,25 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(p.sure)
 
     def test_mod_root_files(self):
-        # what the game reads from mods/<id>/ beside romfs/ (mod.json, cheats/, minimap/, collectopedia/) comes from
-        # beside the archive's romfs folder, in any case, and is installed in the game's spelling; the same names
-        # elsewhere stay left out
+        # what the game reads from mods/<id>/ beside romfs/ (mod.json, cheats/, minimap/, mapscreen/, collectopedia/)
+        # comes from beside the archive's romfs folder, in any case, and is installed in the game's spelling; the same
+        # names elsewhere stay left out
         en = json.loads((ROOT / 'installer' / 'text' / 'en.json').read_text(encoding='utf-8'))
         p = mod_layout.plan(members('My Mod/romfs/bdat/common.bdat', 'My Mod/Mod.JSON', 'My Mod/Cheats/EC4E.txt',
-                                    'My Mod/Minimap/6_34.dds', 'My Mod/Collectopedia/items/melon.dds',
+                                    'My Mod/Minimap/6_34.dds', 'My Mod/MapScreen/44_7.dds',
+                                    'My Mod/Collectopedia/items/melon.dds',
                                     'My Mod/readme.txt', 'other/mod.json'), self.G)
         self.assertEqual((p.how, p.root, p.files),
                          ('romfs', 'My Mod', {'My Mod/romfs/bdat/common.bdat': 'bdat/common.bdat'}))
         self.assertEqual(p.root_files, {'My Mod/Mod.JSON': 'mod.json', 'My Mod/Cheats/EC4E.txt': 'cheats/EC4E.txt',
                                         'My Mod/Minimap/6_34.dds': 'minimap/6_34.dds',
+                                        'My Mod/MapScreen/44_7.dds': 'mapscreen/44_7.dds',
                                         'My Mod/Collectopedia/items/melon.dds': 'collectopedia/items/melon.dds'})
         self.assertEqual(sorted(p.left_out), [('My Mod/readme.txt', 'doc'), ('other/mod.json', 'doc')])
         self.assertFalse(mod_layout.needs_confirm(p))
         lines = mod_layout.describe(p, lambda i, **k: en[i].format(**k))
-        self.assertTrue(any('cheats/EC4E.txt, collectopedia/items/melon.dds, minimap/6_34.dds, mod.json' in line
-                            for line in lines), lines)
+        self.assertTrue(any('cheats/EC4E.txt, collectopedia/items/melon.dds, mapscreen/44_7.dds, minimap/6_34.dds, '
+                            'mod.json' in line for line in lines), lines)
         # the Switch layout, and romfs at the archive's top
         p = mod_layout.plan(members('atmosphere/contents/0100453019AA8000/romfs/bdat/common.bdat',
                                     'atmosphere/contents/0100453019AA8000/mod.json'), self.G)

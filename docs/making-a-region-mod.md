@@ -2,8 +2,8 @@
 
 A region mod adds a map region of its own to Mira: land, its name on the map and in the region banner, hexagons with a
 survey rate and rewards, rows in the map's panels, collection points, an Enemy Index checkbox and its picture on the
-minimap. It ships none of the game's files: only data rows, tables and files of its own, which the game combines with
-its own copies and with every other enabled region mod while it runs.
+minimap and the map screen. It ships none of the game's files: only data rows, tables and files of its own, which the
+game combines with its own copies and with every other enabled region mod while it runs.
 
 This guide makes one such mod from start to finish, **Ashen Shoal**: a small island on the open sea west of Primordia,
 region 24. Each step shows the file the mod ships, or the tool command that writes it with the tool's own output, and
@@ -20,7 +20,7 @@ The table lists every step:
 | [5. The land](#5-the-land) | map pieces | [map-mods.md](map-mods.md) | master |
 | [6. Collection points](#6-collection-points) | a region set | [regions.md](regions.md), [placement-files.md](placement-files.md) | master |
 | [7. Enemy Index](#7-enemy-index) | one data row | [regions.md](regions.md) | master |
-| [8. The minimap](#8-the-minimap) | minimap tiles | [regions.md](regions.md) | master |
+| [8. The minimap and the map screen](#8-the-minimap-and-the-map-screen) | minimap and map screen tiles | [regions.md](regions.md) | master |
 | [9. Where it sits in the lists](#9-where-it-sits-in-the-lists) | `after` in `mod.json` | [regions.md](regions.md) | master |
 | [10. Install and check](#10-install-and-check) | a `mods/<id>/` folder | [installer.md](installer.md) | master |
 
@@ -390,7 +390,7 @@ filter's "Region Found" section, labeled with its name; it lists the enemies who
 }
 ```
 
-## 8. The minimap
+## 8. The minimap and the map screen
 
 The field minimap draws 256 x 256 pixel tiles of 2 m. A mod ships its own, outside its
 RomFS, as `<mod>/minimap/<col>_<row>.dds` (the folder's name in lowercase), where the tile under (x, z) is column
@@ -398,7 +398,13 @@ RomFS, as `<mod>/minimap/<col>_<row>.dds` (the folder's name in lowercase), wher
 touches four tiles, `minimap/6_34.dds`, `6_35.dds`, `7_34.dds` and `7_35.dds` (87,556 bytes each), drawn in the game's
 minimap color (16, 88, 120) as a faint fill with a stronger coastline and encoded with a BC7 encoder of your choice. A
 tile over a cell the game has replaces the game's picture there. Rules and limits: [regions.md](regions.md), "The
-minimap's picture". The map screen's picture (Y) is not changed by tiles.
+minimap's picture".
+
+The map screen (Y) has a grid of its own, 256 x 256 pixel tiles of about 4.866 m (1245.7 m a tile), in the folder
+`<mod>/mapscreen/`: the tile under (x, z) is column `floor((x + 14948) / 1245.7)`, row `floor((z + 13703) / 1245.7)`, in
+the same DDS form. Ashen Shoal touches two, `mapscreen/6_17.dds` and `7_17.dds`. They lie inside the game's grid, and a
+mod's tile replaces the game's whole picture of its cell, so each is painted in full: the island and the sea around it.
+Rules and limits: [regions.md](regions.md), "The map screen".
 
 ## 9. Where it sits in the lists
 
@@ -418,6 +424,7 @@ mods/
   ashen-shoal/
     mod.json
     minimap/                 6_34.dds 6_35.dds 7_34.dds 7_35.dds
+    mapscreen/               6_17.dds 7_17.dds
     romfs/
       bdat/common/           BTL_EnBookZone.json FLD_FieldNameList.json FLD_NameCondition.json
                              FLD_RegionSet-ashen-shoal.json FLD_WeatherRefer.json FLD_ZoneEnvSe.json
@@ -431,10 +438,10 @@ mods/
 
 Copy the folder into `mods/` whole and add its line to `romfs-enabled.txt` (or turn it on in the Mods tab). Setup's
 **Add archive** takes an archive's `romfs/` folder and, from beside it, `mod.json` ([installer.md](installer.md),
-"Mods"); `minimap/` comes along in builds with #416, and before that is copied into `mods/<id>/` by hand. Releases up
-to 0.1.23 unpack only `romfs/`: without `mod.json` every table that names a `@region:`, `@flag:`, `@reward:` or
-`@row:` is left out, and so is the paint file's region, so with them copy both by hand. Data tables, map pieces and the
-region map are read at start-up: a change applies at the next start.
+"Mods"); `minimap/` and `mapscreen/` come along too (builds before #416 need `minimap/` copied into `mods/<id>/` by
+hand). Releases up to 0.1.23 unpack only `romfs/`: without `mod.json` every table that names a `@region:`, `@flag:`,
+`@reward:` or `@row:` is left out, and so is the paint file's region, so with them copy both by hand. Data tables, map
+pieces and the region map are read at start-up: a change applies at the next start.
 
 What to look at after a start:
 
@@ -447,9 +454,9 @@ What to look at after a start:
   the table doesn't have, a `@kind:name` the `mod.json` doesn't declare.
 - **The log** (`logs/xcx.log`): `map pieces:` lines (what was built, which mod lost which entry), the region lines, and
   a line for every number moved and every file left out.
-- **In the game**: the island's name in the banner and the map's header, its hexagon on the Segments tab, its row in
-  Region Intel (hold ZL on the map) and Map Shortcuts (X), its page in the Survey Reward List, its points, and its
-  checkbox in the Enemy Index filter.
+- **In the game**: the island's name in the banner and the map's header, its picture on the minimap and on the map
+  screen's Map tab, its hexagon on the Segments tab, its row in Region Intel (hold ZL on the map) and Map Shortcuts (X),
+  its page in the Survey Reward List, its points, and its checkbox in the Enemy Index filter.
 
 ## Cost
 
@@ -464,8 +471,6 @@ What a region mod can't do yet without the game's own content:
 
 - **Land.** The recomp has no tool that makes terrain, props or navmesh from the mod's own models or heights: they come
   from the author's own map tools. Collision can be written from the mod's triangles (step 5).
-- **The map screen's picture.** The map (Y) draws the game's own picture under a new region; minimap tiles (step 8)
-  cover only the field minimap.
 - **Enemies of its own.** A region set holds no enemies, and an enemy keeps the region its enemy row names: an enemy
   that shows under the region's Enemy Index checkbox needs an enemy row of the mod's own, whose columns this guide
   doesn't cover.
