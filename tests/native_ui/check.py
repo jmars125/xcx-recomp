@@ -35,7 +35,7 @@ if WIN:
 libs = [] if WIN else ['-ldl', '-lm']
 subprocess.run([CC, *flags, out / 'driver.c', *source, io, *core, *libs, '-o', out / ('host' + EXE)], cwd=ROOT, env=env, check=True)
 # Guest-side adapter: the real registry, intent queue and hook code, a scripted pad, no Lua.
-subprocess.run([CC, *flags, ROOT / 'tests/native_ui/adapter.c', ROOT / 'runtime/native_ui_adapter.c', ROOT / 'runtime/mod_native_ui.c',
+subprocess.run([CC, *flags, ROOT / 'tests/native_ui/adapter.c', ROOT / 'runtime/native_ui_adapter.c', ROOT / 'runtime/mod_native_ui.c', ROOT / 'runtime/session_answers.c',
                 ROOT / 'runtime/mod_settings.c', ROOT / 'tests/native_ui/addon_steps.c', io, '-o', out / ('adapter' + EXE), *libs], cwd=ROOT, env=env, check=True)
 subprocess.run([out / ('adapter' + EXE)], cwd=ROOT, env=env, check=True)
 # The message table text edits; XCX_MESSAGE_TABLE=<the player's us-common_ms.bdat> also checks them on the real table.

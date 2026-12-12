@@ -17,6 +17,7 @@ void rt_dispatch(Cpu *c){(void)c;abort();}
 // The Online routing (runtime/online_route.c) is not linked: the fixture sets the Online mode and who owns each option. set_routes also does
 // what rt_boot does once the route is fixed (rt_native_ui_route_fixed), so every case starts from a route the adapter has read.
 static int route_table[OPT_COUNT],mode_now;int online_owner(int opt){return opt>=0&&opt<OPT_COUNT?route_table[opt]:OWN_GAME;}int online_mode(void){return mode_now;}
+static RtLoaded main_mod={"main",0x7000000000ull,0x3000000ull,0,0,0,0,0,0};const RtLoaded *ldr_module(int i){return i==0?&main_mod:NULL;} // the answer table's view of main
 static int ext_on_now;int online_ext_on(void){return ext_on_now;} // the one session flag: the add-on's online_ext_session (sim_online.c is not linked)
 static void set_routes(int quick,int friends,int create,int passcode){route_table[OPT_QUICK]=quick;route_table[OPT_FRIENDS]=friends;route_table[OPT_CREATE]=create;route_table[OPT_PASSCODE]=passcode;rt_native_ui_route_fixed();}
 void rt_log(const char *s,...){(void)s;}
@@ -171,6 +172,25 @@ static void entry_cases(void){
  assert(blocks_on==blocks_off);
  fake_ret[3]=saved;set_routes(OWN_GAME,OWN_GAME,OWN_GAME,OWN_GAME);
 }
+// The Online rows of the main menu while the add-on's session is up (online_ext_on, the one flag): the answer table gives yes at the named callers of the
+// session query (hook 7) and the ready query (hook 10), and the game's own answer at every other caller. Nothing changes unless the route is ours.
+static const struct { unsigned hook; uint64_t site; } row_sites[]={{7,0x838360},{7,0x838440},{10,0x838448},{7,0x838558},{10,0x838560},{7,0x838640},{10,0x838648}};
+static int rows_answer(int yes){uint64_t r=9;for(unsigned i=0;i<sizeof row_sites/sizeof *row_sites;++i){r=9;int a=hook(row_sites[i].hook,B+row_sites[i].site,0,0,&r);if(yes?!(a&&r==1):a)return 0;}return 1;}
+static int others_decline(void){uint64_t r;return !hook(7,B+0x16190,0,0,&r)&&!hook(7,B+0x6affa8,0,0,&r)&&!hook(7,B+0x929144,0,0,&r)&&!hook(10,B+0x6ec624,0,0,&r)&&!hook(10,B+0x83873c,0,0,&r)&&!hook(10,B+0x929134,0,0,&r) // callers with no row
+  &&!hook(7,B+0x838448,0,0,&r)&&!hook(10,B+0x838360,0,0,&r)&&!hook(7,B+0x715c88,0,0,&r) // a row's caller asked the other check
+  &&!hook(1,B+0x6aff50,0,0,&r)&&!hook(1,B+0xc88d8,0,0,&r)&&!hook(1,B+0x78b5b8,0,0,&r);} // the game's online check: no blanket yes
+static void session_rows_cases(void){
+ const OnlineAddon *saved=addon_test_override;addon_test_override=&fake_addon;
+ mode_now=ONLINE_COOP;set_routes(OWN_GAME,OWN_EXT,OWN_EXT,OWN_EXT);
+ ext_on_now=0;assert(rows_answer(0)&&others_decline()); // no session: the game's answer at every caller, rows or not
+ ext_on_now=1;assert(rows_answer(1)&&others_decline()); // a session: yes at the rows' callers only
+ mode_now=ONLINE_HYBRID;assert(rows_answer(1)&&others_decline()); // Hybrid with a session: the same
+ ext_on_now=0;assert(rows_answer(0)); // Hybrid without one: the game's
+ ext_on_now=1;mode_now=ONLINE_OFF;assert(rows_answer(0)&&others_decline()); // Off and Simulated: the game's answer whatever the flag says
+ mode_now=ONLINE_SIMULATED;assert(rows_answer(0)&&others_decline());
+ mode_now=ONLINE_COOP;set_routes(OWN_GAME,OWN_SIM,OWN_SIM,OWN_SIM);assert(rows_answer(0)); // no card is the add-on's
+ set_routes(OWN_GAME,OWN_EXT,OWN_EXT,OWN_EXT);assert(rows_answer(1)); // the route is ours again
+ ext_on_now=0;mode_now=ONLINE_COOP;set_routes(OWN_EXT,OWN_EXT,OWN_EXT,OWN_EXT);addon_test_override=saved;}
 int main(void){
  uint64_t r;(void)animated_component;
  rt_native_ui_read64=fake_guest_word; // the dialog holder word lives at a guest address the fixture does not have
@@ -588,8 +608,11 @@ set_routes(OWN_EXT,OWN_EXT,OWN_EXT,OWN_EXT);hook(2,B+0x78bab4,0,0,&r); }
   ST64((uint64_t)view_page+0x88,0);ST8((uint64_t)view_page+0x94,0);
  }
 
+ session_rows_cases();
  // Shutdown withdraws the registration: hooks decline, intents are refused.
  mod_native_ui_invalidate();
+ // The mod worker stopped mid-session: the registry is cleared, and the screens still follow online_ext_on(), the one session flag.
+ ext_on_now=1;assert(rows_answer(1));ext_on_now=0;assert(rows_answer(0));
  assert(hook(1,B+0x78b8e4,0,0,&r)&&online_input(2,B+0x7174a4,&r)); // the route does not change: the native add-on keeps the screen
  assert(confirm_option_fake(0xb)&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x12f5);ST8((uint64_t)view_page+0x94,0); // the Lua add-on's handler now refuses: the game's failure window
  assert(!mod_native_ui_confirm(2)&&!mod_native_ui_report_message("alpha",OPEN_WAIT,MOD_NATIVE_OK,NULL)&&!mod_native_ui_toast("alpha","Hello"));

@@ -16,7 +16,7 @@
 extern const char rt_game_name[];
 #define MAIN 0x7000000000ull
 enum { HOOK_STORY, HOOK_ONLINE, HOOK_FLAG, HOOK_SQUAD_IDLE, HOOK_SQUAD_INPUT, HOOK_SQUAD_STATE, HOOK_SQUAD_MESSAGE,
-       HOOK_DETAILS_ONLINE, HOOK_DETAILS_TIMER, HOOK_DETAILS_CLOSE };
+       HOOK_DETAILS_ONLINE, HOOK_DETAILS_TIMER, HOOK_DETAILS_CLOSE, HOOK_ONLINE_READY };
 enum { INPUT_CONFIRM = 4 };
 // recomp/native_ui.py hooks only the 2.0.0 main it checked; any other game has no hook to answer.
 int rt_native_ui_capable(void) { return !strcmp(rt_game_name, "2.0.0"); }
@@ -54,6 +54,48 @@ static int screen_ours(void) {
         if (card_route(card) == OWN_EXT) return 1;
     return 0;
 }
+// What the Online rows of the main menu see while an add-on's session is up (online_ext_on, set by the add-on's online_ext_session; this file
+// keeps no session flag of its own). The game asks two questions of each row, "in an online squad?" (main+0xc8960, hook 7) and "online
+// state ready?" (main+0xc8908, hook 10), and offline both answer no, so the rows stay greyed. Both are answered through the answer table
+// (runtime/session_answers.c) by the caller that asks: a row per named caller, saying what it opens. A caller with no row gets the game's
+// own answer. The rows exist only when the route is ours (Online mode Co-op or Hybrid, an add-on owning a card), and the hooks answer only
+// then, so Off, Simulated and Hybrid without a session behave as the game does.
+//
+// Why a yes is safe at each row: each of these functions is the row's enabled check (68 to 84 lines, docs/research/online-screens/60). It
+// asks the two questions, stores a reason code and returns; no function it calls reads the online object, the session manager or the
+// session, so a yes reaches no object an offline game lacks. That is the difference to the callers left to the game: hook 7's yes replaces a
+// tail call to main+0x4dd310 ("connected?"), after which most callers go on to use the session object (#390's patch notes record a crash
+// that way), so a caller gets a yes only when it has a row here.
+enum { CHECK_IN_SQUAD = 0xc8960, CHECK_READY = 0xc8908 };
+static const struct { uint32_t check, site; const char *why; } session_rows[] = {
+    {CHECK_IN_SQUAD, 0x838360, "the connect row: shows it as already connected; reads no online object"},
+    {CHECK_IN_SQUAD, 0x838440, "the squad-change row's first question: enables it; reads no online object"},
+    {CHECK_READY, 0x838448, "the squad-change row's second question: enables it; reads no online object"},
+    {CHECK_IN_SQUAD, 0x838558, "the member-list row's first question: enables it; reads no online object"},
+    {CHECK_READY, 0x838560, "the member-list row's second question: enables it; reads no online object"},
+    {CHECK_IN_SQUAD, 0x838640, "the ranking row's first question: enables it; reads no online object"},
+    {CHECK_READY, 0x838648, "the ranking row's second question: enables it; reads no online object"},
+};
+static void session_rows_register(int ours) {
+    static int done; // the route is fixed once; a second call (the test fixture changes routes) adds nothing
+    int mode = online_mode();
+    if (done || !ours || (mode != ONLINE_COOP && mode != ONLINE_HYBRID)) return;
+    done = 1;
+    int owner = session_answer_owner("native ui");
+    if (owner < 0) return;
+    for (unsigned i = 0; i < sizeof session_rows / sizeof *session_rows; i++)
+        session_answer_row(owner, session_rows[i].check, session_rows[i].site, SESSION_UP, NULL, 0, session_rows[i].why);
+}
+// Hooks 7 and 10 outside the details screen: the table's answer for this caller, or the game's own. Only with the route ours; the table
+// answers "keep" at once while no add-on's session is on.
+static int session_hook(uint32_t check, Cpu *c) {
+    int mode = online_mode();
+    if (mode != ONLINE_COOP && mode != ONLINE_HYBRID) return 0;
+    int answer = session_answer_call(c, check);
+    if (answer == SESSION_KEEP) return 0;
+    c->x[0] = (uint64_t)answer;
+    return 1;
+}
 static atomic_int cards_owned; // "an add-on owns a card": set once by rt_native_ui_route_fixed(); 0 until then
 // Called once from rt_boot, right after sim_online_init() (the Online mode applied: online_route_apply() or online_route_close()).
 // Mods have loaded by then (rt_mods_start waits for them before rt_boot) and a later add-on registration is refused, so the route
@@ -62,6 +104,7 @@ void rt_native_ui_route_fixed(void) {
     int ours = screen_ours();
     atomic_store_explicit(&cards_owned, ours, memory_order_relaxed);
     rt_log("native ui: the squad screen is %s", ours ? "served by the add-on" : "the game's own");
+    session_rows_register(ours);
 }
 // The add-on has a handler for the card. The struct has one for the friends option and the two private-squad options; none for the first card (the quick match into a public squad).
 static int card_handler(unsigned card) {
@@ -658,6 +701,8 @@ int rt_native_ui_hook(unsigned id, Cpu *c) {
     if (id == HOOK_STORY) return story_hook(c);
     // The route is fixed at start: with no add-on card the game's own path costs this one test.
     if (!atomic_load_explicit(&cards_owned, memory_order_relaxed)) return 0;
+    if (id == HOOK_ONLINE_READY) return session_hook(CHECK_READY, c);
+    if (id == HOOK_DETAILS_ONLINE) return details_hook(id, c) || session_hook(CHECK_IN_SQUAD, c);
     if (id >= HOOK_DETAILS_ONLINE) return details_hook(id, c);
     uint64_t caller = c->x[30];
     switch (id) {
