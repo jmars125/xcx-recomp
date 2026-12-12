@@ -24,8 +24,8 @@ void romfs_mods_claim_also(int (*claims)(const char *key));
 int romfs_mod_file(const char *path, char *out, size_t cap);
 
 // The scene, from the files the game loads (runtime/mod_state.c reads it): 1 when the title screen's files (ev/title/)
-// came after the world's last (gimmick/world_info.bin, map/mapcoli/); and how many times the world loaded after the
-// title.
+// came after the world's last (gimmick/world_info.bin, map/mapcoli/; after the menu's Load the map's own gimmick files
+// too); and how many times the world loaded after the title.
 int romfs_mods_at_title(void);
 uint32_t romfs_mods_world_loads(void);
 int rt_world_loaded(void);   // 1 in the world after the title screen; 0 at the title and before either

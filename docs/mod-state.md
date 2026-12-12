@@ -62,8 +62,9 @@ that slot (one made without the recomp, or with mod state off) is never applied.
 The file is JSON with keys in a fixed order: `format` (1), `mods` (one section per mod: `flags`, `rewards`,
 `version`), `player`, `save_time`, `slot`, any top-level parts this version doesn't know, `written_by`, and a
 `checksum`: FNV-1a 64-bit, as 16 hex digits, over every byte before the line that holds it. A file whose checksum
-doesn't match (a hand edit voids it), or whose `format` is newer than this version writes, is not used and is renamed
-to `state-<slot>.json.bad`, so it is never overwritten; the log says so.
+doesn't match (a hand edit voids it), or whose `format` is newer than this version writes, is not used; the log says so.
+It stays in place until a save is made in that slot: then it is renamed to `state-<slot>.json.bad`, so it is never
+overwritten.
 
 ## Rules
 
@@ -75,7 +76,9 @@ to `state-<slot>.json.bad`, so it is never overwritten; the log says so.
 - **Loads.** A slot's state replaces the one in memory when the slot is loaded. The save and load screens read every
   slot whole to list them; such a read changes nothing: the file of another save never matches the game's save time, and
   the save in play is read again from its file only when it is loaded again (from the title screen or the in-game menu's
-  Load; that drops what wasn't saved, as the game does). A save loaded without a state file starts empty: when the game
+  Load; that drops what wasn't saved, as the game does). The title screen reads every slot too, and Continue loads the
+  newest save, which need not be in the slot read last: of the slots read there, the one whose file has the save time the
+  game holds is the one applied. A save loaded without a state file starts empty: when the game
   holds a save time the state isn't for, with no save being written and no load waiting for its file, for two seconds,
   the state is cleared. Values the game set since that load began are kept. A New Game is meant to be caught the same
   way. A save loaded with the in-game menu's Data > Load brings its state file, or starts empty without one. Another
@@ -216,7 +219,7 @@ when the in-game menu's Data > Load loads a save. `runtime/boot.c` calls it once
   A mod's collectibles held live in the mod state, so a build without this, or the save loaded with the mod off,
   shows none of them (they come back when the mod is on again on a build with it). Bits 29-31 of an entry's first
   word are not kept for a mod's collectibles.
-- A load whose game data takes more than a minute to hold the save's time after its slot was read is not given its
-  file.
+- A load whose game data takes more than a minute to hold the save's time is not given its file (counted from the slot's
+  read for the menu's Load, from the end of the title screen for a save picked there).
 - The spot outside mod land is the last one sampled; a save made on a mod's land in a session that never left it uses
   the spot from the file it loaded.

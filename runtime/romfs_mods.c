@@ -887,9 +887,14 @@ static uint32_t scene;
 uint32_t romfs_mods_scene(void) { return __atomic_load_n(&scene, __ATOMIC_RELAXED); }
 int romfs_mods_at_title(void) { return (int)(romfs_mods_scene() & 1); }
 uint32_t romfs_mods_world_loads(void) { return romfs_mods_scene() >> 1; }
-// (the menu's Load runs fld_continue, which loads the world's map information and collision again, as a load from the
-// title does: that ends the "at the title" this sets)
-void romfs_mods_load_started(void) { __atomic_or_fetch(&scene, 1, __ATOMIC_RELAXED); }
+// The menu's Load runs fld_continue, which loads the world again: that ends the "at the title" this sets. A save in the
+// area the game was in finds the map information and the collision still in memory, and only the map's own gimmick files
+// are read again, so those count too until the load has ended.
+static int menu_load;
+void romfs_mods_load_started(void) {
+    __atomic_or_fetch(&scene, 1, __ATOMIC_RELEASE);   // first: a file read in between must not use menu_load up
+    __atomic_store_n(&menu_load, 1, __ATOMIC_RELEASE);
+}
 // 1 once a save is loaded (or a new game started): the world's files were read after the title screen's. 0 at the
 // title and before the game has read either (romfs_game_in_world counts that "not known yet" as in the world). One read
 // of the scene word, so the count and the title bit are from the same moment.
@@ -957,8 +962,11 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
     if (!strncmp(one, "ev/title/", 9)) {
         __atomic_store_n(&in_world, 0, __ATOMIC_RELAXED);
         __atomic_or_fetch(&scene, 1, __ATOMIC_RELAXED);
-    } else if (!strcmp(one, "gimmick/world_info.bin") || !strncmp(one, "map/mapcoli/", 12)) {
+        __atomic_store_n(&menu_load, 0, __ATOMIC_RELAXED);
+    } else if (!strcmp(one, "gimmick/world_info.bin") || !strncmp(one, "map/mapcoli/", 12) ||
+               (__atomic_load_n(&menu_load, __ATOMIC_ACQUIRE) && !strncmp(one, "gimmick/", 8) && strstr(one, "/arrangement_"))) {
         __atomic_store_n(&in_world, 1, __ATOMIC_RELAXED);
+        __atomic_store_n(&menu_load, 0, __ATOMIC_RELAXED);
         uint32_t s = __atomic_load_n(&scene, __ATOMIC_RELAXED);   // at the title: off it, one world load more
         while ((s & 1) && !__atomic_compare_exchange_n(&scene, &s, s + 1, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
     }

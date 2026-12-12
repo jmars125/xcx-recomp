@@ -111,6 +111,9 @@ static void verify(int yes, const char *what) {
 #define PART(n) static int part##n(const char *key) { return !strcmp(key, "part" #n); }
 PART(0) PART(1) PART(2) PART(3) PART(4) PART(5) PART(6) PART(7) PART(8) PART(9)
 PART(10) PART(11) PART(12) PART(13) PART(14) PART(15) PART(16) PART(17) PART(18) PART(19)
+// the game asking the archive for a file
+static void asks(const char *path) { romfs_mod_declines(77, (uint64_t)(uintptr_t)path); }
+
 static int (*const parts[])(const char *) = {part0, part1, part2, part3, part4, part5, part6, part7, part8, part9,
                                              part10, part11, part12, part13, part14, part15, part16, part17, part18,
                                              part19};
@@ -337,6 +340,36 @@ int main(void) {
     verify(lookup("zone/zone0001.atr", NULL, 0, NULL) == 1, "a mod with only paint files has the raster");
     plat_mutex_unlock_shared(&lock);
     verify(!romfs_mod_file("rom:/zone/zone0001.atr", out, sizeof out), "unmerged paint alone serves no file");
+
+    // at the title or in the world, from the files the game asks for
+    scene = 0;
+    asks("gimmick/1501/arrangement_npcpopdata.gimk");
+    verify(!rt_world_loaded() && !romfs_mods_world_loads(), "not in the world before the title and the world's files");
+    asks("ev/title/a.bin");
+    verify(romfs_mods_at_title() && !rt_world_loaded(), "the title's scene: at the title");
+    asks("gimmick/1501/arrangement_npcpopdata.gimk");
+    verify(!rt_world_loaded(), "at the title a map's gimmick file alone is not the world");
+    asks("gimmick/world_info.bin");
+    verify(rt_world_loaded() && romfs_mods_world_loads() == 1, "the world's information: in the world");
+    asks("gimmick/1501/arrangement_npcpopdata.gimk");
+    asks("map/mapcoli/a.bin");
+    verify(rt_world_loaded() && romfs_mods_world_loads() == 1, "a fast travel's files: the same world");
+    romfs_mods_load_started();
+    verify(!rt_world_loaded() && romfs_mods_at_title(), "the menu's Load: not in the world");
+    asks("chr/np/np009001.wismt");
+    verify(!rt_world_loaded(), "other files don't end that");
+    asks("gimmick/1501/arrangement_npcpopdata.gimk");
+    verify(rt_world_loaded() && romfs_mods_world_loads() == 2, "in the same area only the map's gimmick files are read: a new world");
+    asks("gimmick/1501/arrangement_npcpopdata.gimk");
+    verify(romfs_mods_world_loads() == 2, "a fast travel after it is the same world");
+    romfs_mods_load_started();
+    asks("map/mapcoli/a.bin");
+    asks("gimmick/1601/arrangement_npcpopdata.gimk");
+    verify(rt_world_loaded() && romfs_mods_world_loads() == 3, "a Load into another area counts once");
+    romfs_mods_load_started();
+    asks("ev/title/a.bin");
+    asks("gimmick/1501/arrangement_npcpopdata.gimk");
+    verify(!rt_world_loaded(), "a Load that ends at the title leaves nothing behind");
 
     // English text standing in for a language's (gather): a has English names, help and 18 more tables (past the JSON
     // list's first growth), a Japanese help of its own and a whole French file; b English names only

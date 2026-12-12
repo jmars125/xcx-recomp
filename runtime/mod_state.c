@@ -107,6 +107,12 @@ static char pending[MOD_STATE_SLOT_MAX];        // a slot the game read whose st
 static int pending_known;       // its file was read: pending_want = its save time (0: no usable file)
 static uint32_t list_gen;       // romfs_mods_generation() the enabled mods were last read at
 static uint32_t pending_want;
+// The slots read at the title (it reads them all, often within a frame): the one the game then holds need not be the
+// last. They stay until LOAD_WAIT_MS after the title, or a read in the world.
+static struct { char name[MOD_STATE_SLOT_MAX]; int known; uint32_t want; } listed[16];
+static int nlisted;
+static uint64_t listed_until;   // plat_now_ms until which they may still load
+static uint32_t listed_world;   // the world load they were read for (stamp_world_now() then)
 static uint64_t load_until;     // plat_now_ms until which a slot the game read may still load (load_gen: its generation)
 static uint32_t load_gen;
 static uint64_t differ_since;   // plat_now_ms at which the game data's save time began to differ from stamp (0: equal)
@@ -114,8 +120,10 @@ static uint64_t next_sample;
 static uint32_t differ_gen;
 static int held;                // the state is the one of the save the game holds
 static int pending_title;       // the slot was read at the title screen (a load), not in the world (the save screen)
-static uint32_t applied_world;  // romfs_mods_world_loads() when a slot's state was last applied
+static uint32_t applied_world;  // the world load a slot's state was last applied for (stamp_world_now() then)
 static uint32_t stamp_world;    // the world load stamp belongs to (stamp_world_now() when it was taken)
+static int differ_title;        // the game data's save time left the stamp at the title: another save, not a fast travel
+static int was_title;           // the last update was at the title
 // The slot read last, what became of it, and the stamp when it was read: the save a Load from the in-game menu loads
 static char last_read[MOD_STATE_SLOT_MAX];
 static enum { READ_WAITING, READ_NO_FILE, READ_APPLIED, READ_HELD } read_outcome;
@@ -140,10 +148,18 @@ static int enabled(void) {
     return !o;
 }
 
-// The world load a stamp taken now belongs to: the current one in the world; at the title, the one about to load.
+// The world load a stamp taken now belongs to: the current one in the world; at the title, the one about to load. The
+// game puts the newest save's data in place by itself at start-up, before it has read the title's files (scene 0): that
+// is the first world load, the one Continue makes.
 static uint32_t stamp_world_now(void) {
     uint32_t s = romfs_mods_scene();
-    return (s >> 1) + (s & 1);
+    return s ? (s >> 1) + (s & 1) : 1;
+}
+
+// In the world the stamp belongs to, with no title screen since. (Scene 0 for good: the game's files are not followed.)
+static int same_world(void) {
+    uint32_t s = romfs_mods_scene();
+    return s ? s == stamp_world * 2 : stamp_world == 1;
 }
 
 static void *grow(void *p, int *cap, int need, size_t size) {
@@ -1004,6 +1020,8 @@ void mod_state_slot_written(const char *name) {
     plat_mutex_unlock(&lock);
 }
 
+static char *checked_text(const char *path, uint64_t *size, uint32_t *time, int replacing);
+
 void mod_state_before_commit(const char *work_root) {
     if (!enabled()) return;
     uint64_t gd = LD64(GAMEDATA_PTR);
@@ -1047,6 +1065,9 @@ void mod_state_before_commit(const char *work_root) {
     plat_file_mkdir_p(dir);
     for (int i = 0; i < n; i++) {
         snprintf(path, sizeof path, "%s/state-%s.json", dir, slots[i]);
+        uint64_t size;
+        uint32_t time;
+        if (plat_file_exists(path)) free(checked_text(path, &size, &time, 1));   // one it can't read is set aside
         int ok = plat_file_write(path, texts[i], strlen(texts[i]));
         free(texts[i]);
         rt_log("mods: state of %s (save of %u) %s%s", slots[i], t, ok ? "written" : "NOT written (write failed)",
@@ -1079,7 +1100,7 @@ static void read_section(J *j, const char *owner) {
 }
 
 // The file's text when its checksum checks, else NULL; *time = its save_time (0 when absent).
-static char *checked_text(const char *path, uint64_t *size, uint32_t *time) {
+static char *checked_text(const char *path, uint64_t *size, uint32_t *time, int replacing) {
     char *text = (char *)plat_file_read(path, size);
     if (!text) return NULL;
     char *t = realloc(text, *size + 1);   // NUL-terminated for sscanf (before any pointer into it is taken)
@@ -1093,13 +1114,18 @@ static char *checked_text(const char *path, uint64_t *size, uint32_t *time) {
     const char *fmt = strstr(text, "\n  \"format\": ");
     if (!ck || sscanf(ck, "\"checksum\": \"%16llx\"", &want) != 1 || ck < text + 2 ||
         fnv64(text, (size_t)(ck - 2 - text)) != want || !fmt || strtoul(fmt + 13, NULL, 10) > STATE_FORMAT) {
-        // Damaged (a hand edit voids the checksum) or written by a newer runtime: set aside, never overwritten.
-        char bad[1400];
-        snprintf(bad, sizeof bad, "%s.bad", path);
-        int kept = plat_file_replace(path, bad);
-        rt_log("mods: %s: %s; not used%s", path, fmt && strtoul(fmt + 13, NULL, 10) > STATE_FORMAT
-               ? "written by a newer version of the mod state" : "the checksum does not match",
-               kept ? " (kept as .bad)" : "");
+        // Damaged (a hand edit voids the checksum) or written by a newer runtime: not used, and set aside before a save
+        // replaces it. Until then it stays where it is, so a newer runtime still finds it.
+        const char *why = fmt && strtoul(fmt + 13, NULL, 10) > STATE_FORMAT
+                              ? "written by a newer version of the mod state" : "the checksum does not match";
+        static int said;   // (the title and the save screens look at every slot)
+        if (replacing) {
+            char bad[1400];
+            snprintf(bad, sizeof bad, "%s.bad", path);
+            rt_log("mods: %s: %s; %s", path, why, plat_file_replace(path, bad) ? "kept as .bad" : "could not be kept as .bad");
+        } else if (__atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < 8) {
+            rt_log("mods: %s: %s; not used", path, why);
+        }
         free(text);
         return NULL;
     }
@@ -1113,7 +1139,7 @@ static char *checked_text(const char *path, uint64_t *size, uint32_t *time) {
 static int read_state(const char *path, uint32_t g) {
     uint64_t size = 0;
     uint32_t t;
-    char *text = checked_text(path, &size, &t);
+    char *text = checked_text(path, &size, &t, 0);
     if (!text) return 0;
     clear_state(g);
     J j = {text, text + size, 0, 0};   // the checksum covers what comes before its own line
@@ -1171,16 +1197,37 @@ static int read_state(const char *path, uint32_t g) {
 // A slot the game read: its state file is applied once the game data holds the file's save time (the load has
 // filled it). Reading a slot without loading it (or a file from an older save in that slot) never matches, and the
 // candidate is dropped after LOAD_WAIT_MS.
-static void know_pending(void) {   // the pending slot's file save time, read once per load
-    if (pending_known) return;
+static uint32_t slot_file_time(const char *slot) {   // the save time in a slot's state file (0: no usable file)
     char path[1300];
-    snprintf(path, sizeof path, "%s/mods/state-%s.json", save_dir, pending);
-    pending_known = 1;
-    pending_want = 0;
+    snprintf(path, sizeof path, "%s/mods/state-%s.json", save_dir, slot);
     uint64_t size;
-    char *text = save_dir[0] && plat_file_exists(path) ? checked_text(path, &size, &pending_want) : NULL;
-    if (!text) pending_want = 0;
+    uint32_t want = 0;
+    char *text = save_dir[0] && plat_file_exists(path) ? checked_text(path, &size, &want, 0) : NULL;
+    if (!text) want = 0;
     free(text);
+    return want;
+}
+
+static void know_pending(void) {   // the pending slot's file save time, read once per load
+    if (!pending_known) pending_want = slot_file_time(pending);
+    pending_known = 1;
+}
+
+// The save the game holds is one the title listed: that slot is the one to apply (apply_pending leaves the state alone
+// when it was already applied for this load of the world).
+static void take_listed(uint32_t now) {
+    if (romfs_mods_at_title()) listed_until = plat_now_ms() + LOAD_WAIT_MS;
+    else if (plat_now_ms() >= listed_until) nlisted = 0;
+    if (listed_world != stamp_world_now()) nlisted = 0;   // an earlier title's: this one reads the slots again
+    int hit = -1;
+    for (int i = 0; i < nlisted; i++) {
+        if (!listed[i].known) listed[i].want = slot_file_time(listed[i].name), listed[i].known = 1;
+        if (listed[i].want && listed[i].want == now) hit = i;   // (the last read of them, if two have the same time)
+    }
+    if (hit < 0) return;
+    snprintf(pending, sizeof pending, "%s", listed[hit].name);
+    pending_want = now;
+    pending_known = pending_title = 1;
 }
 
 static void apply_pending(uint64_t gd) {
@@ -1197,7 +1244,7 @@ static void apply_pending(uint64_t gd) {
         if (plat_now_ms() >= load_until) pending[0] = 0;
         return;
     }
-    if (held && now == stamp && !force_apply && !(pending_title && romfs_mods_world_loads() != applied_world)) {
+    if (held && now == stamp && !force_apply && !(pending_title && stamp_world_now() != applied_world)) {
         // The save the game already holds: read in the world (its save screen lists the slots by reading them whole),
         // or read again while the same load is still at the title. The state in memory is the newer; nothing to load.
         pending[0] = 0;
@@ -1207,7 +1254,7 @@ static void apply_pending(uint64_t gd) {
     held = 1;
     read_outcome = READ_APPLIED;
     force_apply = 0;
-    applied_world = romfs_mods_world_loads();
+    applied_world = stamp_world_now();
     int ok = read_state(path, load_gen);
     if (!ok) clear_state(load_gen);
     loads++;
@@ -1306,6 +1353,17 @@ void mod_state_save_read(const char *name) {
     force_apply = 0;
     pending_title = romfs_mods_at_title();
     pending_known = 0;
+    int at = 0;
+    if (!pending_title) nlisted = 0;   // the save and load screens: the slot read last is the one
+    while (at < nlisted && strcmp(listed[at].name, name)) at++;
+    if (pending_title) {   // to the end of the list; a full one drops the slot read longest ago (the game has four)
+        if (at == (int)(sizeof listed / sizeof *listed)) at = 0;
+        if (at < nlisted) memmove(&listed[at], &listed[at + 1], (size_t)(--nlisted - at) * sizeof *listed);
+        snprintf(listed[nlisted].name, sizeof listed->name, "%s", name);
+        listed[nlisted++].known = 0;
+        listed_until = plat_now_ms() + LOAD_WAIT_MS;
+        listed_world = stamp_world_now();
+    }
     load_until = plat_now_ms() + LOAD_WAIT_MS;
     load_gen = ++gen;   // values the game sets from now on belong to the save it loads
     int log = active();
@@ -1336,7 +1394,7 @@ void mod_state_menu_load(void) {
         cleared = had;
     } else if (read_outcome == READ_APPLIED) {
         // its state was applied while the Load screen was up: it belongs to the new world
-        stamp_world = stamp_world_now();
+        stamp_world = applied_world = stamp_world_now();
     } else if (read_outcome == READ_HELD) {
         // the save held, loaded again: its file is applied again, as the game drops what wasn't saved
         snprintf(pending, sizeof pending, "%s", last_read);
@@ -1390,7 +1448,27 @@ void mod_state_update(void) {
         sample_outside = outside;
         if (outside) memcpy(sample_pos, pos, sizeof pos);
     }
+    int title = romfs_mods_at_title();
+    if (gd && nlisted) take_listed(LD32(gd + GD_SAVE_TIME));
     if (gd && pending[0]) apply_pending(gd);
+    if (!title && pending_title) pending[0] = 0;   // out of the title the list has the late ones: hold nothing else off
+    if (gd && !title && held && LD32(gd + GD_SAVE_TIME) == stamp && stamp_world != stamp_world_now() && !pending[0]) {
+        // In the world again after a title screen, with the save held before it, and no state file applied for it there:
+        // its slot was only read before the title's first file (those reads end with the newest save), or it has none
+        // (made before its first mod, say). What wasn't saved went with the title either way.
+        if (stamp && last_read[0] && slot_file_time(last_read) == stamp) {
+            snprintf(pending, sizeof pending, "%s", last_read);
+            pending_want = stamp;
+            pending_known = pending_title = 1;
+            apply_pending(gd);
+        } else {
+            int had = active();
+            clear_state(load_gen);
+            loads++;
+            stamp_world = stamp_world_now();
+            if (had) rt_log("mods: no mod state file was read for the save of %u: the mod state starts empty", stamp);
+        }
+    }
     if (gd) {
         // A save time that differs with no save behind it: the game holds a save this state isn't for (one loaded
         // without a mod state file, or a New Game). After NEW_GAME_MS of that, without a save being
@@ -1398,6 +1476,8 @@ void mod_state_update(void) {
         // stays. A save the game is writing ends the difference at its Commit. Another save is only reached through
         // the title screen: in the world with no title since, the difference is the game's own (a fast travel).
         uint32_t now = LD32(gd + GD_SAVE_TIME);
+        if (now == stamp) differ_title = 0;
+        else if (title || was_title) differ_title = 1;   // (or between the last update there and this one)
         // (a load at the title whose file waits for the game data to hold its save time holds this off: a slow load
         // must not clear the state the file then brings)
         if (now == stamp || fs_save_busy() || nwritten || (pending[0] && pending_title)) {
@@ -1405,9 +1485,10 @@ void mod_state_update(void) {
         } else if (!differ_since) {
             differ_since = now_ms ? now_ms : 1;
             differ_gen = now_ms < load_until ? load_gen : ++gen;
-        } else if (now_ms - differ_since >= NEW_GAME_MS && held && romfs_mods_scene() == stamp_world * 2) {
+        } else if (now_ms - differ_since >= NEW_GAME_MS && held && same_world() && !differ_title) {
             // In the world, with no title screen since the state became this save's: the game moved its own save time
             // (a fast travel re-stamps it). The same play goes on: the state follows the new time and keeps its values.
+            // A time that moved at the title is another save or a New Game picked there, not this.
             static int said;
             if (active() && said++ < 4)
                 rt_log("mods: the save time moved in the world (%u -> %u): the mod state follows", stamp, now);
@@ -1425,6 +1506,7 @@ void mod_state_update(void) {
             differ_since = 0;
         }
     }
+    was_title = title;
     plat_mutex_unlock(&lock);
 }
 
