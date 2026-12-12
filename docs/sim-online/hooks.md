@@ -1,7 +1,7 @@
 # Simulated online: hooks
 
 Every place simulated online touches the game's code, for game version 2.0.0. Addresses are offsets in `main`. The
-patches live in `recomp/patches-upd.txt`, set `sim_online`.
+patches live in `recomp/patches-upd.txt`.
 
 ## How a redirect works
 
@@ -26,6 +26,7 @@ pops the frame itself. `tests/sim_online_hooks_test.py` checks that our sites an
 | Set | Switch | On when |
 |---|---|---|
 | `sim_online` | `XCX_SIM_ONLINE` | any Online option is ours (Online mode Simulated or Hybrid) |
+| `squad_local` | `XCX_SQUAD_TASKS_PATCH` | in a simulated squad while squad tasks are ours (turned on at the join, off at the leave) |
 
 ## The session test (not a patch set)
 
@@ -52,6 +53,18 @@ on, from the rows its owners register. See [coop.md](coop.md), "The answer table
 Answering "connected" yes needs the objects behind it: a feature that opens a session after login reads the session
 object login would have made, so the stand-in sessions above come with the yes. The squad cards that reach Nintendo's
 library get answers of their own for the same reason, even while simulated online has nobody to put in those squads.
+
+## `squad_local`: squad tasks without a server
+
+| Site | What the game does there | What we do |
+|---|---|---|
+| 0x17c748 | the task manager's "task live" check (a task set and a squad session held) | yes whenever a task is set |
+| 0x17d8b0 | the panel's time left gives up without the server's time | use 0 as "now" (we keep the start and end relative to now) |
+| 0x17db70, 0x17de2c | the kill and pickup handlers stop without a valid session | always count |
+| 0x17c5f0 | the slot counter stops without a valid session | always count |
+
+The task itself is started by `runtime/squad_local.c`, which builds the document the server would have sent and
+hands it to the game's own apply function ([squad-tasks.md](squad-tasks.md)).
 
 ## Our wording
 

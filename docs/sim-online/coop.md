@@ -60,9 +60,11 @@ goes to `game` in Co-op, and in Hybrid to `sim` if simulated online serves it, e
 | `create` | card 3, Create Private Squad | game | game | ext | ext |
 | `passcode` | card 4, Play in Private Squad | game | game | ext | ext |
 | `members` | the squad's records in the Player List | game | sim | ext | sim |
-| `social`, `feed`, `tasks`, `nemesis`, `scout` | following, the notices, squad tasks, Global Nemesis, the Scout Console | game | game | ext | ext |
+| `tasks` | squad tasks, their counts and rewards | game | sim | ext | sim, or ext when the add-on serves it |
+| `social`, `feed`, `nemesis`, `scout` | following, the notices, Global Nemesis, the Scout Console | game | game | ext | ext |
 
-Simulated online answers `connect`, `quick` and `members` so far (the list `answered` in `runtime/online_route.c`).
+Simulated online answers `connect`, `quick`, `members` and `tasks` so far (the list `answered` in
+`runtime/online_route.c`).
 An option it doesn't answer stays `game` in Simulated and in Hybrid unless the add-on registered it; each later part
 of simulated online adds its options to that list.
 
@@ -323,7 +325,7 @@ python tests/sim_online_hooks_test.py
 
 ## Limits
 
-- `social`, `feed`, `tasks`, `nemesis` and `scout` are routed in the table, but simulated online doesn't serve them
+- `social`, `feed`, `nemesis` and `scout` are routed in the table, but simulated online doesn't serve them
   yet; in Hybrid an add-on that registers one of them gets it.
 - `online_ext_session` changes the game's "connected", "same user" and time-left answers only while the patch set is
   on (Hybrid). In Co-op the game's own code answers them.

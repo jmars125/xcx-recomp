@@ -27,9 +27,9 @@ static const char *const mode_names[] = {"off", "simulated", "coop", "hybrid"};
 
 // The options simulated online answers in this build. An option not listed stays the game's in every mode (its host
 // functions give the game's offline answers): each part of simulated online lists the options it serves, so a build
-// with only some parts never routes an option to code that isn't there. Here: Connect to Server, Quick Assignment
-// and the squad's member records.
-static const unsigned char answered[OPT_COUNT] = {[OPT_CONNECT] = 1, [OPT_QUICK] = 1, [OPT_MEMBERS] = 1};
+// with only some parts never routes an option to code that isn't there. Here: Connect to Server, Quick Assignment,
+// the squad's member records and squad tasks.
+static const unsigned char answered[OPT_COUNT] = {[OPT_CONNECT] = 1, [OPT_QUICK] = 1, [OPT_MEMBERS] = 1, [OPT_TASKS] = 1};
 
 // The co-op add-on, as registered: a copy, with the fields the add-on's struct didn't have left zero.
 static OnlineAddon addon;

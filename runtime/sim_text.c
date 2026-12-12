@@ -30,7 +30,16 @@ typedef struct { uint32_t table, row; const char *text; } Line;
 static const Line lines[] = {
     // Tutorial: Intro to Squads (shown by Connect to Server and Change Squad)
     {TIPS, 693422046u, "Intro to Squads"},
+    {TIPS, 1062925838u, "Joining a " RED "squad" BLUE " links you with " RED "BLADEs" BLUE " across Mira.\n"
+                        "Your squad shares its tasks and rewards."},
     {TIPS, 1947596136u, "Your squad is simulated on this system.\nNo internet connection is needed."},
+    // Tutorial: Squad Tasks, pages 1 and 3 (page 2, where to check them, stays)
+    {TIPS, 321346841u, "Squad tasks are small objectives your squad takes on together.\n"
+                       "A new set arrives when the last one's time is up. Squad mates\n"
+                       "chip in as they work, and your part earns you Material Tickets."},
+    {TIPS, 2264848841u, "A squad task icon marks your current tasks' targets.\n"
+                        "Everyone in the squad counts toward them,\n"
+                        "so clearing all five is a team effort!"},
     // Tutorial: Online Mode and Offline Mode, the membership line
     {TIPS, 2198958457u, "Your squad is simulated on this system,\nso no internet connection is needed."},
     // Squad screen: Quick Assignment's description (the game's own name for the card stays)
@@ -57,9 +66,11 @@ static unsigned card_options(uint32_t table, uint32_t row) {
     }
 }
 
-// A card's own line (its name or description) says what simulated online does with that card, so it is written only
-// while the card is ours: the card's option, 0 for other lines.
+// A card's own line (its name or description), or a Squad Tasks tutorial page, says what simulated online does with
+// that card or with squad tasks, so it is written only while that option is ours: the option, 0 for other lines.
 static unsigned card_ours(uint32_t table, uint32_t row) {
+    if (table == TIPS)   // Intro to Squads' tasks line; Squad Tasks, pages 1 and 3
+        return row == 1062925838u || row == 321346841u || row == 2264848841u ? 1u << OPT_TASKS : 0;
     if (table != SCREENS) return 0;
     switch (row) {
     case 3024467750u: return 1u << OPT_QUICK;   // Quick Assignment's description

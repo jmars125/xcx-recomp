@@ -8,9 +8,11 @@ simulated online writes nothing of its own into the game's save data. Paths are 
 
 1. **Nothing of ours goes into the game's save data.** What simulated online needs to remember lives in files of its
    own in the profile. The game's flags and marks are never borrowed.
-2. **Missing or broken files of ours mean a fresh start, never a broken game.** Each file is read with checks; one
+2. **What lands in the save, the game writes itself.** Squad task rewards (Material Tickets) go through the game's
+   own calls, so the save holds them exactly as an online session would have left them.
+3. **Missing or broken files of ours mean a fresh start, never a broken game.** Each file is read with checks; one
    that fails them is ignored and made again.
-3. **Off means off.** With Online mode Off, none of our files is read or written and none of our patches is active.
+4. **Off means off.** With Online mode Off, none of our files is read or written and none of our patches is active.
 
 ## Per player: the profile
 
