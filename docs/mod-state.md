@@ -60,10 +60,11 @@ game loads a slot, the file is used only once the loaded game holds that same ti
 that slot (one made without the recomp, or with mod state off) is never applied.
 
 The file is JSON with keys in a fixed order: `format` (1), `mods` (one section per mod: `flags`, `rewards`,
-`version`), `player`, `save_time`, `slot`, any top-level parts this version doesn't know, `written_by`, and a
-`checksum`: FNV-1a 64-bit, as 16 hex digits, over every byte before the line that holds it. A file whose checksum
-doesn't match (a hand edit voids it), or whose `format` is newer than this version writes, is not used and is renamed
-to `state-<slot>.json.bad`, so it is never overwritten; the log says so.
+`version`, and `values` when there are some), `player`, `save_time`, `sites` (when there are some), `slot`, any
+top-level parts this version doesn't know, `written_by`, and a `checksum`: FNV-1a 64-bit, as 16 hex digits, over every
+byte before the line that holds it. A file whose checksum doesn't match (a hand edit voids it), or
+whose `format` is newer than this version writes, is not used and is renamed to `state-<slot>.json.bad`, so it is
+never overwritten; the log says so.
 
 ## Rules
 
@@ -71,7 +72,7 @@ to `state-<slot>.json.bad`, so it is never overwritten; the log says so.
   file, so turning the mod on again brings its progress back. This also holds when mods are switched while the game
   runs (the recomp follows the enabled mods as the file loader reads `mods/romfs-enabled.txt`, and a mod updated in
   place has its `mod.json` read again). Top-level parts of the file this version doesn't know are kept as they are;
-  inside a mod's section only `flags`, `rewards` and `version` are kept.
+  inside a mod's section only `flags`, `rewards`, `values` and `version` are kept.
 - **Loads.** A slot's state replaces the one in memory when the slot is loaded. The save and load screens read every
   slot whole to list them; such a read changes nothing: the file of another save never matches the game's save time, and
   the save in play is read again from its file only when it is loaded again (from the title screen or the in-game menu's
@@ -86,6 +87,23 @@ to `state-<slot>.json.bad`, so it is never overwritten; the log says so.
   warp the position changes before the region does). A save made on a mod's land and loaded with that mod off would put
   the party in the sea or a void; the party is moved to that spot instead (all four positions of the game data, before
   the world loads them), and the log says so.
+- **FrontierNav sites.** The game saves a site's state (found, the data probe on it) in its own save data by site
+  number. A mod's site keeps its number as long as the records file does ([mod-ids.md](mod-ids.md)); with that file
+  lost, on another computer, or after its number went to another mod while it was off, it has another one. So the file
+  records every mod site by mod id and name, with its number and its state in that save:
+
+  ```json
+  "sites": { "mods": { "ashen-shoal": { "fn/ashen-shoal": [110, 1, 0, 0] } }, "save_time": 1797025283 }
+  ```
+
+  When the save loads, each recorded site's state goes to the number the site has now, before the world loads. A number
+  whose recorded site is elsewhere now, or off, goes back to not found, so a site never gets another site's probe. The
+  records of a mod that is off stay in the file, and its probes come back with it; the save's own data has them as not
+  found meanwhile, which is what a build without these records reads. A save without records is left as it is. An
+  older build copies the records unchanged into the saves it writes; the save time inside them no longer fits then, and
+  they are not used, as they may be older than the save. The game reads its site table once, at start-up: a mod
+  switched while the game runs brings or takes its sites at the next start, and until then the sites of this start stay
+  in play and are recorded.
 
 ## Features of the runtime that mods switch on
 

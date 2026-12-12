@@ -176,4 +176,5 @@ exact, a local number only where the census knows the column.
 - One `mod.json` declares at most 4096 names, and the enabled mods' rows at most 252 tables; past either, the
   rest get no number, with a line. A row name is one name across tables (`@row:` names no table).
 - The records file is per profile (per game folder). A save copied to another computer with another records file may
-  meet other numbers for mods that were set up there in another order.
+  meet other numbers for mods that were set up there in another order. The mod state keeps what it holds by name, so it
+  follows: flags, rewards and FrontierNav sites ([mod-state.md](mod-state.md)).

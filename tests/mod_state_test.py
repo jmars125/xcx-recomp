@@ -596,6 +596,117 @@ class ModState(unittest.TestCase):
         self.assertEqual(sum('loaded: its mod state read' in line for line in out), 1)
         self.assertEqual(sum('the party goes to' in line for line in out), 1)
 
+    # ---- FrontierNav sites of mods: their saved state follows their names
+    # Both mods want site 110 and no records file is kept, so each session hands the numbers out in priority order.
+
+    def site_mods(self, *on):
+        for i in ('shoal', 'cove', 'atoll'):
+            self.mod(i, {'id': i, 'sites': [{'name': f'fn/{i}', 'id': 110}]})
+        self.enable(*on)
+
+    def sites(self, out):
+        return [line[6:] for line in out if line.split(' ')[0] == 'sites']
+
+    def recorded(self):
+        return self.state()['sites']['mods']
+
+    def test_a_sites_saved_state_follows_its_name(self):
+        self.site_mods('shoal', 'cove', 'atoll')
+        self.run_script('newgame', 'site 110 1 0 0', 'site 111 26 2 3', *self.save())
+        self.assertEqual(self.recorded(), {'shoal': {'fn/shoal': [110, 1, 0, 0]}, 'cove': {'fn/cove': [111, 26, 2, 3]},
+                                           'atoll': {'fn/atoll': [112, 254, 0, 0]}})
+        self.enable('atoll', 'shoal', 'cove')   # every site at another's old number
+        out = self.run_script('newgame', 'site 110 1 0 0', 'site 111 26 2 3', *self.load(), 'sites',
+                              *self.save(time=1001))
+        self.assertEqual(self.sites(out), ['111:1.0.0 112:26.2.3'])
+        self.assertIn('FrontierNav site shoal/fn/shoal was number 110 in this save and is 111 now', '\n'.join(out))
+        self.assertEqual(self.recorded(), {'shoal': {'fn/shoal': [111, 1, 0, 0]}, 'cove': {'fn/cove': [112, 26, 2, 3]},
+                                           'atoll': {'fn/atoll': [110, 254, 0, 0]}})
+
+    def test_a_site_of_a_mod_that_is_off_keeps_its_state_for_later(self):
+        self.site_mods('shoal')
+        self.run_script('newgame', 'site 110 26 0 0', *self.save())
+        self.enable('cove')   # a site new to the save, at the number of shoal's
+        out = self.run_script('newgame', 'site 110 26 0 0', *self.load(), 'sites', *self.save(time=1001))
+        self.assertEqual(self.sites(out), [''])
+        self.assertEqual(self.recorded(), {'shoal': {'fn/shoal': [110, 26, 0, 0]},
+                                           'cove': {'fn/cove': [110, 254, 0, 0]}})
+        self.assertIn('1 FrontierNav site number(s) go back to not found', '\n'.join(out))
+        self.enable()   # no mod at all: the records stay
+        self.run_script('newgame', *self.load(time=1001), *self.save(time=1002))
+        self.enable('cove', 'shoal')
+        out = self.run_script('newgame', *self.load(time=1002), 'sites')
+        self.assertEqual(self.sites(out), ['111:26.0.0'])
+
+    def test_a_save_without_site_records_keeps_its_sites(self):
+        self.run_script(f'set 1 {FLAG} 1', *self.save())
+        self.assertNotIn('sites', self.state())
+        self.site_mods('isle', 'shoal')
+        out = self.run_script('newgame', 'site 110 1 0 0', 'site 120 2 0 0', *self.load(), 'sites')
+        self.assertEqual(self.sites(out), ['110:1.0.0 120:2.0.0'])
+
+    def test_mods_switched_while_the_game_runs_leave_the_sites_of_the_start(self):
+        # the game read its site table at the start: shoal's site stays in play, cove's comes with the next start
+        self.site_mods('isle', 'reef', 'cove')
+        self.run_script('newgame', 'site 110 5 0 0', *self.save())
+        self.enable('isle', 'reef', 'shoal')
+        self.run_switching(['newgame', 'site 110 5 0 0', *self.load(), 'site 110 1 0 0', 'present 40', 'on cove',
+                            'present 40', 'site 110 3 0 0', *self.save(time=1001)])   # (run_switching drops shoal)
+        self.assertEqual(self.recorded(), {'shoal': {'fn/shoal': [110, 3, 0, 0]}, 'cove': {'fn/cove': [110, 5, 0, 0]}})
+
+    def test_the_same_save_loaded_again_at_the_title_is_moved_again(self):
+        self.site_mods('shoal')
+        raw = ['newgame', 'site 5 1 0 0', 'site 110 1 0 0']
+        self.run_script(*raw, *self.save())
+        self.enable('cove', 'shoal')
+        boot = [*raw, 'title', 'read gamedata01', 'time 1000', 'present 5']   # the newest save, loaded by itself
+        out = self.run_script(*boot, 'sites', 'read gamedata01', *raw, 'present 5', 'sites', 'world', 'present 5',
+                              *raw, 'present 5', 'sites')
+        self.assertEqual(self.sites(out), ['111:1.0.0', '111:1.0.0', '110:1.0.0'])   # (in the world: hands off)
+        # after Return to Title the game data still holds the save as it was played, until the game loads it again
+        for played in ([], ['site 111 5 0 0']):
+            out = self.run_script(*boot, 'world', 'present 5', *played, 'title', 'read gamedata01', 'present 5', *raw,
+                                  'present 5', 'sites')
+            self.assertEqual(self.sites(out), ['111:1.0.0'])
+        out = self.run_script(*boot, 'newgame', 'present 5', 'sites')   # a New Game instead
+        self.assertEqual(self.sites(out), [''])
+        # a site found in play that the save doesn't have: undone by the load, said and done once each time
+        self.enable('shoal')
+        raw = ['newgame', 'site 5 1 0 0']
+        self.run_script(*raw, *self.save())
+        self.enable('cove', 'shoal')
+        out = self.run_script(*raw, *self.load(), 'site 111 0 0 0', 'title', 'read gamedata01', 'present 5', *raw,
+                              'present 60', 'sites')
+        self.assertEqual(self.sites(out), [''])
+        self.assertLessEqual(sum('was number 110' in x for x in out), 3)
+        self.assertNotIn('go back to not found', '\n'.join(out))
+
+    def edit_state(self, old, new):
+        p = self.working / 'mods' / 'state-gamedata01.json'   # where the game reads its save
+        text = p.read_bytes().decode()
+        self.assertIn(old, text)
+        text = text.replace(old, new)
+        body = text[:text.index('  "checksum"')]
+        h = 0xcbf29ce484222325
+        for b in body.encode():
+            h = ((h ^ b) * 0x100000001b3) & 0xffffffffffffffff
+        p.write_bytes((body + f'  "checksum": "{h:016x}"\n}}\n').encode())
+
+    def test_site_records_that_do_not_hold_are_not_used(self):
+        for old, new in (('[110, 1, 0, 0]', '[110, 300, 0, 0]'), ('[110, 1, 0, 0]', '[110, 1, 0]'),
+                         ('    "save_time": 1000', '    "save_time": 999')):   # (another save's, copied along)
+            self.site_mods('shoal')
+            self.run_script('newgame', 'site 110 1 0 0', *self.save())
+            self.edit_state(old, new)
+            self.enable('cove', 'shoal')
+            out = self.run_script('newgame', 'site 110 1 0 0', *self.load(), 'sites')
+            self.assertEqual(self.sites(out), ['110:1.0.0'], new)   # as the save has it
+        self.site_mods('shoal')
+        self.run_script('newgame', 'site 110 1 0 0', *self.save())
+        self.edit_state('[110, 1, 0, 0]', '[4000000000, 1, 0, 0]')   # no such number: the site still has its state
+        out = self.run_script('newgame', *self.load(), 'sites')
+        self.assertEqual(self.sites(out), ['110:1.0.0'])
+
     # ---- mod.json
 
     def test_manifest_problems_are_reported_and_left_out(self):
