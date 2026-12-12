@@ -22,6 +22,9 @@ typedef struct {
     uint8_t bytes[COOP_TP_DATAGRAM];
 } Entry;
 
+_Static_assert(COOP_TP_PACKET <= 2 * (COOP_TP_DATAGRAM - COOP_WIRE_HEADER),
+               "COOP_TP_QUEUE counts two datagrams to a packet");
+
 struct CoopTp {
     CoopTpConfig config;
     PlatUdp *socket;
@@ -38,10 +41,13 @@ struct CoopTp {
     PlatMutex lock;                 // everything down to `overflowed`
     struct {
         int state;                  // OPENING, MEMBER, ENDED
+        uint8_t end_reason;         // with ENDED: the reason. The end is no queue entry, so it cannot be lost with one
         uint8_t self, creator, roster, seating[COOP_MAX_PEERS];
         uint16_t generation;
         uint64_t token, nonce, cookie;
-        uint64_t opened, heard, hello, alive;   // times, ms
+        // Times, ms. `opened`: the join began. `heard`: the hub last sent something this game took. `hello` and
+        // `alive`: this game last said them.
+        uint64_t opened, heard, hello, alive;
         uint32_t sequence;          // of this game's CONTROL datagrams
     } net;
     Entry *queue;                   // a ring of COOP_TP_QUEUE
@@ -127,19 +133,6 @@ static Entry *push(CoopTp *tp, unsigned type) {
     return e;
 }
 
-static void event(CoopTp *tp, unsigned type, unsigned peer, unsigned reason) {
-    Entry *e = push(tp, type);
-    if (!e) return;
-    e->peer = (uint8_t)peer, e->reason = (uint8_t)reason;
-    e->creator = tp->net.creator, e->generation = tp->net.generation;
-}
-
-static void ended(CoopTp *tp, unsigned reason) {
-    if (tp->net.state == ENDED) return;
-    tp->net.state = ENDED;
-    event(tp, COOP_TP_ENDED, tp->net.self, reason);
-}
-
 // One CONTROL datagram to the hub: the message, this game's token unless it is HELLO, then `rest`.
 static void say(CoopTp *tp, unsigned message, const uint8_t *rest, size_t rest_size) {
     uint8_t out[COOP_HUB_CONTROL_MAX];
@@ -150,8 +143,31 @@ static void say(CoopTp *tp, unsigned message, const uint8_t *rest, size_t rest_s
     if (!coop_wire_put(&h, out)) return;
     out[n++] = (uint8_t)message;
     if (message != COOP_HUB_HELLO) put64(out + n, tp->net.token), n += 8;
-    memcpy(out + n, rest, rest_size);
+    if (rest_size) memcpy(out + n, rest, rest_size);
     plat_udp_send(tp->socket, tp->hub, out, n + rest_size);
+}
+
+// The room is over for this game. The end waits outside the queue, as the state and its reason: coop_tp_poll reports
+// it once the queue is empty, so it comes after everything received before it and a full queue cannot lose it.
+static void ended(CoopTp *tp, unsigned reason) {
+    if (tp->net.state == ENDED) return;
+    // An overrun is this game's own doing, and the hub still counts it a member: it is told, as when a game closes.
+    if (tp->net.state == MEMBER && reason == COOP_TP_OVERRUN) say(tp, COOP_HUB_END, (uint8_t[]){COOP_HUB_LEFT}, 1);
+    tp->net.state = ENDED;
+    tp->net.end_reason = (uint8_t)reason;
+}
+
+// A room event for the next poll. When the queue holds nothing but room events it cannot be kept, and without it
+// the game would know a room that does not exist: the room ends for this game instead.
+static void event(CoopTp *tp, unsigned type, unsigned peer, unsigned reason) {
+    if (tp->net.state == ENDED) return;
+    Entry *e = push(tp, type);
+    if (!e) {
+        ended(tp, COOP_TP_OVERRUN);
+        return;
+    }
+    e->peer = (uint8_t)peer, e->reason = (uint8_t)reason;
+    e->creator = tp->net.creator, e->generation = tp->net.generation;
 }
 
 static void say_hello(CoopTp *tp, uint64_t now) {
@@ -188,10 +204,25 @@ static void membership(CoopTp *tp, unsigned roster, const uint8_t *seating, unsi
     }
 }
 
-// A CONTROL datagram from the hub. Called with the lock held.
-static void control(CoopTp *tp, const CoopWireHeader *h, const uint8_t *body, size_t size, uint64_t now) {
+// 1 for a peer id that names a seat the roster has seated.
+static int seated(unsigned roster, unsigned peer) {
+    return peer >= 1 && peer <= COOP_MAX_PEERS && (roster >> (peer - 1) & 1);
+}
+
+// A CONTROL datagram from the hub. 1 when it was taken: a message this game acts on or could have acted on, for its
+// nonce or its generation. Anything else is no word from this game's hub. Called with the lock held.
+static int control(CoopTp *tp, const CoopWireHeader *h, const uint8_t *body, size_t size, uint64_t now) {
     unsigned message = size ? body[0] : 0;
-    if (h->src || h->parts != 1 || tp->net.state == ENDED) return;
+    if (h->src || h->parts != 1 || tp->net.state == ENDED) return 0;
+    if (message == COOP_HUB_END && size == COOP_HUB_ENDED_SIZE) {
+        // To a joiner: taken as it is, so that one whose WELCOME was lost still hears the room close. To a member by
+        // its peer id: in the room's generation. To dst 0, "you hold no seat here": whatever the generation, because
+        // the hub that says it may be the next room on this port, which never had this game.
+        if (tp->net.state == MEMBER && h->dst && (h->dst != tp->net.self || h->generation != tp->net.generation))
+            return 0;
+        ended(tp, body[COOP_HUB_ENDED_REASON]);
+        return 1;
+    }
     if (tp->net.state == OPENING) {
         // Only an answer to this game's own HELLO, told by the nonce, is taken.
         if (message == COOP_HUB_CHALLENGE && size == COOP_HUB_CHALLENGE_SIZE &&
@@ -201,11 +232,11 @@ static void control(CoopTp *tp, const CoopWireHeader *h, const uint8_t *body, si
         } else if (message == COOP_HUB_FULL && size == COOP_HUB_FULL_SIZE &&
                    get64(body + COOP_HUB_FULL_NONCE) == tp->net.nonce) {
             ended(tp, COOP_TP_FULL);
-        } else if (message == COOP_HUB_END && size == COOP_HUB_ENDED_SIZE) {
-            ended(tp, body[COOP_HUB_ENDED_REASON]);
         } else if (message == COOP_HUB_WELCOME && size == COOP_HUB_WELCOME_SIZE &&
-                   get64(body + COOP_HUB_WELCOME_NONCE) == tp->net.nonce && body[COOP_HUB_WELCOME_PEER] >= 1 &&
-                   body[COOP_HUB_WELCOME_PEER] <= COOP_MAX_PEERS && h->dst == body[COOP_HUB_WELCOME_PEER]) {
+                   get64(body + COOP_HUB_WELCOME_NONCE) == tp->net.nonce && h->dst == body[COOP_HUB_WELCOME_PEER] &&
+                   // this game and the creator are members by the roster it carries: the layers above index by both
+                   seated(body[COOP_HUB_WELCOME_ROSTER], body[COOP_HUB_WELCOME_PEER]) &&
+                   seated(body[COOP_HUB_WELCOME_ROSTER], body[COOP_HUB_WELCOME_CREATOR])) {
             tp->net.state = MEMBER;
             tp->net.self = body[COOP_HUB_WELCOME_PEER], tp->net.creator = body[COOP_HUB_WELCOME_CREATOR];
             tp->net.generation = h->generation;     // a joiner learns the room's generation here
@@ -216,13 +247,13 @@ static void control(CoopTp *tp, const CoopWireHeader *h, const uint8_t *body, si
             tp->net.seating[tp->net.self - 1] = body[COOP_HUB_WELCOME_SEATINGS + tp->net.self - 1];
             event(tp, COOP_TP_JOINED, tp->net.self, 0);
             membership(tp, body[COOP_HUB_WELCOME_ROSTER], body + COOP_HUB_WELCOME_SEATINGS, 0, 0);
+        } else {
+            return 0;
         }
-        return;
+        return 1;
     }
-    if (h->generation != tp->net.generation || (h->dst && h->dst != tp->net.self)) return;
-    if (message == COOP_HUB_END && size == COOP_HUB_ENDED_SIZE) {
-        ended(tp, body[COOP_HUB_ENDED_REASON]);
-    } else if (message == COOP_HUB_ALIVE && size == COOP_HUB_ALIVE_ANSWER_SIZE) {
+    if (h->generation != tp->net.generation || (h->dst && h->dst != tp->net.self)) return 0;
+    if (message == COOP_HUB_ALIVE && size == COOP_HUB_ALIVE_ANSWER_SIZE) {
         membership(tp, body[COOP_HUB_ALIVE_ROSTER], body + COOP_HUB_ALIVE_SEATINGS, 0, 0);
     } else if (message == COOP_HUB_PEER_JOINED && size == COOP_HUB_PEER_JOINED_SIZE) {
         unsigned peer = body[COOP_HUB_PEER_JOINED_PEER];
@@ -234,17 +265,21 @@ static void control(CoopTp *tp, const CoopWireHeader *h, const uint8_t *body, si
         if (peer >= 1 && peer <= COOP_MAX_PEERS && body[COOP_HUB_PEER_LEFT_SEATING] == tp->net.seating[peer - 1])
             membership(tp, tp->net.roster & ~(1u << (peer - 1)), body + COOP_HUB_PEER_LEFT_SEATING, peer,
                        body[COOP_HUB_PEER_LEFT_REASON]);
+    } else {
+        return 0;
     }
+    return 1;
 }
 
 static void received(CoopTp *tp, const uint8_t *datagram, size_t size, uint64_t now) {
     CoopWireHeader h;
     const uint8_t *body;
     size_t body_size;
-    tp->net.heard = now;
     if (size > COOP_TP_DATAGRAM || !coop_wire_get(datagram, size, &h, &body, &body_size)) return;
+    // Only what is taken counts as hearing from the hub. Another room's hub on the same port answers a member of
+    // the room before it too, and that must not keep the old room alive for this game.
     if (h.kind == COOP_WIRE_CONTROL) {
-        control(tp, &h, body, body_size, now);
+        if (control(tp, &h, body, body_size, now)) tp->net.heard = now;
         return;
     }
     // What the hub forwards: from a member this game knows, in this generation, to this game or (STATE) to all.
@@ -253,6 +288,7 @@ static void received(CoopTp *tp, const uint8_t *datagram, size_t size, uint64_t 
         h.src == tp->net.self || !(tp->net.roster >> (h.src - 1) & 1) ||
         (h.dst ? h.dst != tp->net.self : h.kind != COOP_WIRE_STATE))
         return;
+    tp->net.heard = now;
     Entry *e = push(tp, DATAGRAM);
     if (!e) return;
     e->size = (uint16_t)size;
@@ -269,7 +305,10 @@ static void transport_main(void *arg) {
         if (n < 0) plat_sleep_ms(WAIT_MS);
         plat_mutex_lock(&tp->lock);
         if (n > 0 && from == tp->hub) received(tp, buf, (size_t)n, now);    // only the hub talks to a transport
-        if (tp->net.state != ENDED && now - tp->net.heard >= tp->config.loss_ms) {
+        // A join has loss_ms from its beginning, whatever the hub said meanwhile (a CHALLENGE each time and never a
+        // seat). A member has it from the last word of its hub.
+        uint64_t since = tp->net.state == OPENING ? tp->net.opened : tp->net.heard;
+        if (tp->net.state != ENDED && now - since >= tp->config.loss_ms) {
             ended(tp, COOP_TP_NO_ANSWER);
         } else if (tp->net.state == OPENING && now - tp->net.hello >= HELLO_MS) {
             say_hello(tp, now);
@@ -293,9 +332,13 @@ CoopTp *coop_tp_open(const CoopTpConfig *config) {
     if (!tp->config.alive_ms) tp->config.alive_ms = 1000;
     if (!tp->config.loss_ms) tp->config.loss_ms = 10000;
     if (!tp->config.hold_ms) tp->config.hold_ms = 5000;
+    if (tp->config.alive_ms >= tp->config.loss_ms) {    // the hub would give up a member that keeps its time
+        free(tp);
+        return NULL;
+    }
     tp->queue = malloc(COOP_TP_QUEUE * sizeof *tp->queue);
     tp->join = calloc(COOP_MAX_PEERS * 2, sizeof *tp->join);
-    tp->socket = plat_udp_open(PLAT_UDP_LOCALHOST, 0);
+    tp->socket = plat_udp_open(PLAT_UDP_LOCALHOST, 0, COOP_TP_SOCKET_BUFFER);
     uint64_t now = plat_now_ms();
     tp->net.nonce = random64(NULL);
     tp->net.opened = tp->net.heard = now;
@@ -308,7 +351,7 @@ CoopTp *coop_tp_open(const CoopTpConfig *config) {
                               .loss_ms = tp->config.loss_ms, .hold_ms = tp->config.hold_ms,
                               .creator_address = plat_udp_address(PLAT_UDP_LOCALHOST, plat_udp_port(tp->socket)),
                               .creator_nonce = tp->net.nonce, .send = room_send, .context = tp, .token = random64};
-        tp->room_socket = plat_udp_open(PLAT_UDP_LOCALHOST, config->port);
+        tp->room_socket = plat_udp_open(PLAT_UDP_LOCALHOST, config->port, COOP_TP_SOCKET_BUFFER);
         ok = tp->room_socket && coop_hub_open(&tp->room, &room, now);
         if (ok) tp->room_thread = plat_thread_new(room_main, tp, "coop hub");
         ok = ok && tp->room_thread;
@@ -376,14 +419,25 @@ void coop_tp_poll(CoopTp *tp, CoopTpPoll callback, void *context) {
     Entry e;
     memset(tp->game.sent, 0, sizeof tp->game.sent);
     for (;;) {
+        unsigned end = 0;
         plat_mutex_lock(&tp->lock);
         int any = tp->count != 0;
         if (any) {
             e = tp->queue[tp->first];
             tp->first = (tp->first + 1) % COOP_TP_QUEUE, tp->count--;
+        } else if (tp->net.state == ENDED && !tp->game.ended) {
+            end = tp->net.end_reason;               // the transport's thread queues nothing after the end
         }
         plat_mutex_unlock(&tp->lock);
-        if (!any) return;                           // the transport's thread queues nothing after ENDED
+        if (!any) {
+            if (!end) return;
+            tp->game.ended = 1;
+            tp->game.roster = 0;
+            CoopTpEvent last = {.type = COOP_TP_ENDED, .peer = tp->game.self, .creator = tp->game.creator,
+                                .reason = (uint8_t)end};
+            callback(context, &last);
+            return;                                 // nothing follows it, and nothing here reads tp after it
+        }
         CoopTpEvent out = {.type = e.type, .peer = e.peer, .creator = e.creator, .reason = e.reason};
         if (e.type == DATAGRAM) {
             CoopWireHeader h;
@@ -398,16 +452,13 @@ void coop_tp_poll(CoopTp *tp, CoopTpPoll callback, void *context) {
         } else if (e.type == COOP_TP_JOINED) {
             tp->game.self = e.peer, tp->game.creator = e.creator, tp->game.generation = e.generation;
             tp->game.roster |= (uint8_t)(1u << (e.peer - 1));
-        } else if (e.type == COOP_TP_PEER_JOINED || e.type == COOP_TP_PEER_LEFT) {
+        } else {
             // Another member in that seat, or none: nothing half-joined from the one before may meet what comes
             // next, and the counters towards it start again.
             unsigned bit = 1u << (e.peer - 1);
             tp->game.roster = (uint8_t)(e.type == COOP_TP_PEER_JOINED ? tp->game.roster | bit : tp->game.roster & ~bit);
             memset(&tp->join[(e.peer - 1) * 2], 0, 2 * sizeof *tp->join);
             tp->game.sequence[e.peer] = 0, tp->game.split[e.peer] = 0, tp->game.sent[e.peer] = 0;
-        } else {
-            tp->game.ended = 1;
-            tp->game.roster = 0;
         }
         callback(context, &out);
     }

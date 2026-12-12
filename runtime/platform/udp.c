@@ -12,6 +12,7 @@ typedef int SockLen;
 #define BAD_SOCKET INVALID_SOCKET
 #else
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -36,7 +37,30 @@ static struct sockaddr_in to_sockaddr(uint64_t address) {
     return a;
 }
 
-PlatUdp *plat_udp_open(uint32_t ip4, uint16_t port) {
+// What a socket is given before it is bound. 0 when it could not be made non-blocking, which the receive needs.
+static int prepare(Socket s, size_t buffer) {
+#ifdef _WIN32
+    // Not for a child process: one started while a room is up would keep the port bound after the game closed it.
+    SetHandleInformation((HANDLE)s, HANDLE_FLAG_INHERIT, 0);
+    // Without this another program of the same user could bind the same port beside this socket.
+    BOOL only = TRUE;
+    setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&only, sizeof only);
+    u_long on = 1;
+    if (ioctlsocket(s, FIONBIO, &on)) return 0;
+#else
+    int flags = fcntl(s, F_GETFL);
+    if (flags < 0 || fcntl(s, F_SETFL, flags | O_NONBLOCK)) return 0;
+    fcntl(s, F_SETFD, FD_CLOEXEC);
+#endif
+    if (buffer) {
+        int bytes = buffer > 0x7fffffff ? 0x7fffffff : (int)buffer;
+        setsockopt(s, SOL_SOCKET, SO_RCVBUF, (const char *)&bytes, sizeof bytes);
+        setsockopt(s, SOL_SOCKET, SO_SNDBUF, (const char *)&bytes, sizeof bytes);
+    }
+    return 1;
+}
+
+PlatUdp *plat_udp_open(uint32_t ip4, uint16_t port, size_t buffer) {
 #ifdef _WIN32
     WSADATA data;
     if (WSAStartup(MAKEWORD(2, 2), &data)) return NULL;   // counted by Windows; plat_udp_close gives it back
@@ -45,7 +69,7 @@ PlatUdp *plat_udp_open(uint32_t ip4, uint16_t port) {
     struct sockaddr_in a = to_sockaddr(plat_udp_address(ip4, port));
     SockLen n = sizeof a;
     if (u) u->s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (!u || u->s == BAD_SOCKET || bind(u->s, (struct sockaddr *)&a, sizeof a) ||
+    if (!u || u->s == BAD_SOCKET || !prepare(u->s, buffer) || bind(u->s, (struct sockaddr *)&a, sizeof a) ||
         getsockname(u->s, (struct sockaddr *)&a, &n)) {
         if (u && u->s != BAD_SOCKET) closesocket(u->s);
         free(u);
@@ -81,6 +105,7 @@ int plat_udp_recv(PlatUdp *u, uint64_t *from, void *buf, size_t cap, uint32_t ms
     struct timeval wait = {(long)(ms / 1000), (long)(ms % 1000 * 1000)};
     int ready = select(0, &set, NULL, NULL, &wait);
     if (ready <= 0) return ready < 0 ? -1 : 0;
+    // The socket does not block: a datagram that was reported and is gone when it is read is "nothing came".
     int n = recvfrom(u->s, buf, (int)cap, 0, (struct sockaddr *)&a, &len);
     if (n < 0) {
         int e = WSAGetLastError();

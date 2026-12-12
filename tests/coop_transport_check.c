@@ -29,7 +29,7 @@ static int failures, checks;
         }                                                                                                             \
     } while (0)
 
-enum { GAMES = 4, LOG = 4096, WAIT = 15000 };
+enum { GAMES = 4, LOG = 8192, WAIT = 15000 };
 
 typedef struct {
     uint8_t type, peer, creator, reason, kind, to_all;
@@ -96,9 +96,11 @@ static int tagged(const Game *g, uint32_t tag) {
 
 // Polls every game until done() says so. 0 when it never did.
 static Game games[GAMES + 2];
+static void fake_pump(void);
 static int until(int (*done)(void)) {
     uint64_t t0 = plat_now_ms();
     for (;;) {
+        fake_pump();
         for (int i = 0; i < GAMES + 2; i++) poll(&games[i]);
         if (done()) return 1;
         if (plat_now_ms() - t0 > WAIT) return 0;
@@ -109,6 +111,7 @@ static int until(int (*done)(void)) {
 static void quiet(uint32_t ms) {
     uint64_t t0 = plat_now_ms();
     while (plat_now_ms() - t0 < ms) {
+        fake_pump();
         for (int i = 0; i < GAMES + 2; i++) poll(&games[i]);
         plat_sleep_ms(2);
     }
@@ -172,7 +175,7 @@ static void bare_send(Bare *b, CoopWireHeader h, const uint8_t *body, size_t siz
 static int bare_join(Bare *b) {
     uint8_t hello[COOP_HUB_HELLO_SIZE] = {COOP_HUB_HELLO}, in[256];
     uint64_t from, t0 = plat_now_ms();
-    b->socket = plat_udp_open(PLAT_UDP_LOCALHOST, 0);
+    b->socket = plat_udp_open(PLAT_UDP_LOCALHOST, 0, 0);
     if (!b->socket) return 0;
     put64(hello + COOP_HUB_HELLO_NONCE, 0x1234567890abcdefull);
     while (plat_now_ms() - t0 < WAIT) {
@@ -196,6 +199,256 @@ static void bare_alive(Bare *b) {
     put64(alive + 1, b->token);
     bare_send(b, (CoopWireHeader){.kind = COOP_WIRE_CONTROL, .src = (uint8_t)b->self, .generation = b->generation},
               alive, sizeof alive);
+}
+
+// ---- a hub that is no hub: a bare socket the joiner's `port` points at. It says what a hub never says, falls
+// silent, answers CHALLENGE and skips a notice, so that the transport's own checks are tested and not the hub's.
+
+enum { FAKE_SILENT, FAKE_ANSWERS, FAKE_JUNK, FAKE_NOT_MEMBER, FAKE_CHALLENGES };
+
+static struct {
+    PlatUdp *socket;
+    unsigned port;
+    int mode;                   // what it does with a HELLO or an ALIVE: FAKE_ ..
+    uint16_t generation;
+    uint64_t member;            // where the last HELLO came from
+    uint64_t nonce, cookie;     // of the last HELLO
+    uint8_t roster, seatings[COOP_MAX_PEERS];   // what FAKE_ANSWERS answers an ALIVE with
+    unsigned self;              // the peer id it gave
+    uint32_t sequence;
+    int hellos, alives, ends;
+} fake;
+
+static void fake_send(CoopWireHeader h, const uint8_t *body, size_t size) {
+    static uint8_t out[COOP_WIRE_HEADER + COOP_WIRE_MESSAGE_MAX];
+    h.version = COOP_WIRE_VERSION;
+    if (!h.parts) h.parts = 1;
+    coop_wire_put(&h, out);
+    memcpy(out + COOP_WIRE_HEADER, body, size);
+    plat_udp_send(fake.socket, fake.member, out, COOP_WIRE_HEADER + size);
+}
+
+static void fake_say(unsigned dst, uint16_t generation, const uint8_t *body, size_t size) {
+    fake_send((CoopWireHeader){.kind = COOP_WIRE_CONTROL, .dst = (uint8_t)dst, .generation = generation,
+                               .sequence = fake.sequence++}, body, size);
+}
+
+static void fake_challenge(uint64_t cookie) {
+    uint8_t body[COOP_HUB_CHALLENGE_SIZE] = {COOP_HUB_CHALLENGE};
+    put64(body + COOP_HUB_CHALLENGE_NONCE, fake.nonce);
+    put64(body + COOP_HUB_CHALLENGE_COOKIE, cookie);
+    fake_say(0, fake.generation, body, sizeof body);
+}
+
+static void fake_welcome(unsigned peer, unsigned creator, unsigned roster) {
+    uint8_t body[COOP_HUB_WELCOME_SIZE] = {COOP_HUB_WELCOME, (uint8_t)peer, (uint8_t)creator, 4, (uint8_t)roster};
+    put64(body + COOP_HUB_WELCOME_TOKEN, 0x7071727374757677ull);
+    put64(body + COOP_HUB_WELCOME_NONCE, fake.nonce);
+    memcpy(body + COOP_HUB_WELCOME_SEATINGS, fake.seatings, COOP_MAX_PEERS);
+    fake_say(peer, fake.generation, body, sizeof body);
+}
+
+static void fake_alive(uint16_t generation) {
+    uint8_t body[COOP_HUB_ALIVE_ANSWER_SIZE] = {COOP_HUB_ALIVE, 1, fake.roster, 0};
+    memcpy(body + COOP_HUB_ALIVE_SEATINGS, fake.seatings, COOP_MAX_PEERS);
+    fake_say(fake.self, generation, body, sizeof body);
+}
+
+static void fake_end(unsigned dst, uint16_t generation, unsigned reason) {
+    fake_say(dst, generation, (uint8_t[]){COOP_HUB_END, (uint8_t)reason}, COOP_HUB_ENDED_SIZE);
+}
+
+// Reads what the joiner said, without waiting, and answers as the mode has it.
+static void fake_pump(void) {
+    uint8_t in[COOP_TP_DATAGRAM];
+    uint64_t from;
+    CoopWireHeader h;
+    const uint8_t *body;
+    size_t size;
+    for (int n; fake.socket && (n = plat_udp_recv(fake.socket, &from, in, sizeof in, 0)) > 0;) {
+        if (!coop_wire_get(in, (size_t)n, &h, &body, &size) || h.kind != COOP_WIRE_CONTROL || !size) continue;
+        if (body[0] == COOP_HUB_HELLO && size == COOP_HUB_HELLO_SIZE) {
+            fake.member = from, fake.hellos++;
+            fake.nonce = get64(body + COOP_HUB_HELLO_NONCE), fake.cookie = get64(body + COOP_HUB_HELLO_COOKIE);
+            if (fake.mode == FAKE_CHALLENGES) fake_challenge(fake.cookie + 1);
+        } else if (body[0] == COOP_HUB_ALIVE && size == COOP_HUB_ALIVE_SIZE) {
+            fake.alives++;
+            if (fake.mode == FAKE_ANSWERS) fake_alive(fake.generation);
+            if (fake.mode == FAKE_NOT_MEMBER) fake_end(0, (uint16_t)(fake.generation + 1), COOP_HUB_NOT_MEMBER);
+            if (fake.mode == FAKE_JUNK) {
+                // everything a transport must not take for a word of its hub: the answer in another generation and
+                // to another peer, a forwarded datagram of another generation, an END for another member, bytes
+                // that are no datagram
+                fake_alive((uint16_t)(fake.generation + 1));
+                fake_say(fake.self == 1 ? 2 : 1, fake.generation,
+                         (uint8_t[]){COOP_HUB_ALIVE, 1, fake.roster, 0, 1, 1, 1, 1}, COOP_HUB_ALIVE_ANSWER_SIZE);
+                fake_send((CoopWireHeader){.kind = COOP_WIRE_STATE, .src = 1, .dst = (uint8_t)fake.self,
+                                           .generation = (uint16_t)(fake.generation + 1)}, message(4900, 32), 32);
+                fake_end(fake.self == 1 ? 2 : 1, fake.generation, COOP_HUB_CLOSED);
+                fake_end(fake.self, (uint16_t)(fake.generation + 1), COOP_HUB_CLOSED);
+                plat_udp_send(fake.socket, fake.member, "no datagram", 11);
+            }
+        } else if (body[0] == COOP_HUB_END && size == COOP_HUB_END_SIZE) {
+            fake.ends++;
+        }
+    }
+}
+
+static int fake_heard_hello(void) { return fake.hellos > 0; }
+static int fake_heard_end(void) { return fake.ends > 0; }
+
+// A game joins at the fake hub and is welcomed as peer 2 of a room whose creator is peer 1.
+static int fake_join(int game, uint32_t loss_ms) {
+    fake.hellos = fake.alives = fake.ends = 0, fake.mode = FAKE_ANSWERS, fake.self = 2;
+    fake.roster = 3, memcpy(fake.seatings, (uint8_t[]){1, 1, 0, 0}, COOP_MAX_PEERS);
+    games[game].n = 0;
+    games[game].tp = coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_LOOPBACK, .port = (uint16_t)fake.port,
+                                                  .alive_ms = 100, .loss_ms = loss_ms});
+    if (!games[game].tp || !until(fake_heard_hello)) return 0;
+    fake_welcome(2, 1, 3);
+    return wait_event(game, COOP_TP_PEER_JOINED, 1, 1);
+}
+
+static void fake_leave(int game) {
+    coop_tp_close(games[game].tp);
+    games[game].tp = NULL, games[game].n = 0;
+    quiet(20);                  // its END, if it said one, is read and forgotten
+}
+
+static void test_fake_hub(void) {
+    fake.socket = plat_udp_open(PLAT_UDP_LOCALHOST, 0, COOP_TP_SOCKET_BUFFER);
+    CHECK(fake.socket, "the fake hub's socket opened");
+    if (!fake.socket) return;
+    fake.port = plat_udp_port(fake.socket), fake.generation = 0x4242;
+    Game *g = &games[0];
+
+    // CHALLENGE: the cookie comes back in the next HELLO.
+    fake.mode = FAKE_SILENT, fake.hellos = 0;
+    g->tp = coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_LOOPBACK, .port = (uint16_t)fake.port, .alive_ms = 100,
+                                         .loss_ms = 1500});
+    CHECK(g->tp && until(fake_heard_hello), "a joiner says HELLO to the fake hub");
+    if (!g->tp) return;
+    fake_challenge(0xc00c1e5ull);
+    fake.hellos = 0;
+    CHECK(until(fake_heard_hello) && fake.cookie == 0xc00c1e5ull, "CHALLENGE: the next HELLO carries the cookie");
+
+    // A WELCOME whose creator or own seat the roster does not have is not taken.
+    memcpy(fake.seatings, (uint8_t[]){1, 1, 0, 0}, COOP_MAX_PEERS);
+    fake_welcome(2, 0, 3), fake_welcome(2, 5, 3), fake_welcome(2, 3, 3), fake_welcome(2, 1, 1), fake_welcome(5, 1, 3);
+    quiet(100);
+    CHECK(!g->n && !coop_tp_self(g->tp), "a WELCOME with a creator or a seat that is none is not taken");
+    fake.self = 2, fake.roster = 3, fake.mode = FAKE_ANSWERS;
+    fake_welcome(2, 1, 3);
+    CHECK(wait_event(0, COOP_TP_PEER_JOINED, 1, 1) && g->log[0].type == COOP_TP_JOINED && coop_tp_self(g->tp) == 2 &&
+              coop_tp_creator(g->tp) == 1 && coop_tp_generation(g->tp) == 0x4242, "a good one is");
+
+    // The ALIVE answer makes up for a notice that was never sent: a member that appeared, one that went (reason 0),
+    // a seat whose seating number changed.
+    fake.roster = 7, fake.seatings[2] = 1;
+    CHECK(wait_event(0, COOP_TP_PEER_JOINED, 3, 1), "the ALIVE answer shows a member whose PEER_JOINED was lost");
+    fake.roster = 3;
+    CHECK(wait_event(0, COOP_TP_PEER_LEFT, 3, 1) && !last(g, COOP_TP_PEER_LEFT)->reason,
+          "and one whose PEER_LEFT was lost, with no reason");
+    fake.roster = 7, fake.seatings[2] = 2;
+    CHECK(wait_event(0, COOP_TP_PEER_JOINED, 3, 2), "the seat is taken again");
+    fake.seatings[2] = 3;
+    CHECK(wait_event(0, COOP_TP_PEER_JOINED, 3, 3) && count(g, COOP_TP_PEER_LEFT, 3) == 2,
+          "another seating number in a seat is PEER_LEFT then PEER_JOINED");
+
+    // The transport's own receive filter. The fake hub forwards what a real hub would have dropped: another
+    // generation, this game as the sender, a sender that is no member or no seat, another destination, a CARRIER
+    // to all. Then a good datagram to this game and a good STATE to all.
+    CoopWireHeader good = {.kind = COOP_WIRE_CARRIER, .src = 1, .dst = 2, .generation = fake.generation};
+    CoopWireHeader h = good;
+    int before = count(g, COOP_TP_MESSAGE, 0);
+    h.generation++, fake_send(h, message(4000, 64), 64);
+    h = good, h.src = 2, fake_send(h, message(4001, 64), 64);
+    h = good, h.src = 4, fake_send(h, message(4002, 64), 64);
+    h = good, h.src = 0, fake_send(h, message(4003, 64), 64);
+    h = good, h.dst = 3, fake_send(h, message(4004, 64), 64);
+    h = good, h.dst = 0, fake_send(h, message(4005, 64), 64);
+    fake_send(good, message(4006, 64), 64);
+    h = good, h.kind = COOP_WIRE_STATE, h.dst = 0, fake_send(h, message(4007, 64), 64);
+    CHECK(wait_tag(0, 4006, 1) && wait_tag(0, 4007, 1), "the transport takes a good datagram and a STATE to all");
+    quiet(100);
+    CHECK(count(g, COOP_TP_MESSAGE, 0) == before + 2, "and none of the six a hub would have dropped");
+
+    // A member whose hub answers stays, for twice the loss time. Then the hub's address goes on sending, but
+    // nothing this game takes: after loss_ms the room has ended, as with a hub that is silent.
+    quiet(3000);
+    CHECK(!count(g, COOP_TP_ENDED, 0) && fake.alives > 20, "a member whose hub answers stays");
+    fake.mode = FAKE_JUNK;
+    uint64_t t0 = plat_now_ms();
+    CHECK(wait_event(0, COOP_TP_ENDED, 0, 1) && last(g, COOP_TP_ENDED)->reason == COOP_TP_NO_ANSWER,
+          "a member that hears only what it does not take ends with: no answer");
+    CHECK(plat_now_ms() - t0 >= 1300 && plat_now_ms() - t0 < 4000, "after loss_ms (%u ms)",
+          (unsigned)(plat_now_ms() - t0));
+    CHECK(g->log[g->n - 1].type == COOP_TP_ENDED && !tagged(g, 4900), "and ENDED is the last event");
+    fake_leave(0);
+
+    // END. For another member or in another generation it is not this game's; to dst 0 it is "you hold no seat
+    // here" from whatever hub has the port now, and ends the room at once.
+    CHECK(fake_join(0, 1500), "a second joiner is welcomed");
+    fake_end(1, fake.generation, COOP_HUB_CLOSED);
+    fake_end(2, (uint16_t)(fake.generation + 1), COOP_HUB_CLOSED);
+    quiet(200);
+    CHECK(!count(g, COOP_TP_ENDED, 0), "an END for another member, or in another generation, is not taken");
+    fake.mode = FAKE_NOT_MEMBER;
+    t0 = plat_now_ms();
+    CHECK(wait_event(0, COOP_TP_ENDED, 0, 1) && last(g, COOP_TP_ENDED)->reason == COOP_HUB_NOT_MEMBER,
+          "END to dst 0 in another generation ends the room: not a member");
+    CHECK(plat_now_ms() - t0 < 1000, "at once, not after loss_ms");
+    fake_leave(0);
+
+    // A join that is answered CHALLENGE every time, and never a seat, ends after loss_ms all the same.
+    fake.mode = FAKE_CHALLENGES, fake.hellos = 0;
+    t0 = plat_now_ms();
+    g->tp = coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_LOOPBACK, .port = (uint16_t)fake.port, .alive_ms = 100,
+                                         .loss_ms = 600});
+    CHECK(wait_event(0, COOP_TP_ENDED, 0, 1) && last(g, COOP_TP_ENDED)->reason == COOP_TP_NO_ANSWER && g->n == 1,
+          "a join that only ever gets CHALLENGE ends: no answer, the only event");
+    CHECK(plat_now_ms() - t0 >= 600 && fake.hellos > 2, "after loss_ms, having answered the challenges");
+    fake_leave(0);
+
+    // A queue of nothing but room events: the game does not poll while a seat changes hands more often than the
+    // queue has entries. The event that cannot be kept ends the room for this game; the hub is told; the game gets
+    // a queue of events and then ENDED.
+    CHECK(fake_join(0, 1500), "a third joiner is welcomed");
+    CoopTp *sleeper = g->tp;
+    g->tp = NULL, g->n = 0;
+    for (unsigned i = 0; i < COOP_TP_QUEUE / 2 + 32; i++) {
+        uint8_t seating = (uint8_t)(1 + i % 200);
+        fake_say(2, fake.generation, (uint8_t[]){COOP_HUB_PEER_JOINED, 3, 7, 1, seating}, COOP_HUB_PEER_JOINED_SIZE);
+        fake_say(2, fake.generation, (uint8_t[]){COOP_HUB_PEER_LEFT, 3, COOP_HUB_LEFT, 3, seating},
+                 COOP_HUB_PEER_LEFT_SIZE);
+        if (i % 32 == 31) quiet(1);
+    }
+    CHECK(until(fake_heard_end), "a transport that cannot keep a room event tells the hub END");
+    g->tp = sleeper;
+    CHECK(wait_event(0, COOP_TP_ENDED, 0, 1) && last(g, COOP_TP_ENDED)->reason == COOP_TP_OVERRUN,
+          "and the game hears the end: overrun");
+    CHECK(g->n == COOP_TP_QUEUE + 1 && g->log[g->n - 1].type == COOP_TP_ENDED,
+          "after a queue of room events (%d), ENDED last", g->n - 1);
+    CHECK(!coop_tp_send(g->tp, 1, COOP_WIRE_STATE, "x", 1), "and sends nothing more");
+    fake_leave(0);
+
+    // The case the dst 0 rule is for. A room's creator is gone without a word (the fake hub's socket closes) and
+    // the next room opens on the same port in another generation. The member of the old room goes on saying ALIVE;
+    // the new hub answers "not a member", and the old room ends for it at once.
+    CHECK(fake_join(0, 600), "a fourth joiner is welcomed");
+    plat_udp_close(fake.socket);
+    fake.socket = NULL;
+    games[1].tp = coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_LOOPBACK, .create = 1, .capacity = 2,
+                                               .port = (uint16_t)fake.port, .generation_set = 1,
+                                               .generation = 0x4243, .alive_ms = 100, .loss_ms = 600});
+    CHECK(games[1].tp, "the next room opens on the dead room's port");
+    CHECK(wait_event(0, COOP_TP_ENDED, 0, 1) && last(g, COOP_TP_ENDED)->reason == COOP_HUB_NOT_MEMBER,
+          "the old room's member is told by the new hub: not a member");
+    CHECK(wait_event(1, COOP_TP_JOINED, 0, 1) && !count(&games[1], COOP_TP_PEER_JOINED, 0),
+          "and the new room never had it");
+    fake_leave(0);
+    coop_tp_close(games[1].tp);
+    games[1].tp = NULL, games[1].n = 0;
 }
 
 // ---- the tests
@@ -310,6 +563,22 @@ static void test_budget(void) {
     CHECK(coop_tp_budget(tp, to) == COOP_TP_BUDGET, "the next pass begins with the poll");
     CHECK(wait_tag(game_of(to), 1001, 1), "the pass arrived");
     quiet(100);
+
+    // A whole budget of full packets to one member in one pass: 0x200 packets, 1,024 datagrams, through the hub. The
+    // sockets' buffers and the queue are sized for it (COOP_TP_SOCKET_BUFFER, COOP_TP_QUEUE).
+    coop_tp_poll(tp, seen, &games[1]);
+    int took = 0;
+    for (int i = 0; i < COOP_TP_BUDGET; i++) took += coop_tp_send(tp, to, COOP_WIRE_CARRIER, message(1100, 1400), 1400);
+    CHECK(took == COOP_TP_BUDGET && !coop_tp_budget(tp, to), "a full budget of full packets is handed to the OS");
+    quiet(500);
+    int arrived = tagged(&games[game_of(to)], 1100);
+    printf("a full budget in one pass: %d of %d packets arrived\n", arrived, COOP_TP_BUDGET);
+#ifdef _WIN32
+    CHECK(arrived == COOP_TP_BUDGET && !coop_tp_overflowed(games[game_of(to)].tp), "and all of it arrives");
+#else
+    // Linux gives a socket at most net.core.rmem_max, which is less than was asked for unless the system raised it.
+    CHECK(arrived > 0, "and arrives, as far as the OS's buffers hold it");
+#endif
 }
 
 static void test_hub_checks(void) {
@@ -393,7 +662,7 @@ static void test_hub_checks(void) {
     quiet(100);
 
     // The bare member falls silent: after loss_ms the hub gives it up and says why.
-    for (int i = 0; i < 5; i++) bare_alive(&bare), quiet(100);
+    for (int i = 0; i < 25; i++) bare_alive(&bare), quiet(100);     // well past loss_ms
     CHECK(count(&games[0], COOP_TP_PEER_LEFT, left) == 1, "a member that answers stays");
     for (int i = 0; i < 3; i++) {
         CHECK(wait_event(i, COOP_TP_PEER_LEFT, left, 2), "game %d heard that the silent member is gone", i);
@@ -504,6 +773,10 @@ static void test_end(void) {
     CHECK(!coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_LOOPBACK}), "joining needs a port");
     CHECK(!coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_LOOPBACK, .create = 1, .capacity = 1}), "a room of one");
     CHECK(!coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_LOOPBACK, .create = 1, .capacity = 5}), "a room of five");
+    CHECK(!coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_LOOPBACK, .create = 1, .capacity = 2, .alive_ms = 600,
+                                        .loss_ms = 600}) &&
+              !coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_LOOPBACK, .create = 1, .capacity = 2, .alive_ms = 10000}),
+          "a keep-alive no faster than the loss time");
     coop_tp_close(NULL);
 }
 
@@ -516,6 +789,8 @@ int main(void) {
     if (!failures) test_loading_game();
     if (!failures) test_overflow();
     if (!failures) test_end();
+    if (!failures) test_fake_hub();
+    plat_udp_close(fake.socket);
     for (int i = 0; i < GAMES + 2; i++) coop_tp_close(games[i].tp);
     printf("coop_transport_check: %d checks, %d failures\n", checks, failures);
     return failures != 0;

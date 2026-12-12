@@ -15,7 +15,7 @@ Nothing in the game calls it yet. The session and roster, which come next, are i
 | `tp_send` | `coop_tp_send(tp, dst, kind, bytes, size)` | one message to member `dst`, or `STATE` to every other member with `dst` 0 |
 | `tp_budget` | `coop_tp_budget(tp, dst)` | how many more of the game's packets `dst` takes in this pass |
 | `tp_poll` | `coop_tp_poll(tp, callback, context)` | hands over what happened since the last call, in order; begins the next pass |
-| `tp_close` | `coop_tp_close(tp)` | leaves the room, stops the threads |
+| `tp_close` | `coop_tp_close(tp)` | leaves the room, stops the threads. Not from the poll's callback |
 
 The functions take a handle because a test runs four transports in one process; a game has one.
 
@@ -23,11 +23,11 @@ The functions take a handle because a test runs four transports in one process; 
 
 | Event | Meaning |
 |---|---|
-| `COOP_TP_JOINED` | this game has its seat: its peer id, the creator's, the room's generation. Always the first event |
+| `COOP_TP_JOINED` | this game has its seat: its peer id and the creator's (the room's generation is `coop_tp_generation` from then on). The first event, unless the join fails: then `ENDED` (`FULL`, `NO_ANSWER`, or the hub's reason) is the only one |
 | `COOP_TP_PEER_JOINED` | another member, by peer id. The members that were there before this game follow its `JOINED` |
 | `COOP_TP_PEER_LEFT` | a member left, with the hub's reason (left, lost, kicked); 0 when the hub's notice was lost and the keep-alive's answer showed it |
 | `COOP_TP_MESSAGE` | a whole message: sender, kind, bytes, and whether it was sent to all |
-| `COOP_TP_ENDED` | the room is over for this game, with the reason. Nothing follows it |
+| `COOP_TP_ENDED` | the room is over for this game, with the reason. It comes after everything received before the end; nothing follows it, and the poll that reports it returns |
 
 A message is never reported from a member the game has not been told of, or after it was told the member left. A seat
 that changes hands between two polls is reported as `PEER_LEFT` then `PEER_JOINED` for the same peer id (the hub's
@@ -52,11 +52,21 @@ between the others. The test holds the creator's game still for twice the loss t
 The hub has no lock and needs none: after `coop_tp_open` only the hub's thread touches it. The creator's own game
 talks to its hub the way every other does, through its socket.
 
-Between the transport's thread and the game's is one queue of 1,024 entries (received datagrams and room events,
-about 1.2 MB), under one lock that is held only to move an entry. Messages are joined on the game's thread, at the
-poll. If the game does not poll for so long that the queue fills, the oldest datagram is dropped for each new entry
-and counted (`coop_tp_overflowed`); room events are never dropped. Nothing is queued on the way out: a send goes to
-the OS in the caller.
+Between the transport's thread and the game's is one queue of 3,072 entries (received datagrams and room events,
+about 3.7 MB), under one lock that is held only to move an entry. 3,072 is what the three other members can send one
+game in one pass: (`COOP_MAX_PEERS` - 1) x the budget x the two datagrams of a full packet. Messages are joined on the
+game's thread, at the poll. Nothing is queued on the way out: a send goes to the OS in the caller.
+
+If the game does not poll for so long that the queue fills, the oldest datagram is dropped for each new entry and
+counted (`coop_tp_overflowed`). A room event is not dropped. When the queue holds nothing but room events (3,072
+changes of membership without one poll) the next one cannot be kept, and the game's view of the room could not be made
+right again: the room ends for this game with `COOP_TP_OVERRUN`, and the transport tells the hub `END`.
+
+The end of the room is not a queue entry. It is kept as the transport's state with its reason and reported by the
+poll that finds the queue empty, so no full queue loses it.
+
+The callback of `coop_tp_poll` may call `coop_tp_send` and `coop_tp_budget`. It does not call `coop_tp_close`, which
+frees what the poll is reading; the game closes after the poll that reported `ENDED` has returned.
 
 ## Joining and staying
 
@@ -68,15 +78,35 @@ the OS in the caller.
 3. A member says `ALIVE` every second (`alive_ms`). The answer is the roster with each seat's seating number; a seat
    that appeared, went, or changed its number since the transport last heard becomes `PEER_JOINED` and `PEER_LEFT`
    events. That is how a lost `PEER_JOINED` or `PEER_LEFT` notice is made up for, within a second.
-4. Whatever the hub sends counts as hearing from it, by the time of receipt. After 10 s (`loss_ms`) without, the room
-   has ended for this game with `COOP_TP_NO_ANSWER`; so does a join that is never answered. The hub gives up a member
-   it has not heard for the same time. Both are well under the roughly 30 s at which the game's reliable channel
-   closes a session by itself.
+4. What the transport **takes** from the hub counts as hearing from it, by the time of receipt: a control message
+   for its nonce or its generation, or a forwarded datagram that passes its filter (below). A datagram from the hub's
+   address that it does not take is not a word from its hub; the next room on the same port answers an old room's
+   member too. After 10 s (`loss_ms`) without, the room has ended for this game with `COOP_TP_NO_ANSWER`. A join has
+   the same time from its beginning, whatever the hub said meanwhile: one that is never answered, or is answered
+   `CHALLENGE` each time and never gets a seat, ends the same way. The hub gives up a member it has not heard for the
+   same time. Both are well under the roughly 30 s at which the game's reliable channel closes a session by itself.
+   `alive_ms` must be less than `loss_ms`; `coop_tp_open` refuses a config where it is not.
 5. Closing: a member says `END`; if that is lost the hub notices the silence. The creator's hub says `END` to every
    member, so the room ends for all, as the plan has it for `loopback` and `dtls`.
 
+A joiner that closes before its `WELCOME` arrived cannot say `END`, which needs the token `WELCOME` carries. The hub
+then keeps its seat for `loss_ms` and holds it for `hold_ms`, so in a room of two a close and an immediate second
+join can be answered `FULL` for that long.
+
 A transport takes control messages only from the hub's address, only for its own nonce or (as a member) its own
-generation, and never as a split datagram.
+generation, and never as a split datagram. Two exceptions, both `END`:
+
+- While joining, an `END` is taken with neither check, so that a joiner whose `WELCOME` was lost still hears the room
+  close.
+- As a member, an `END` addressed to `dst` 0 is taken whatever its generation. That is the hub's "you hold no seat
+  here" (`NOT_MEMBER`), and the hub that says it may be the next room on the port, in another generation: the old
+  room's creator crashed or its `END` was lost. The member of the old room hears it on its next `ALIVE`.
+
+A `WELCOME` is taken only if the roster it carries has this game's seat and the creator's.
+
+What the hub forwards is taken only from a member this game knows, not itself, in the room's generation, to this game
+or (`STATE`) to all. The hub drops the rest first; the transport checks again because a backend with pair links
+receives without a hub in between.
 
 ## Splitting and counting
 
@@ -87,6 +117,8 @@ Three numbers, all settings next to each other in `coop_transport.h`:
 | `COOP_TP_PACKET` | 1,400 | the packet capacity the game is told (its backend's answer), what it fills each packet to |
 | `COOP_TP_DATAGRAM` | 1,200 | the longest datagram sent, header included. The hub's `datagram_max` is the same number |
 | `COOP_TP_BUDGET` | 0x200 | the game's packets one destination takes per pass |
+| `COOP_TP_QUEUE` | 3,072 | entries between the transport's thread and the game's: one pass from every other member |
+| `COOP_TP_SOCKET_BUFFER` | 3,686,400 | bytes asked of the OS for each socket's receive and send buffer: the same pass |
 
 A message of up to 1,184 bytes is one datagram; a full game packet of 1,400 is two. The sender splits
 (`coop_wire_split`), the hub forwards the parts as ordinary datagrams, the receiver joins (`coop_wire_join`).
@@ -116,11 +148,21 @@ bound to 127.0.0.1, so nothing off the computer reaches them.
   that seat's. On this backend that check is the proof of the sender: a transport takes `src` as the sender of what
   the hub forwards. A backend with pair links takes the sender from the link instead.
 - **Replay.** None is filtered. Another program on the same computer can send to the ports; the computer's own
-  programs are trusted here, as they are with the game's saves.
+  programs are trusted here, as they are with the game's saves. Between two sessions, whatever program holds the
+  room's port is the hub to a joiner. While a room is up, its sockets ask Windows for the port exclusively
+  (`SO_EXCLUSIVEADDRUSE`), so no second program binds it beside the hub; Linux refuses a second bind by default.
 - **`challenge` and `confirm_seats`** are off: an address on 127.0.0.1 cannot be made up from outside, and there is no
   pair link to wait for.
-- **Loss.** The OS drops datagrams when a socket's buffer is full (a sender far ahead of the receiving thread). The
-  transport's thread empties the socket whether or not the game polls, which keeps that rare.
+- **Loss.** The OS drops datagrams when a socket's buffer is full. A sender at full budget toward one member sends
+  1,024 datagrams of 1,200 bytes in one pass, so each socket asks for buffers of `COOP_TP_SOCKET_BUFFER` bytes.
+  Measured on Windows with the test's burst (0x200 packets of 1,400 bytes to one member, through the hub): 512 of 512
+  arrived, four runs; with the OS's default buffers 107 and 153 of 512. Linux gives a socket at most
+  `net.core.rmem_max` (212,992 bytes by default), less than is asked for; what a full pass loses there is not
+  measured, and whether the game comes near a full budget in one frame is measured with the adapter.
+- **Sockets.** They do not block: the thread that waits for a datagram and finds it gone when it reads (Linux may
+  report one and then discard it for a bad checksum) goes on, checks its timers and can be stopped. A send the OS has
+  no room for fails instead of waiting, and `coop_tp_send` answers 0. They are not inherited by a process the game
+  starts, which would otherwise keep the hub's port bound after the game closed it.
 
 The sockets are `plat_udp_*` in `runtime/platform/udp.c`, one file for Windows and Linux.
 
@@ -140,4 +182,12 @@ told the room is full; every size class between every pair, checked byte by byte
 refuses to send; the budget; a wrong `src`, a stale generation, an oversize datagram and a `CARRIER` to all, sent by a
 bare socket and seen not to arrive; the separate counters for "to all" at the sender and the receiver; a member that
 leaves, one that falls silent, a hub that closes and one that never answers; a game that does not poll while it
-loads; a queue that overflows; a second room on the same port with a given generation.
+loads; a queue that overflows; a second room on the same port with a given generation; a full budget of full packets
+in one pass.
+
+A second bare socket plays the hub for one joiner, to test what the hub would otherwise do first: `CHALLENGE` and the
+cookie; a `WELCOME` with a creator or seat that is none; the `ALIVE` answer making up for notices that were never
+sent; the transport's own receive filter; a member that stays while its hub answers and ends with `NO_ANSWER` when
+the hub's address sends only what it does not take; `END` for another member, in another generation, and to `dst` 0;
+a join that only ever gets `CHALLENGE`; a queue of nothing but room events; and a dead room whose port the next room
+takes.
