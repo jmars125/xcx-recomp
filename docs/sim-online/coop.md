@@ -265,7 +265,7 @@ What it does:
    registered.
 4. **The handlers.** The squad screen's card hooks (#420) read `online_addon()` and call `create`, `join` or `friends`
    for a card routed to `ext`; the hooks and the Lua side are #420's. `leave` is called when a pending create or join
-   times out (below); nothing calls it when the player leaves the squad yet, which comes later. `create` is given a
+   times out (below); the details screen's Leave button calls it too; nothing calls it when the player leaves the squad any other way yet. `create` is given a
    buffer for the squad's passcode, `passcode_cap` bytes long (the buffer's size, not a player count: the party size
    stays the add-on's own). `join` gets the passcode the player typed in the recomp's own text entry (1 to
    `ONLINE_ADDON_PASSCODE_MAX` = 64 letters, digits or hyphens); `create`'s buffer holds the same length and is shown by the details screen
@@ -318,7 +318,7 @@ not in the tree yet stay guarded. It fails when a `sim_online` site is a hooked 
 
 It also checks the text rows, one owner per row. The card hooks (#420, `runtime/message_text.h`) borrow four rows of the
 game's text in memory: the main message table (`0xD4EE20D2`) rows `0x12ea`-`0x12ec`, and the notice table
-(`0x65CE551F`) row `0x23e`. Simulated online rewrites five rows at start (`runtime/sim_text.c`). The test fails when a
+(`0x65CE551F`) row `0x23e`; the details screen (#421) borrows a fifth, main table row `0x12f1`. Simulated online rewrites five rows at start (`runtime/sim_text.c`). The test fails when a
 `sim_text.c` line lands on a borrowed row. `sim_text.c` keys rows by their id hash and the card hooks by row id, so the
 test records the id of each of our lines (in `ROW_IDS`, read once from the game's English text file); a line it has no
 id for fails until its id is added. No game files needed:

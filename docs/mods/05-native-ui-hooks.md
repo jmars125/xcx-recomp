@@ -41,7 +41,7 @@ local ok,reason=host.online.register_addon {
 | `version` | Must be `1`. Anything else returns `nil,'unsupported'`. |
 | `create`, `join`, `friends` | The id of a **button of your own page** (the `actions` you gave `host.settings.register`) that each handler runs. One of the three is needed. They are the add-on's `create`, `join` and `friends` handlers and serve the create, passcode and friends cards (`OPT_CREATE`, `OPT_PASSCODE`, `OPT_FRIENDS`). The first card (the quick match into a public squad) has no handler. |
 | `details` | A table that gives the add-on the game's details screen: `details={start='button'}`, `start` being the id of a button of your own page that the screen's Start button runs. `details={}` opens the screen with no Start action. Leave it out for no details screen. |
-| `leave` | The button that the add-on's `leave` handler runs. The card hooks call that handler only when a create or join wait times out. Nothing calls it when the player leaves the squad yet; that comes with a later piece. |
+| `leave` | The button that the add-on's `leave` handler runs. The card hooks call that handler when a create or join wait times out, and the details screen's Leave button calls it. Nothing calls it when the player leaves the squad any other way yet. |
 
 The runtime fills one `OnlineAddon` (`runtime/host.h`) with C handlers that run the named button as an ordinary `ui.action` for your mod, and passes it to `online_addon_register` (see "The registration call" in `docs/sim-online/coop.md`). It returns `true`, or `nil,reason`:
 
@@ -97,7 +97,7 @@ host.native_ui.report('ok', {passcode='ABC-123', mode='created', field='ABC', la
 | `label` | Replaces the timer's label: 1 to 13 printable ASCII characters. Optional. |
 | `status` | Replaces the countdown: 1 to 8 printable ASCII characters. Optional. |
 
-The report is the same numbered one as above: it is accepted only while its wait is open, once, and it is the `ok` answer, so a plain `ok` or a second report for the same wait is refused. A wait that timed out, a wait that is closed and wait 0 refuse it. Invalid fields raise a Lua error. `host.native_ui.details_status(text)` changes the countdown text while the screen is open (1 to 8 printable ASCII characters; `true` when accepted, `false` for an add-on registered without `details`).
+A plain `ok` opens the screen with an empty field and the mode the card implies. The report is the same numbered one as above: it is accepted only while its wait is open, once, and it is the `ok` answer, so a plain `ok` or a second report for the same wait is refused. A wait that timed out, a wait that is closed and wait 0 refuse it. Invalid fields raise a Lua error. `host.native_ui.details_status(text)` changes the countdown text while the screen is open (1 to 8 printable ASCII characters; `true` when accepted, `false` for an add-on registered without `details`).
 
 When the handler of a native add-on returns 1 with no report of its own, the screen shows `create`'s passcode buffer (create) or the text the player typed (join), with the mode the card implies. An add-on that answers `2` and reports later passes the same through `online_addon_report_details(wait, &details)` (an `OnlineAddonDetails`, see `runtime/host.h`; `online_addon_details_status` changes the countdown).
 
