@@ -33,6 +33,7 @@
 #include "platform/platform.h"
 #include "romfs_mods.h"
 #include "romfs_path.h"
+#include "save_pages.h"
 #include "state_log.h"
 #include "test_hooks.h"
 
@@ -695,6 +696,11 @@ void fs_host_set_profile(const char *dir) {
     need(dir && snprintf(profile, sizeof profile, "%s", dir) < (int)sizeof profile, "profile path");
 }
 
+int fs_host_profile_file(const char *name, char *out, size_t cap) {
+    if (!plat_cas32(&storage_ready, 0, 0) || !*profile) return 0;
+    return snprintf(out, cap, "%s/%s", profile, name) < (int)cap;
+}
+
 // ---- mounts and paths
 static uint32_t mount_add(const char *name, int kind, const char *root) {
     if (!name || !*name || strlen(name) >= 32 || strchr(name, ':') || strchr(name, '/')) return FS_R_INVALID_ARGUMENT;
@@ -747,6 +753,8 @@ static uint32_t host_path_kind(const char *path, char *out, size_t cap, int *kin
     if (k == M_FREE) return FS_R_PATH_NOT_FOUND;
     if (kind) *kind = k;
     const char *rest = colon + 1;
+    char slot_rest[96];
+    if (k == M_SAVE && save_pages_remap_path(rest, slot_rest, sizeof slot_rest)) rest = slot_rest;   // save_pages.h
     for (const char *q = rest + 1; *q;) {
         const char *e = strchr(q, '/');
         size_t len = e ? (size_t)(e - q) : strlen(q);
@@ -1005,6 +1013,7 @@ static uint32_t open_file(uint64_t *out, const char *path, int mode) {
     if (plat_fs_kind(p) != PLAT_FS_FILE) return FS_R_PATH_NOT_FOUND;
     if ((kind == M_SAVE_RO || kind == M_AOC) && (mode & FS_OPEN_WRITE)) return FS_R_UNSUPPORTED_OPEN;
     int save_writer = kind == M_SAVE && (mode & FS_OPEN_WRITE);
+    if (save_writer) save_pages_note_save(path);   // save_pages.h
     // A save slot's data file (gamedata01, ..., gamedataa): its mod state goes with it (runtime/mod_state.c)
     const char *base = strrchr(p, '/');
     base = base ? base + 1 : p;

@@ -55,6 +55,8 @@ TESTS = [
      'the mod packaging of the release and the installer steps that use it'),
     (['tests/appendage_glyph_test.py'], LINUX, [], 'runtime/glyph_art.inc against its regenerated glyph tiles'),
     (['tests/flags_check.py'], BOTH, [], "runtime/cpu.h's flag helpers"),
+    (['tests/save_pages_check.py'], BOTH, [], 'the save slot pages: path mapping, names, pad hook'),
+    (['tests/save_pages_hook_test.py', '-v'], BOTH, [], "recomp/save_pages.py's hook text"),
     (['tests/avatar_hair_check.py'], BOTH, [], "the creator's same-gender hairstyle hooks on a made-up UI object"),
     (['tests/diff/atomic.py'], BOTH, [], 'exclusive load/store and atomics against Unicorn'),
     (['tests/diff/simd.py'], BOTH, [], 'the FP/SIMD encoding space against Unicorn'),

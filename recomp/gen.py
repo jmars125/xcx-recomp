@@ -54,6 +54,7 @@ sys.path.insert(0, str(ROOT / 'recomp'))
 import flags  # noqa: E402
 import mod_menu  # noqa: E402
 import appendage  # noqa: E402
+import save_pages  # noqa: E402
 import battle_results  # noqa: E402
 import battle_music  # noqa: E402
 import dev_warp  # noqa: E402
@@ -254,6 +255,7 @@ class Emitter:
         self.battle_results = battle_results.verified(mod)
         self.battle_music = battle_music.verified(mod)
         self.appendage = appendage.verified(mod)
+        self.save_pages = save_pages.verified(mod)
         self.load_menu = load_menu.verified(mod)
         self.dev_warp = dev_warp.verified(mod)
         self.render_lists = render_lists.verified(mod)
@@ -478,6 +480,8 @@ class Emitter:
             # An unresolved computed br re-enters the function through fb_<entry>, which switches on c->pc to any
             # instruction. A goto to a shared dispatch block inside the body instead turns every instruction into
             # a loop header, and clang's loop passes then take tens of seconds on one function.
+            if self.save_pages and save_pages.entry(mod, entry):
+                raise ValueError(f'Save pages: hook site {entry:#x} is in a function with an unresolved jump')
             if self.battle_results and battle_results.entry(mod, entry):
                 raise ValueError(f'Battle results: hook site {entry:#x} is in a function with an unresolved jump')
             if self.battle_music and battle_music.entry(mod, entry):
@@ -514,6 +518,8 @@ class Emitter:
             if self.battle_music and (hook := battle_music.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.appendage and (hook := appendage.entry(mod, entry)):
+                out.append('    ' + hook)
+            if self.save_pages and (hook := save_pages.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.load_menu and (hook := load_menu.entry(mod, entry)):
                 out.append('    ' + hook)
@@ -642,6 +648,8 @@ class Emitter:
                 emit(i, '    rt_mod_menu_install(c->x[19]);')
             if self.mod_menu_hook and a == mod_menu.LABEL_TAIL:
                 emit(i, f'    if (menu_label) {{ c->x[1] = menu_label; {jump(mod_menu.RAW_SETTER,i)} }}')
+            if self.save_pages and (hook := save_pages.site(self.mod, a)):
+                emit(i, '    ' + hook)
             if a in self.patched:
                 emit(i, patch(i, ins, a))
             elif k == 'op':
@@ -718,6 +726,8 @@ def chunk_text(name, number, emitter, fns):
     if emitter.uses_patches:
         protos += 'extern uint8_t rt_patch_on[];\n'
     hook_header = '#include "appendage_glyph.h"\n' if any('appendage_glyph_' in s for s in body) else ''
+    if any('rt_save_pages_' in s for s in body):
+        hook_header += '#include "save_pages.h"\n'
     if any('romfs_mod_declines' in s for s in body):
         hook_header += '#include "romfs_mods.h"\n'
     if any(call in s for call in mod_state.CALLS for s in body):
