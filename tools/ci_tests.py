@@ -36,6 +36,7 @@ TESTS = [
     (['tests/installer_extracted_test.py', '-v'], BOTH, [], 'installer/extracted.py on synthetic files'),
     (['tests/installer_game_test.py', '-v'], BOTH, [], 'sorting game files by content, on synthetic NSPs'),
     (['tests/installer_nsz_test.py', '-v'], BOTH, [], 'NSZ back to NSP, on synthetic NCAs'),
+    (['tests/installer_nup_test.py', '-v'], BOTH, [], '.nup game files read in place, on synthetic packages'),
     (['tests/installer_play_test.py', '-v'], BOTH, [r'the Linux location'], 'Play from Setup with a fake game'),
     (['tests/installer_gui_test.py'], BOTH, [r'build/install-test is absent'],
      'the installer window (its end-to-end cases need a finished install, build/install-test)'),

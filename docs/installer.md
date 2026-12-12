@@ -276,6 +276,12 @@ python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR
   `tools/data/romfs-files-xcx-<version>.json` (the SHA-256 of each path, size and SHA-256 of each file, written from a
   verified extraction by `tools/romfs_files.py`) and packed into a new `romfs.bin`: `xcx.exe` reads the RomFS only at the
   offsets of its index, so the image need not be the cartridge's byte for byte.
+- A `.nup` (`installer/nup.py`, the NUP container of [github.com/a55uka/nup](https://github.com/a55uka/nup)): `--game
+  FILE`, or the file as `--base`, recognised by its contents. One unencrypted file with the base game, its update and
+  its add-on content, so no update file or keys are needed. It is read in place as an extracted game: the ExeFS of
+  its newest update is written to the temp folder and checked by hash, the base game's RomFS files with the updates'
+  laid over them go through the loose-file check and packing, and each add-on content's RomFS goes to `aoc/<index>/`.
+  An `--update` file is not used with it; add-on content given with `--dlc` still is, with the keys.
 - stdout: one JSON event per line, types `start`, `plan`, `step` (started, done, skipped), `progress` (step, phase,
   done/total/unit), `space` (bytes needed and free on the install disk and the temp disk), `warning`, `error`, `end` (`installer/events.py`). Messages are ids with parameters;
   `installer/text/en.json` holds their English text. The human-readable log goes to `<temp>/logs/`.
@@ -291,7 +297,8 @@ python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR
   (`installer/play.py`, [command-line.md](command-line.md)). English or Russian, chosen from the Windows display language, switchable in the
   window; every sentence is an id in `installer/text/<en|ru>.json`. A folder with `xcx-install.json` needs only the
   folder. An extracted game folder as the base game (`Form.extracted_game`, `installer/extracted.py` find) goes to the
-  CLI as `--base FOLDER` without `--update`; a folder that is no extracted game is refused in the form.
+  CLI as `--base FOLDER` without `--update`, and so does a `.nup` (`Form.nup_game`); a folder that is no extracted game
+  is refused in the form.
   `--selftest [--shots DIR]` builds every screen in both languages and closes itself. `--mods-index FILE|URL` gives
   the Mods window another library index (format 2 or 3; an `https://` link or a file), to try entries before they are
   published; the window says so in the warning color while one is in use.

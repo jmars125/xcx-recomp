@@ -21,6 +21,7 @@ from pathlib import Path
 
 from . import extracted
 from . import ini
+from . import nup
 from . import state as statefile
 from .events import render
 from .shaders import has_shaders  # noqa: F401  (the window's Rebuild box)
@@ -150,13 +151,18 @@ class Form:
         Such a folder needs neither the update nor the keys; the keys only for add-on content."""
         return extracted.find(self.base.strip()) if self.base_folder() else None
 
+    def nup_game(self):
+        """True when the base entry names a .nup (installer/nup.py): it holds the update and add-on content itself
+        and needs no keys, as an extracted game; the keys only for an add-on content file given beside it."""
+        return nup.is_nup(self.base.strip()) if self.base.strip() else False
+
     def problems(self):
         """Ids of the entries that are missing or wrong, in screen order. A folder with xcx-install.json needs only
         itself; the CLI asks for the game files when it must extract again. An extracted game as the base game needs
         no update and the keys only with add-on content."""
         found = []
         update = self.update_mode()
-        game = self.extracted_game()
+        game = self.extracted_game() or self.nup_game()
         if not self.dest.strip():
             found.append('ui.need_dest')
         needed = () if update else ('base',) if game else ('base', 'update', 'keys')
@@ -183,8 +189,8 @@ class Form:
     def command(self, python, root=None, temp=None, verify=False):
         cmd = [str(python), '-m', 'installer']
         # an extracted game goes as --base FOLDER (the CLI reads it as --game); an update file next to it would make
-        # the CLI look for game files in that folder instead
-        update = '' if self.extracted_game() else self.update
+        # the CLI look for game files in that folder instead. A .nup goes the same way and holds its own update.
+        update = '' if self.extracted_game() or self.nup_game() else self.update
         for flag, value in (('--base', self.base), ('--update', update), ('--dlc', self.dlc),
                             ('--keys', self.keys), ('--lang', self.lang), ('--dest', self.dest)):
             if value.strip():

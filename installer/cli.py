@@ -1,7 +1,8 @@
 """Command line: python -m installer --base FILE --update FILE --keys FILE [--dlc FILE ...] --lang CODE --dest DIR
                                      [--root DIR] [--temp DIR] [--verify] [--play [GAME ARGUMENTS...]]
 
---game PATH replaces --base, --update and --dlc: a game file or a folder holding them, sorted by content.
+--game PATH replaces --base, --update and --dlc: a game file or a folder holding them, sorted by content, or a .nup
+(the game with its update and add-on content in one unencrypted file, no --keys needed).
 A first install needs every option. On a folder with xcx-install.json (resume after a cancel or failure, or update
 with a newer release) only --dest is needed: --lang defaults to the recorded language, and the game files are needed
 only when the extraction has to run again. Prints JSON events on stdout (events.py). Exit code: 0 done, 1 failed,
@@ -24,6 +25,7 @@ from . import game_files
 from . import guilogic
 from . import ini
 from . import layout as layouts
+from . import nup
 from . import play as plays
 from . import recent
 from . import state as statefile
@@ -68,9 +70,9 @@ def cancel(signum, frame):
 def main(argv=None):
     ap = Parser(prog='python -m installer', description=__doc__.splitlines()[0], allow_abbrev=False)
     ap.add_argument('--game', type=Path, help='a game file or a folder holding the base game, the update and any '
-                                              'add-on content (XCI or NSP), found by content; --base, --update and '
-                                              '--dlc win over it')
-    ap.add_argument('--base', type=Path, help='base game, XCI or NSP')
+                                              'add-on content (XCI or NSP), found by content, or a .nup, which needs '
+                                              'no --keys; --base, --update and --dlc win over it')
+    ap.add_argument('--base', type=Path, help='base game, XCI or NSP (or a .nup, read as --game)')
     ap.add_argument('--update', type=Path, help='2.0.0 update NSP')
     ap.add_argument('--dlc', type=Path, nargs='*', help='add-on content NSPs (optional)')
     ap.add_argument('--keys', type=Path, help='prod.keys')
@@ -111,8 +113,9 @@ def main(argv=None):
     for name in ('base', 'update', 'keys', 'dlss_file'):
         if getattr(args, name) is not None and str(getattr(args, name)) in ('', '.'):
             setattr(args, name, None)
-    # A folder as the base game (RecompLauncher's folder input): an extracted game, read as --game
-    if args.base and Path(args.base).is_dir() and not args.game:
+    # A folder as the base game (RecompLauncher's folder input): an extracted game, read as --game; so is a .nup, which
+    # RecompLauncher passes as the base game too
+    if args.base and (Path(args.base).is_dir() or nup.is_nup(args.base)) and not args.game:
         args.game, args.base = args.base, None
 
     # The window cancels with Ctrl+Break to the installer's process group (CREATE_NEW_PROCESS_GROUP), which also reaches
@@ -142,7 +145,7 @@ def main(argv=None):
     paths = recent.merge_paths((state or {}).get('paths'), args)
     if args.game:
         try:
-            game_files.resolve(args)
+            game_files.resolve(args, temp)
         except InstallError as e:
             rep.error(e.id, e.params)
             rep.emit('end', result='failed', seconds=0)
