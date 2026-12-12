@@ -17,6 +17,7 @@ void rt_dispatch(Cpu *c){(void)c;abort();}
 // The Online routing (runtime/online_route.c) is not linked: the fixture sets the Online mode and who owns each option. set_routes also does
 // what rt_boot does once the route is fixed (rt_native_ui_route_fixed), so every case starts from a route the adapter has read.
 static int route_table[OPT_COUNT],mode_now;int online_owner(int opt){return opt>=0&&opt<OPT_COUNT?route_table[opt]:OWN_GAME;}int online_mode(void){return mode_now;}
+static int ext_on_now;int online_ext_on(void){return ext_on_now;} // the one session flag: the add-on's online_ext_session (sim_online.c is not linked)
 static void set_routes(int quick,int friends,int create,int passcode){route_table[OPT_QUICK]=quick;route_table[OPT_FRIENDS]=friends;route_table[OPT_CREATE]=create;route_table[OPT_PASSCODE]=passcode;rt_native_ui_route_fixed();}
 void rt_log(const char *s,...){(void)s;}
 static uint64_t fake_now=1000;uint64_t kern_now_ns(void){return fake_now;} // the toast hold is real time; the fixture moves it by hand
@@ -423,6 +424,17 @@ int main(void){
     Cpu c={0};ST32((uint64_t)close_page+0x70,0);c.x[19]=(uint64_t)close_page;c.x[30]=B+0x715d78;unsigned starts=fake_starts;
     assert(!rt_native_ui_hook(9,&c)&&fake_starts==starts+1&&view_state()==0x11); // Start: the add-on's start, the squad screen leaves
     hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0); }
+  // The add-on's session is up (online_ext_on): in Co-op or Hybrid the join card asks for no passcode, the add-on is asked with no text and the details screen
+  // shows the session the player is in (the last passcode, in-squad mode). Nothing else asks: with no session, or in another Online mode, the entry opens.
+  { unsigned opens=details_opens,before=spawns,calls=fake_calls[3];fake_ret[3]=1;
+    for(int m=ONLINE_COOP;m<=ONLINE_HYBRID;++m){mode_now=m;ext_on_now=1;calls=fake_calls[3];before=spawns;opens=details_opens;
+     ST8((uint64_t)view_page+0x94,0xe);dialog_answer=1;
+     assert(state_hook(B+0x71631c));assert(view_state()==0xf);assert(spawns==before&&fake_calls[3]==calls+1&&!fake_text[0]);assert(state_hook(B+0x71631c)&&view_state()==0);assert(details_opens==opens+1&&open_mode==ONLINE_ADDON_MODE_IN_SQUAD&&!strcmp(open_text,"4242"));
+     hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);}
+    ext_on_now=0;mode_now=ONLINE_COOP;calls=fake_calls[3];before=spawns;assert(open_entry()&&spawns==before+1&&fake_calls[3]==calls&&player_answers(0,"")&&poll_state()&&view_state()==0); // no session: the entry
+    ext_on_now=1;mode_now=ONLINE_SIMULATED;assert(open_entry()&&spawns==before+2&&fake_calls[3]==calls&&player_answers(0,"")&&poll_state()&&view_state()==0); // another Online mode: the entry
+    mode_now=ONLINE_OFF;assert(open_entry()&&spawns==before+3&&player_answers(0,"")&&poll_state()&&view_state()==0);
+    mode_now=ONLINE_COOP;ext_on_now=0;fake_ret[3]=2; }
   // The in-squad mode's button is the return button: no start. Create's own buffer (handler 1) is what the screen shows; nothing reported: an empty field.
   { d=(OnlineAddonDetails){.mode=ONLINE_ADDON_MODE_IN_SQUAD};unsigned starts=fake_starts;
     assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c)&&open_mode==ONLINE_ADDON_MODE_IN_SQUAD&&!open_text[0]); // no passcode: an empty field, never a made-up code
