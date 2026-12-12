@@ -82,7 +82,7 @@ static void select_fields(lua_State *L,int original,const char *const *names) {
 static int settings_register(lua_State *L);
 static int settings_get(lua_State *L);
 static int menu_register(lua_State *L);
-static int online_register_addon(lua_State *L);static int native_ui_register(lua_State *L);static int native_ui_report(lua_State *L);static int native_ui_toast(lua_State *L);
+static int online_register_addon(lua_State *L);static int native_ui_report(lua_State *L);static int native_ui_toast(lua_State *L);
 static int provider_status(lua_State *L);
 static int provider_submit(lua_State *L);
 static int ui_status(lua_State *L);
@@ -109,7 +109,7 @@ static int setup(lua_State *L) {
     lua_newtable(L);lua_pushcfunction(L,provider_status);lua_setfield(L,-2,"status");lua_pushcfunction(L,provider_submit);lua_setfield(L,-2,"submit");lua_setfield(L,-2,"provider");
     lua_newtable(L);lua_pushcfunction(L,ui_status);lua_setfield(L,-2,"status");lua_pushcfunction(L,ui_enable);lua_setfield(L,-2,"enable");lua_setfield(L,-2,"ui");
     lua_newtable(L);lua_pushcfunction(L,menu_register);lua_setfield(L,-2,"register");lua_setfield(L,-2,"menu");
-    lua_newtable(L);lua_pushcfunction(L,native_ui_register);lua_setfield(L,-2,"register");lua_pushcfunction(L,native_ui_report);lua_setfield(L,-2,"report");lua_pushcfunction(L,native_ui_toast);lua_setfield(L,-2,"toast");lua_setfield(L,-2,"native_ui");
+    lua_newtable(L);lua_pushcfunction(L,native_ui_report);lua_setfield(L,-2,"report");lua_pushcfunction(L,native_ui_toast);lua_setfield(L,-2,"toast");lua_setfield(L,-2,"native_ui");
     lua_newtable(L);lua_pushcfunction(L,online_register_addon);lua_setfield(L,-2,"register_addon");lua_setfield(L,-2,"online");
     lua_pushinteger(L,1); lua_setfield(L,-2,"api"); lua_pushstring(L,owner(L)->package->id); lua_setfield(L,-2,"id"); lua_setglobal(L,"host");
     return 0;
@@ -141,7 +141,6 @@ static int invoke(lua_State *L) {
     ModState *m=owner(L); int slot=m->phase==5?0:m->phase==6?1:m->phase==9?3:m->phase==10?4:m->phase==11?5:2;
     lua_rawgeti(L,LUA_REGISTRYINDEX,m->refs[slot]);
     if (slot==1) { lua_newtable(L); lua_newtable(L);lua_pushcfunction(L,menu_register);lua_setfield(L,-2,"register");lua_setfield(L,-2,"menu");
-    lua_newtable(L);lua_pushcfunction(L,native_ui_register);lua_setfield(L,-2,"register");lua_setfield(L,-2,"native_ui");
     lua_newtable(L);lua_pushcfunction(L,online_register_addon);lua_setfield(L,-2,"register_addon");lua_setfield(L,-2,"online");
     lua_pushinteger(L,1); lua_setfield(L,-2,"api"); lua_pushliteral(L,"startup"); lua_setfield(L,-2,"phase"); }
     if(slot==3) {
@@ -445,10 +444,10 @@ static int native_ui_toast(lua_State *L){
  lua_pushboolean(L,mod_native_ui_toast(m->package->id,text));return 1;
 }
 
-// host.online.register_addon{version=1, create=?, join=?, friends=?, leave=?}. Startup only. Each value names a button id of this
-// mod's own page. The host fills one OnlineAddon (runtime/host.h) whose handlers hand the card to that button's action as a native
+// host.online.register_addon{version=1, create=?, join=?, friends=?, leave=?, details=?}. Startup only. Each handler value names a button id of this
+// mod's own page; details={start=?} gives the add-on the game's details screen, and its start names the button of the screen's Start button. The host fills one OnlineAddon (runtime/host.h) whose handlers hand the card to that button's action as a native
 // intent, as a Mods overlay press would, and passes it to online_addon_register. create, join or friends is needed; leave is the
-// handler for the player leaving the add-on's squad. Returns true, or nil plus "unsupported" (wrong build), "unavailable" (not at
+// handler for the player leaving the add-on's squad (the details screen's Leave button runs it too). Returns true, or nil plus "unsupported" (wrong build), "unavailable" (not at
 // startup), "full" (another mod holds the registration, or this one already registered an add-on) or "refused" (the Online
 // routing took no add-on: a late call, or one already registered). Only copied strings enter the registry.
 static int online_register_addon(lua_State *L){
@@ -468,19 +467,22 @@ static int online_register_addon(lua_State *L){
   }
   lua_pop(L,1);
  }
+ lua_getfield(L,1,"details");
+ if(!lua_isnil(L,-1)){
+  if(!lua_istable(L,-1))return luaL_error(L,"details must be a table");
+  lua_getfield(L,-1,"start");
+  if(!lua_isnil(L,-1)){
+   size_t n;const char *v=lua_type(L,-1)==LUA_TSTRING?lua_tolstring(L,-1,&n):NULL;
+   if(!v||!n||n>=sizeof r.action[0]||memchr(v,0,n))return luaL_error(L,"invalid online add-on action");
+   memcpy(r.action[MOD_NATIVE_DETAILS_START],v,n);
+  }
+  lua_pop(L,1);
+ }
+ int details=!lua_isnil(L,-1);lua_pop(L,1);
  if(!r.action[MOD_NATIVE_PLAY_WITH_FRIENDS][0]&&!r.action[MOD_NATIVE_CREATE_PRIVATE][0]&&!r.action[MOD_NATIVE_PLAY_PRIVATE][0])return luaL_error(L,"online add-on names no handler");
- r.features=MOD_NATIVE_ADDON;
+ r.features=MOD_NATIVE_ADDON|(details?MOD_NATIVE_DETAILS:0);
  const char *error=mod_native_ui_register_addon(&r);
  char line[128];snprintf(line,sizeof line,"mods: %s online add-on %s",m->package->id,error?error:"accepted");m->runtime->log(line);
  if(error){lua_pushnil(L);lua_pushstring(L,error);return 2;}
  lua_pushboolean(L,1);return 1;
-}
-
-// host.native_ui.register{version=1}. Startup only. The registry's door for features of the squad screens that a later piece adds (the
-// details screen). This version has no feature to ask for, so every request gets nil plus "unsupported" ("unavailable" outside init) and
-// nothing enters the registry: a mod that still passes an old field, or none, goes on to host.online.register_addon.
-static int native_ui_register(lua_State *L){
- ModState *m=owner(L);if(m->phase!=5){lua_pushnil(L);lua_pushliteral(L,"unavailable");return 2;}
- luaL_checktype(L,1,LUA_TTABLE);
- lua_pushnil(L);lua_pushliteral(L,"unsupported");return 2;
 }

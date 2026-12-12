@@ -57,6 +57,8 @@ int rt_native_ui_capable(void);int rt_native_ui_hook(unsigned,Cpu *);
 // returns fake_ret[card] (1 friends, 2 create, 3 join); -1 acts like the real add-on behind the Lua registration: it hands the card to the mod's
 // mapped action and answers 2 (pending) when the mod accepted it, else 0. A create that answers 1 fills in fake_pass.
 extern const OnlineAddon *addon_test_override;
+extern const OnlineAddon *addon_test_seen(void);
+extern void addon_test_forget(void);
 static int fake_ret[4]={-1,-1,-1,-1},fake_cap;static unsigned fake_calls[4],fake_leaves;static char fake_text[ONLINE_ADDON_PASSCODE_MAX+1],fake_pass[16]="31337";
 static int fake_friends(void){fake_calls[1]++;return fake_ret[1]<0?(mod_native_ui_confirm(MOD_NATIVE_PLAY_WITH_FRIENDS)?2:0):fake_ret[1];}
 static unsigned fake_wait; // the open wait's number as the last create or join read it
@@ -291,12 +293,12 @@ int main(void){
  answer_consumed=toast_posts=0;mode_now=ONLINE_COOP;set_routes(OWN_EXT,OWN_EXT,OWN_EXT,OWN_EXT);
  ModNativeUi request={0};strcpy(request.owner,"alpha");request.features=MOD_NATIVE_ADDON;
  strcpy(request.action[MOD_NATIVE_CREATE_PRIVATE],"host");strcpy(request.action[MOD_NATIVE_PLAY_PRIVATE],"join");strcpy(request.action[MOD_NATIVE_LEAVE],"leave");
- assert(!strcmp(mod_native_ui_register(&request),"unsupported")); // support never switched on
+ assert(!strcmp(mod_native_ui_register_addon(&request),"unsupported")); // support never switched on
  mod_native_ui_support(1);
- { ModNativeUi plain={0};strcpy(plain.owner,"beta"); // a request for nothing claims no owner: the add-on's registration after it still succeeds
-   assert(!mod_native_ui_register(&plain)&&!mod_native_ui_features()); }
- assert(!mod_native_ui_register(&request)&&!strcmp(mod_native_ui_register(&request),"full"));
- assert(mod_native_ui_features()==MOD_NATIVE_ADDON);
+ addon_test_override=NULL; // the registry hands its OnlineAddon to the recording stand-in of online_addon_register
+ assert(!mod_native_ui_register_addon(&request)&&!strcmp(mod_native_ui_register_addon(&request),"full"));
+ assert(addon_test_seen()&&!addon_test_seen()->flags&&!addon_test_seen()->start&&addon_test_seen()->leave);
+ addon_test_forget();addon_test_override=&fake_addon;
  // The three connection checks answer yes only from their own call sites.
  struct {unsigned id;uint64_t site;} sites[]={{1,0x78b8e4},{2,0x78bab4},{3,0x71632c}};
  for(unsigned i=0;i<3;++i){r=7;assert(hook(sites[i].id,B+sites[i].site,0,0,&r)&&r==1);assert(!hook(sites[i].id,B+sites[i].site+4,0,0,&r)&&!hook(sites[i].id,B,0,0,&r));}
@@ -495,12 +497,12 @@ set_routes(OWN_EXT,OWN_EXT,OWN_EXT,OWN_EXT);hook(2,B+0x78bab4,0,0,&r); }
  }
  // Shutdown withdraws the registration: hooks decline, intents are refused.
  mod_native_ui_invalidate();
- assert(!mod_native_ui_features()&&hook(1,B+0x78b8e4,0,0,&r)&&online_input(2,B+0x7174a4,&r)); // the route does not change: the native add-on keeps the screen
+ assert(hook(1,B+0x78b8e4,0,0,&r)&&online_input(2,B+0x7174a4,&r)); // the route does not change: the native add-on keeps the screen
  assert(confirm_option_fake(0xb)&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x12f5);ST8((uint64_t)view_page+0x94,0); // the Lua add-on's handler now refuses: the game's failure window
- assert(!mod_native_ui_confirm(2)&&!mod_native_ui_has_action(2)&&!mod_native_ui_report_message("alpha",OPEN_WAIT,MOD_NATIVE_OK,NULL)&&!mod_native_ui_toast("alpha","Hello"));
- mod_native_ui_reset();assert(!strcmp(mod_native_ui_register(&request),"unsupported"));
+ assert(!mod_native_ui_confirm(2)&&!mod_native_ui_report_message("alpha",OPEN_WAIT,MOD_NATIVE_OK,NULL)&&!mod_native_ui_toast("alpha","Hello"));
+ mod_native_ui_reset();assert(!strcmp(mod_native_ui_register_addon(&request),"unsupported"));
  // A native intent from a stopped host or an unknown action is refused.
- mod_native_ui_support(1);assert(!mod_native_ui_register(&request));assert(!mod_ui_native_intent_submit("alpha","missing",0,NULL)&&!mod_ui_native_intent_submit("beta","host",0,NULL));
+ mod_native_ui_support(1);addon_test_override=NULL;addon_test_forget();assert(!mod_native_ui_register_addon(&request));assert(!mod_ui_native_intent_submit("alpha","missing",0,NULL)&&!mod_ui_native_intent_submit("beta","host",0,NULL));
  mod_ui_shutdown();assert(!mod_ui_native_intent_submit("alpha","host",0,NULL));
  assert(busy_ons==busy_offs); // every busy window a case opened was closed again
  puts("native ui adapter: callers, story/online/flag/idle answers, confirm edge, animation, inert options, owner fault, withdrawal");

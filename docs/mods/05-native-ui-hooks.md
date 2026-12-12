@@ -22,8 +22,6 @@ if not added then host.log('Online add-on not registered: '..why) end
 
 The registration is the whole opt-in; the next section lists its fields and errors. There is one owner per process, claimed first come, first served, like the menu row.
 
-`host.native_ui.register` is the door of the registry for features of the squad screens that a later piece adds. This version has none, so every call returns `nil,'unsupported'` (`nil,'unavailable'` outside init), claims nothing and leaves the owner to `host.online.register_addon`.
-
 ## Register the add-on
 
 The cards of the squad screen belong to the co-op add-on that the Online mode routes them to (`docs/sim-online/coop.md`). A mod registers as that add-on with one call during init:
@@ -42,6 +40,7 @@ local ok,reason=host.online.register_addon {
 | --- | --- |
 | `version` | Must be `1`. Anything else returns `nil,'unsupported'`. |
 | `create`, `join`, `friends` | The id of a **button of your own page** (the `actions` you gave `host.settings.register`) that each handler runs. One of the three is needed. They are the add-on's `create`, `join` and `friends` handlers and serve the create, passcode and friends cards (`OPT_CREATE`, `OPT_PASSCODE`, `OPT_FRIENDS`). The first card (the quick match into a public squad) has no handler. |
+| `details` | A table that gives the add-on the game's details screen: `details={start='button'}`, `start` being the id of a button of your own page that the screen's Start button runs. `details={}` opens the screen with no Start action. Leave it out for no details screen. |
 | `leave` | The button that the add-on's `leave` handler runs. The card hooks call that handler only when a create or join wait times out. Nothing calls it when the player leaves the squad yet; that comes with a later piece. |
 
 The runtime fills one `OnlineAddon` (`runtime/host.h`) with C handlers that run the named button as an ordinary `ui.action` for your mod, and passes it to `online_addon_register` (see "The registration call" in `docs/sim-online/coop.md`). It returns `true`, or `nil,reason`:
@@ -53,7 +52,7 @@ The runtime fills one `OnlineAddon` (`runtime/host.h`) with C handlers that run 
 | `unavailable` | Called outside init, or the host is shutting down |
 | `refused` | The Online routing took no add-on: one is registered already, or the Online mode already applied |
 
-A refused call takes the add-on's part of the registration back. Malformed values (an action that is not a string, empty, longer than 64 bytes or containing a NUL, or none of `create`, `join` and `friends`) raise a protected Lua error and fault the owner.
+A refused call takes the add-on's part of the registration back. Malformed values (an action that is not a string, empty, longer than 64 bytes or containing a NUL, `details` that is not a table, or none of `create`, `join` and `friends`) raise a protected Lua error and fault the owner.
 
 ## What happens when the player confirms a card
 
