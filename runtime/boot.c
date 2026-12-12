@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "achievements.h"
+#include "avatar_beard.h"
 #include "cfg.h"
 #include "cheats.h"
 #include "dev_state.h"
@@ -462,6 +463,7 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     rt_battle_music_update();
     mod_state_update();   // a save the game loaded: its mods' state (runtime/mod_state.c)
     collect_box_update();   // the mods' collectibles in the item box (runtime/collect_box.c)
+    avatar_beard_present();   // the creator closed: its Mustache and Beard picks to their file (runtime/avatar_beard.c)
     int quit = 0;
     if (TEST_HOOKS_ON()) {
         quit = test_hooks_frame(n);   // a test plan that ended asks the run to end here
@@ -482,6 +484,7 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     fflush(stdout);
     fflush(stderr);
     fs_save_flush();
+    avatar_beard_flush();
     if (TEST_HOOKS_ON()) save_meta_flush();   // XCX_SAVE_META: the dumps still being written
     vk_pipeline_save();   // no-op without the Vulkan back end
     prof_write();

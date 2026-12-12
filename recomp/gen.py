@@ -60,6 +60,8 @@ import dev_warp  # noqa: E402
 import render_lists  # noqa: E402
 import load_menu  # noqa: E402
 import romfs_mods  # noqa: E402
+import avatar_hair  # noqa: E402
+import avatar_beard  # noqa: E402
 import mod_state  # noqa: E402
 import native_ui  # noqa: E402
 import regions  # noqa: E402
@@ -243,10 +245,13 @@ def partition(est, max_fns, max_bytes, big_fn):
 class Emitter:
     """C for the functions of one module. starts is the set of every function start of the module."""
 
-    def __init__(self, mod, starts, patched=None, reg_locals=regs.LOCALS, callee_saved=True, spins=None, mod_menu_hook=False):
+    def __init__(self, mod, starts, patched=None, reg_locals=regs.LOCALS, callee_saved=True, spins=None, mod_menu_hook=False,
+                 avatar_hair_hook=False):
         # Everything the emitted text depends on is also in the --emit-cache keys (generator_key, module_key,
         # chunk_key): a new argument goes into opts in main(), or into chunk_key.
         self.mod_menu_hook = mod_menu_hook and mod.name == "main"
+        self.avatar_hair = avatar_hair_hook and avatar_hair.verified(mod)
+        self.avatar_beard = avatar_hair_hook and avatar_beard.verified(mod)
         self.mod = mod
         self.battle_results = battle_results.verified(mod)
         self.battle_music = battle_music.verified(mod)
@@ -489,6 +494,10 @@ class Emitter:
                 raise ValueError(f'Render lists: hook site {entry:#x} is in a function with an unresolved jump')
             if self.regions and regions.entry(mod, entry):
                 raise ValueError(f'Regions: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.avatar_hair and avatar_hair.entry(mod, entry):
+                raise ValueError(f'Avatar hair: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.avatar_beard and avatar_beard.entry(mod, entry):
+                raise ValueError(f'Avatar beard: hook site {entry:#x} is in a function with an unresolved jump')
             if self.session_test and session_test.entry(mod, entry):
                 raise ValueError(f'Session test: hook site {entry:#x} is in a function with an unresolved jump')
             if self.native_ui and native_ui.entry(mod, entry):
@@ -519,6 +528,10 @@ class Emitter:
             if self.mod_state and (hook := mod_state.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.regions and (hook := regions.entry(mod, entry)):
+                out.append('    ' + hook)
+            if self.avatar_hair and (hook := avatar_hair.entry(mod, entry)):
+                out.append('    ' + hook)
+            if self.avatar_beard and (hook := avatar_beard.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.session_test and (hook := session_test.entry(mod, entry)):
                 out.append('    ' + hook)
@@ -641,9 +654,13 @@ class Emitter:
                 emit(i, '    ' + op(i, ins.code))
                 if self.romfs_mods and (hook := romfs_mods.after(mod, a)):
                     emit(i, '    ' + hook)   # read and written through the register planner, like the op
+                if self.avatar_hair and (hook := avatar_hair.after(mod, a)):
+                    emit(i, '    ' + hook)
                 if self.mod_state and (hook := mod_state.after(mod, a)):
                     emit(i, '    ' + hook)
                 if self.regions and (hook := regions.after(mod, a)):
+                    emit(i, '    ' + hook)
+                if self.avatar_beard and (hook := avatar_beard.after(mod, a)):
                     emit(i, '    ' + hook)
             elif k == 'trap':
                 emit(i, f'    {spill}{fx(i, ins.code)}')
@@ -717,6 +734,12 @@ def chunk_text(name, number, emitter, fns):
         hook_header += '#include "mod_state.h"\n'
     if any(re.search(r'\bregion_\w+\(', s) for s in body):
         hook_header += '#include "regions.h"\n'
+    if any('creator_ui_' in s for s in body):
+        hook_header += '#include "creator_ui.h"\n'
+    if any('avatar_hair_' in s for s in body):
+        hook_header += '#include "avatar_hair.h"\n'
+    if any('avatar_beard_' in s for s in body):
+        hook_header += '#include "avatar_beard.h"\n'
     return (header(f'{name} chunk {number:04d}') + '#include "cpu.h"\n#include "simd.h"\n' + hook_header + '\n' + protos + '\n'
             + '\n\n'.join(body) + '\n')
 
@@ -862,7 +885,8 @@ def emit(tasks, jobs, init_args, on_result):
                   f'worker{"s" * (jobs > 1)}', file=sys.stderr, flush=True)
 
 
-def table_text(name, addrs):
+def table_text(name, addrs, beard_hooks=False):
+    """The module's function table; for main lifted with the Mustache and Beard hooks also avatar_beard.TABLE_TEXT."""
     lines = [header(f'{name} function table'), '#include "cpu.h"\n\n']
     lines += [f'void {fname(a)}(Cpu *c);\n' for a in addrs]
     lines.append(f'\nconst uint64_t {name}_fn_addrs[] = {{\n')
@@ -870,6 +894,8 @@ def table_text(name, addrs):
     lines.append(f'\n}};\nconst GuestFn {name}_fn_ptrs[] = {{\n')
     lines.append(',\n'.join(fname(a) for a in addrs))
     lines.append(f'\n}};\nconst uint64_t {name}_fn_count = {len(addrs)};\n')
+    if beard_hooks:
+        lines.append(avatar_beard.TABLE_TEXT)
     return ''.join(lines)
 
 
@@ -976,11 +1002,15 @@ def main():
                     help='reload X19-X29 and SP after every call too, instead of trusting AAPCS64 (slower; for '
                          'telling a broken callee from a generator bug)')
     ap.add_argument("--mod-menu-hook", action="store_true", help="validated XCX 2.0.0 registered Online-child insertion")
+    ap.add_argument('--avatar-hair-hook', action='store_true',
+                    help='validated XCX 2.0.0 character creator hooks: every hairstyle of both genders on every face, the '
+                         "other gender's fitted to the head (docs/character-creator.md)")
     ap.add_argument('--emit-cache', action='store_true',
                     help=f'skip chunks whose inputs are unchanged since the last run into --out (<mod>/{EMIT_CACHE}); '
                          'for development builds that keep --out between runs')
     args = ap.parse_args()
-    opts = {'reg_locals': args.reg_locals, 'callee_saved': not args.no_callee_saved_trust, 'mod_menu_hook': args.mod_menu_hook}
+    opts = {'reg_locals': args.reg_locals, 'callee_saved': not args.no_callee_saved_trust, 'mod_menu_hook': args.mod_menu_hook,
+            'avatar_hair_hook': args.avatar_hair_hook}
 
     t0 = time.perf_counter()
     mods = layout(args.exefs)
@@ -1003,8 +1033,14 @@ def main():
     native_ui.validate_patches(table)
     if args.mod_menu_hook:
         mod_menu.validate_patches(table)
+    if args.avatar_hair_hook:
+        avatar_hair.validate_patches(table)
+        avatar_beard.validate_patches(table)
     write_if_changed(args.out / 'patches.h', patches.header_text(table, GENERATED_MARKER))
     want = args.modules.split(',')
+    if args.avatar_hair_hook and 'main' not in want:
+        print('avatar beard: main is not in --modules: main_table.c keeps what the last lift of main wrote about the '
+              'Mustache and Beard hooks', file=sys.stderr, flush=True)
     unknown = set(want) - {n for n, _, _ in mods}
     if unknown:
         raise SystemExit(f'not in {args.exefs}: {", ".join(sorted(unknown))}')
@@ -1018,6 +1054,11 @@ def main():
         t = time.perf_counter()
         path = args.exefs / name
         mod = Module(name, path, base, 'c')
+        # runtime/romfs_mods.c serves a facial hair head mod only in a build whose main_table.c says it has the hooks
+        beard_hooks = args.avatar_hair_hook and name == 'main' and avatar_beard.verified(mod)
+        if args.avatar_hair_hook and name == 'main' and not beard_hooks:
+            print('avatar beard: main is not the verified 2.0.0 build: no Mustache and Beard hooks, and facial hair head '
+                  'mods are not served', file=sys.stderr, flush=True)
         patches.check(table, mod, name)
         starts, dstats = discover(mod, patches.call_targets(table, name, base))
         est = estimate_sizes(mod, starts)
@@ -1040,7 +1081,7 @@ def main():
         starts_abs[name] = abs_starts
         info[name] = {'base': base, 'lo': mod.lo, 'hi': mod.hi, 'emitted': abs_starts[:n].tolist(),
                       'chunks': len(chunks), 'discover': dstats, 'discover_seconds': time.perf_counter() - t,
-                      'moddir': moddir}
+                      'moddir': moddir, 'beard_hooks': beard_hooks}
         print(f'{name}: {dstats["functions"]} functions ({dstats["seeds"]} seeds, {dstats["rounds"]} rounds), '
               f'{len(chunks)} chunks, discovery {time.perf_counter() - t:.1f}s', file=sys.stderr, flush=True)
         del mod
@@ -1112,7 +1153,7 @@ def main():
             stats.update(r['stats'])
             unsupported.update(r['unsupported'])
         t = time.perf_counter()
-        table_written = write_if_changed(moddir / f'{name}_table.c', table_text(name, d['emitted']))
+        table_written = write_if_changed(moddir / f'{name}_table.c', table_text(name, d['emitted'], d['beard_hooks']))
         removed = remove_stale(moddir, name, d['chunks'], errors)
         manifest = {
             'module': name,

@@ -169,8 +169,9 @@ One build at a time per work folder; a second one waits.
   the dev build; its `exe_sha256` no longer matches either).
 
 `--force-lift` lifts every chunk even when nothing looks changed, `--cpu x86-64-v2` builds for CPUs without AVX2 (the
-installer picks it by itself), and `--no-pgo` builds without the execution profile. For a cold build, delete
-`generated\upd` and `build\upd` (checkout) or the work folder (`--game`). On Linux the same commands, with
+installer picks it by itself), and `--no-pgo` builds without the execution profile. `--avatar-hair-hook` lifts with the
+character creator's hooks ([character-creator.md](character-creator.md)), which release builds leave out. For a cold
+build, delete `generated\upd` and `build\upd` (checkout) or the work folder (`--game`). On Linux the same commands, with
 `.venv/bin/python` and POSIX paths, build `xcx` with the system's clang, lld and Ninja, or with `--setup` the Linux
 release's toolchain and sysroot.
 

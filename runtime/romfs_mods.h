@@ -14,6 +14,9 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path);
 // at boot; runtime/creator_layout.c, set by creator_layout_want; runtime/collect_sheets.c, set at boot). Any number of
 // parts; adding one already there does nothing.
 void romfs_mods_claim_also(int (*claims)(const char *key));
+// 1 in a build that has the Mustache and Beard hooks: defined by gen.py in main_table.c (recomp/avatar_beard.py
+// TABLE_TEXT), else romfs_mods.c's weak copy answers 0 and a facial hair head mod's files are left to the game.
+int avatar_beard_hooks_built(void);
 
 // The room fs_host.c's open_file gives romfs_mod_file's path (its PATH_CAP): a data table is claimed only when the
 // file served for it fits, so a claimed path is always one the open can take.

@@ -2,9 +2,9 @@
 
 `tools/beard_mod.py` builds a loose RomFS mod from your own game files. It rewrites the head models of the seven male creator faces so that every face carries the same list of mustache and beard styles: 4 mustaches and 8 beards. Without it, faces 0 to 2 have no (or only half) facial hair, and faces 3 to 6 have one shape of each.
 
-The mod only adds the styles to the models. Something has to switch them: each style is a component of the head that the game draws only while the component is on, and the numbered ones start on. A game build that doesn't turn them off shows all twelve at once on every male head that uses these seven files, hired avatars and NPCs included. Install the mod on a build that controls the numbered components.
+The mod only adds the styles to the models. Something has to switch them: each style is a component of the head that the game draws only while the component is on, and the numbered ones start on. Builds lifted with `gen.py --avatar-hair-hook` control them and give the creator's Mustache and Beard rows one item per style ([character-creator-beards.md](character-creator-beards.md)); release builds do not pass that flag. On a build lifted without `--avatar-hair-hook` the game reads its own heads instead of the mod's: the mod stays in the enabled list, its other files are served, and the log says why ([character-creator-beards.md](character-creator-beards.md), "A mod without the hooks").
 
-The tool never switches the mod on. It writes the mod folder and stops; the mod stays inactive until you add its name to `mods/romfs-enabled.txt` (see "Installing it"). A build without that control is not affected until you do.
+The tool never switches the mod on. It writes the mod folder and stops; the mod stays inactive until you add its name to `mods/romfs-enabled.txt` (see "Installing it").
 
 The output holds parts of the game's models, so it stays on your machine. Don't commit it or share it.
 
@@ -61,7 +61,7 @@ The defaults are the ones the styles were tuned with. `python tools/beard_mod.py
 
 ## Installing it
 
-Put the folder in the `mods` folder beside `xcx.exe`, so that `mods/beards/romfs/chr/fc/` holds the head files, and add the folder's name as a line of `mods/romfs-enabled.txt`. The game reads that list twice a second, so the mod switches on and off while it runs. A model that is already loaded keeps what it has until the game loads it again. See [installer.md](installer.md) for the mod manager and priorities.
+Put the folder in the `mods` folder beside `xcx.exe`, so that `mods/beards/romfs/chr/fc/` holds the head files, and add the folder's name as a line of `mods/romfs-enabled.txt`. The game reads that list twice a second, so the mod switches on and off while it runs. A model that is already loaded keeps what it has until the game loads it again. The game reads the manifest again when the list changes. See [installer.md](installer.md) for the mod manager and priorities.
 
 ## The style list
 
@@ -98,7 +98,7 @@ mesh fc121001 U2 4096 16 3 40 <hex> <hex> 3-17,20,22-40
 | `mesh <head> <U or D><n> <offset> <stride> <first> <last> <first vertex> <last vertex> <used vertices>` | One numbered style mesh of one head: the offset of its vertex buffer in the vertex stream, the vertex size in bytes (at most 48), the first and last used vertex number, the bytes of those two vertices in hex, and every used vertex number as ascending runs (`3-17,20`). A game build finds a head's vertex stream in memory by the two vertices' bytes. |
 | `# ...` | A comment: one line per style naming its donor head. |
 
-Lines of any other kind are skipped, so a reader that knows only the counts keeps working when lines are added (the game build's reader takes `upper` and `lower` and skips the `styles` line, which is why the format version stays 1). `parse_manifest` in `tools/beard_manifest.py` reads the format with these limits, and `--check` uses it. Numbers are plain decimal digits of at most nine; a count may have a minus sign, which a reader limits to 0.
+Lines of any other kind are skipped, so a reader that knows only the counts keeps working when lines are added (a reader that knows only the counts skips the `styles` line, which is why the format version stays 1; the game build's reader takes it too, for the saved picks: [character-creator-beards.md](character-creator-beards.md), "The picks file"). `parse_manifest` in `tools/beard_manifest.py` reads the format with these limits, and `--check` uses it. Numbers are plain decimal digits of at most nine; a count may have a minus sign, which a reader limits to 0.
 
 The tool changes the manifest in one step (it writes a temporary file in the folder and renames it over the old one), and a folder under construction always has one. Before the first head is written the manifest says `upper 0` and `lower 0` and lists no mesh, which the game reads as a mod without styles; the finished manifest replaces it after the last head. A run that stops half way leaves the heads it had written and that manifest without styles, never the manifest of an earlier run next to heads it doesn't describe.
 

@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "avatar_beard.h"
 #include "cfg.h"
 #include "flight.h"
 #include "fs.h"
@@ -72,6 +73,7 @@ void gfx_window_focus_changed(int in) {
 void gfx_window_closed(void) {
     rt_log("gfx: window closed; exiting");
     fs_save_flush();
+    avatar_beard_flush();   // the creator's Mustache and Beard picks not written yet
     vk_pipeline_save();
     prof_write();   // plat_exit runs no atexit handlers
     plat_exit(0);

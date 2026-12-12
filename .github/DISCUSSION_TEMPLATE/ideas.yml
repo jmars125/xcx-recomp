@@ -1,0 +1,48 @@
+labels: ["needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One idea per post. Search Ideas first: if someone already asked for it, add a 👍 and your thoughts there
+        instead, since votes help decide what gets built.
+
+        Something broken, crashing or looking wrong is a bug: report it under Issues with the bug form.
+        Do not attach or link game files, keys, firmware or builds.
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: What should the recomp or the game do? A picture or a clip from another game helps.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What it would help with
+      description: What you would do with it, or what gets in the way today.
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Graphics and display
+        - Performance
+        - Controls and input
+        - Gameplay and quality of life
+        - Settings menu (F1)
+        - Setup and updates
+        - Mods and modding
+        - Online and co-op
+        - Audio
+        - Other
+    validations:
+      required: false
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Links, other games that do it well, or how you think it could work.
+    validations:
+      required: false

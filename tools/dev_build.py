@@ -207,14 +207,17 @@ class Lock:
         self.f.close()
 
 
-def lift(python, src, gen, logs, force, game=None):
+def lift(python, src, gen, logs, force, game=None, avatar_hair=False):
     """gen.py (and with a game folder, cheats.py first) into gen, unless the inputs and gen are what the last lift
-    recorded. Returns the seconds it took, or None when skipped."""
+    recorded. avatar_hair adds gen.py --avatar-hair-hook, which the installer never passes. Returns the seconds it
+    took, or None when skipped."""
     exefs = src / 'exefs' if game else src
     mods = game / 'mods' if game else None
     builtin = ROOT / 'tools' / 'data' / 'cheats'
     cheats = cheat_files(mods) if mods else []
     gen_opts = ['--mod-menu-hook'] if game else []   # installer/steps.py Lift: 2.0.0, the one version it builds
+    if avatar_hair:   # the character creator's hooks (docs/character-creator.md), for testing only
+        gen_opts.append('--avatar-hair-hook')
     # tools/cheats.py names each patch set after its mod folder, so the cheat files' paths count too
     key = digest('lift-2', lifter_versions(python), *gen_opts, ROOT / 'recomp', ROOT / 'tools' / 'check_content.py', exefs,
                  *([ROOT / 'tools' / 'cheats.py', builtin] if game else []),
@@ -344,6 +347,9 @@ def main():
     ap.add_argument('--cpu', choices=('x86-64-v3', 'x86-64-v2'), default='x86-64-v3',
                     help='x86-64 level (default x86-64-v3; x86-64-v2 for CPUs without AVX2)')
     ap.add_argument('--work', type=Path, help='with --game: the work folder (default build/dev/<folder name>-<hash>)')
+    ap.add_argument('--avatar-hair-hook', action='store_true',
+                    help="lift with gen.py --avatar-hair-hook: the character creator's hooks (docs/character-creator.md), "
+                         'which release builds leave out')
     args = ap.parse_args()
     if (args.install or args.work) and not args.game:
         ap.error('--install and --work need --game')
@@ -386,7 +392,7 @@ def main():
 
     with Lock(work):
         print('[1/3] lift')
-        t = lift(python, src, gen, logs, args.force_lift, game)
+        t = lift(python, src, gen, logs, args.force_lift, game, args.avatar_hair_hook)
         if t is None:
             print('  inputs and output unchanged, skipped')
         else:
