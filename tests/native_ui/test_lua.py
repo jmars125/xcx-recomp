@@ -106,6 +106,21 @@ class Registration(unittest.TestCase):
         for call in ('report("failed", "Second test text.")', 'report("failed", "Line one\\nLine two")', 'report("failed", "' + 'a' * 75 + '")'):
             out = self.run_mod('assert(' + REGISTER + ')', event='host.native_ui.' + call)
             self.assertNotIn('alpha error event', out, call)
+    def test_report_details_and_details_status(self):
+        det = 'assert(host.online.register_addon{version=1,create="host",join="join",details={start="host"}})'
+        for call in ('report("ok",{passcode="bad code!"},1)', 'report("ok",{passcode=7},1)', 'report("ok",{passcode="' + 'a' * 65 + '"},1)', 'report("ok",{passcode=""},1)',
+                     'report("ok",{mode="other"},1)', 'report("ok",{mode=1},1)', 'report("ok",{field="1234567"},1)', 'report("ok",{field=3},1)', 'report("ok",{label=""},1)',
+                     'report("ok",{label="12345678901234"},1)', 'report("ok",{status="123456789"},1)', 'report("ok",{status="caf\\195\\169"},1)',
+                     'report("ok",{},0)', 'report("ok",{},"1")', 'details_status("")', 'details_status(7)', 'details_status("123456789")'):
+            out = self.run_mod(det, event='host.native_ui.' + call); self.assertIn('alpha error event', out, call)
+        # Valid details with no wait open are refused (false), and not an error; the failure form takes no details table.
+        for call in ('report("ok",{passcode="ABC-123",mode="created",field="ABC",label="Players:",status="1 / 4"},1)', 'report("ok",{mode="in_squad"},1)', 'report("ok",{},1)'):
+            out = self.run_mod(det, event='assert(host.native_ui.' + call + '==false)'); self.assertNotIn(' error ', out, call)
+        out = self.run_mod(det, event='host.native_ui.report("failed",{},1)'); self.assertIn('alpha error event', out)
+        # details_status is the owner's, and only for an add-on registered with details.
+        out = self.run_mod(det, event='assert(host.native_ui.details_status("2 / 4")==true)'); self.assertNotIn(' error ', out)
+        out = self.run_mod('assert(' + ADDON + ')', event='assert(host.native_ui.details_status("2 / 4")==false)'); self.assertNotIn(' error ', out)
+        out = self.run_mod(det, second='assert(host.native_ui.details_status("2 / 4")==false);assert(host.native_ui.report("ok",{},1)==false)'); self.assertNotIn(' error ', out)
     def test_toast_validates_text_and_owner(self):
         # host.native_ui.toast(text): 1 to 46 printable ASCII characters on one line; a bad text is a Lua error.
         for call in ('toast("")', 'toast(7)', 'toast("two\\nlines")', 'toast("bad\\1text")', 'toast("' + 'a' * 47 + '")'):

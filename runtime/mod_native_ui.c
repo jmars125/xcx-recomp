@@ -41,12 +41,14 @@ int mod_native_ui_passcode_valid(const char *passcode){
     return 1;
 }
 static atomic_uint answer;static char reported[MOD_NATIVE_TEXT_MAX+1];
+static ModNativeDetails details_now={.mode=ONLINE_ADDON_MODE_DEFAULT}; // what the last OK report with details holds; the lock guards it
+static void clear_details(void){details_now=(ModNativeDetails){.mode=ONLINE_ADDON_MODE_DEFAULT,.version=details_now.version+1};}
 // One answer per wait. mod_native_ui_begin opens a wait with a new number; the lock is held for everything below. A report settles the
 // wait only while it is open and unanswered, and only when it names that wait's number. A report with wait 0 is refused.
 static int takes_answer(unsigned wait){return wait&&wait_open&&wait==wait_number&&atomic_load(&answer)==MOD_NATIVE_PENDING;}
 int mod_native_ui_text_valid(const char *text){return message_text_valid(text);}
 unsigned mod_native_ui_begin(void){
-    lock();reported[0]=0;if(++wait_number==0)wait_number=1;wait_open=1;atomic_store(&answer,MOD_NATIVE_PENDING);unsigned n=wait_number;unlock();return n;
+    lock();reported[0]=0;clear_details();if(++wait_number==0)wait_number=1;wait_open=1;atomic_store(&answer,MOD_NATIVE_PENDING);unsigned n=wait_number;unlock();return n;
 }
 unsigned mod_native_ui_end(void){lock();wait_open=0;unsigned r=atomic_load(&answer);unlock();return r;}
 int mod_native_ui_report_message(const char *owner,unsigned wait,unsigned status,const char *text){
@@ -57,6 +59,38 @@ int mod_native_ui_report_message(const char *owner,unsigned wait,unsigned status
     unlock();
     return ok;
 }
+static int details_valid(const OnlineAddonDetails *d){
+    return d&&(!d->passcode||mod_native_ui_passcode_valid(d->passcode))&&d->mode>=ONLINE_ADDON_MODE_DEFAULT&&d->mode<=ONLINE_ADDON_MODE_IN_SQUAD&&
+           (!d->field||message_text_short_valid(d->field,ONLINE_ADDON_FIELD_MAX))&&(!d->label||message_text_short_valid(d->label,ONLINE_ADDON_LABEL_MAX))&&
+           (!d->status||message_text_short_valid(d->status,ONLINE_ADDON_STATUS_MAX));
+}
+// The lock is held and the wait takes this answer: the details first, the status publishes them.
+static void settle_details(const OnlineAddonDetails *d){
+    clear_details();
+    snprintf(details_now.passcode,sizeof details_now.passcode,"%s",d->passcode?d->passcode:"");snprintf(details_now.field,sizeof details_now.field,"%s",d->field?d->field:"");
+    snprintf(details_now.label,sizeof details_now.label,"%s",d->label?d->label:"");snprintf(details_now.status,sizeof details_now.status,"%s",d->status?d->status:"");
+    details_now.mode=d->mode;reported[0]=0;atomic_store(&answer,MOD_NATIVE_OK);
+}
+int mod_native_ui_report_details(const char *owner,unsigned wait,const OnlineAddonDetails *d){
+    if(!details_valid(d))return 0;
+    lock();int ok=supported>0&&registered.epoch==epoch&&registered.owner[0]&&!strcmp(registered.owner,owner)&&(registered.features&MOD_NATIVE_DETAILS)&&takes_answer(wait);
+    if(ok)settle_details(d);
+    unlock();return ok;
+}
+static int has_details_screen(void){const OnlineAddon *a=online_addon();return a&&(a->flags&ONLINE_ADDON_DETAILS);}
+int mod_native_ui_addon_report_details(unsigned wait,const OnlineAddonDetails *d){
+    if(!details_valid(d)||!has_details_screen())return 0;
+    lock();int ok=takes_answer(wait);if(ok)settle_details(d);unlock();return ok;
+}
+int online_addon_report_details(unsigned wait,const OnlineAddonDetails *d){return mod_native_ui_addon_report_details(wait,d);}
+static int set_status(const char *status){lock();snprintf(details_now.status,sizeof details_now.status,"%s",status);details_now.version++;unlock();return 1;}
+int mod_native_ui_details_status(const char *owner,const char *status){
+    if(!message_text_short_valid(status,ONLINE_ADDON_STATUS_MAX))return 0;
+    lock();int ok=supported>0&&registered.epoch==epoch&&registered.owner[0]&&!strcmp(registered.owner,owner)&&(registered.features&MOD_NATIVE_DETAILS);unlock();
+    return ok&&set_status(status);
+}
+int online_addon_details_status(const char *status){return message_text_short_valid(status,ONLINE_ADDON_STATUS_MAX)&&has_details_screen()&&set_status(status);}
+void mod_native_ui_details(ModNativeDetails *out){lock();*out=details_now;unlock();}
 static char toast[MESSAGE_TOAST_MAX+1];
 int mod_native_ui_toast_valid(const char *text){return message_text_toast_valid(text);}
 int mod_native_ui_toast(const char *owner,const char *text){

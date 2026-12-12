@@ -15,7 +15,8 @@
 #include <string.h>
 extern const char rt_game_name[];
 #define MAIN 0x7000000000ull
-enum { HOOK_STORY, HOOK_ONLINE, HOOK_FLAG, HOOK_SQUAD_IDLE, HOOK_SQUAD_INPUT, HOOK_SQUAD_STATE, HOOK_SQUAD_MESSAGE };
+enum { HOOK_STORY, HOOK_ONLINE, HOOK_FLAG, HOOK_SQUAD_IDLE, HOOK_SQUAD_INPUT, HOOK_SQUAD_STATE, HOOK_SQUAD_MESSAGE,
+       HOOK_DETAILS_ONLINE, HOOK_DETAILS_TIMER, HOOK_DETAILS_CLOSE };
 enum { INPUT_CONFIRM = 4 };
 // recomp/native_ui.py hooks only the 2.0.0 main it checked; any other game has no hook to answer.
 int rt_native_ui_capable(void) { return !strcmp(rt_game_name, "2.0.0"); }
@@ -74,6 +75,24 @@ static int dialog_option(unsigned option) {
 }
 extern uint64_t (*rt_native_ui_read64)(uint64_t); // defined below; the tests replace it
 #define DIALOG_HOLDER 0x7001dc1410ull // guest word: the game's dialog holder (answers of its confirmation windows, and its busy window)
+// The details screen. After an add-on's create or join answered OK, the game's own details screen is opened with f_70008f09a8(parentUi, mode,
+// passcode), as the original does after its own create or join request. While it is up, three checked hooks stand in for the online session it
+// would otherwise read: the "still online?" query, the countdown refresh (replaced: the add-on's status text, or the screen's initial value)
+// and the close (logged, never answered; the notice manager's status that the button press set is cleared so the squad screen is not left waiting
+// on it). All three answer only while the adapter opened the screen, only for its squad screen view and only at their one guarded call site.
+// The screen is opened only for an add-on with ONLINE_ADDON_DETAILS, so the hooks below are reached only when the Online mode routes a card to it.
+static void details_label_apply(const char *label);   // defined with the message rows below
+static void details_label_restore(void);
+static void details_status_apply(Cpu *c, uint64_t view);
+static atomic_int details_open;
+static atomic_int details_closing; // set by the close hook: the screen is still fading out, so the hooks keep answering until the squad screen runs again
+static atomic_uint_fast64_t details_view;
+static int details_mode;
+static unsigned details_timer_calls, details_input_calls;
+static int details_enabled(void) {
+    const OnlineAddon *a = online_addon();
+    return a && (a->flags & ONLINE_ADDON_DETAILS);
+}
 // Calls the add-on's handler for a card on the game thread: create(buffer, its size), join(text) or friends(). The return
 // is the handler's: 0 refused, 1 done now, anything else pending (the answer comes later through the mod's report calls, read with
 // mod_native_ui_result). A 1 for Create or Join is answered here with mod_native_ui_addon_report (ok) for the wait `wait` the caller
@@ -90,18 +109,116 @@ static int card_call(unsigned option, const char *text, unsigned wait) {
     else if (option == MOD_NATIVE_PLAY_WITH_FRIENDS && a->friends) r = a->friends();
     code[sizeof code - 1] = 0;
     if (r != 1 || option == MOD_NATIVE_PLAY_WITH_FRIENDS) return r; // nothing waits for the friends option: no answer to give
-    if (!mod_native_ui_addon_report(wait, MOD_NATIVE_OK, NULL)) {
+    // What a handler that returned 1 shows on the details screen: create's passcode buffer or the typed join text, with the mode the card implies.
+    const char *pass = option == MOD_NATIVE_CREATE_PRIVATE ? code : text;
+    OnlineAddonDetails details = {.passcode = pass && *pass ? pass : NULL,
+                                  .mode = option == MOD_NATIVE_CREATE_PRIVATE ? ONLINE_ADDON_MODE_CREATED : ONLINE_ADDON_MODE_JOINED};
+    if (!(details_enabled() ? mod_native_ui_addon_report_details(wait, &details) : mod_native_ui_addon_report(wait, MOD_NATIVE_OK, NULL))) {
         if (mod_native_ui_result() == MOD_NATIVE_OK) return 1; // the handler reported OK itself before returning 1: the squad is up
         rt_log("native ui: the add-on's answer for option %u was refused by the registry", option);
         return 0;
     }
     return 1;
 }
+static uint64_t message_manager(void) {
+    uint64_t holder = rt_native_ui_read64(0x7001d54000ull + 0xe40);
+    return holder ? rt_native_ui_read64(holder) : 0;
+}
+// The passcode field was made for ONLINE_ADDON_FIELD_MAX characters. A passcode that fits is shown; a longer one is copied to the clipboard for the
+// player and the field shows the add-on's short text for it, or stays empty. No passcode: the add-on's short text, or an empty field.
+static char details_shown[ONLINE_ADDON_PASSCODE_MAX + 1]; // what the field holds; the game reads the string while the screen is open
+static void details_field(const ModNativeDetails *d) {
+    size_t n = strlen(d->passcode);
+    if (n && n <= ONLINE_ADDON_FIELD_MAX) snprintf(details_shown, sizeof details_shown, "%s", d->passcode);
+    else snprintf(details_shown, sizeof details_shown, "%s", d->field);
+    if (n > ONLINE_ADDON_FIELD_MAX) rt_log("native ui: the passcode (%zu characters) does not fit the field: copied to the clipboard (call returned %d)", n, plat_clipboard_set(d->passcode));
+}
+static void details_show(Cpu *c, uint64_t view, int create) {
+    uint64_t parent = LD64(view + 0x88);
+    ST8(view + 0x94, 0); // idle again, as the original's state 0x11 does after the open
+    if (!readable_writable(parent, 0x10)) { rt_log("native ui: Details not opened: the squad screen parent object is not readable"); return; }
+    ModNativeDetails d;
+    mod_native_ui_details(&d);
+    details_field(&d);
+    details_mode = d.mode != ONLINE_ADDON_MODE_DEFAULT ? d.mode : create ? ONLINE_ADDON_MODE_CREATED : ONLINE_ADDON_MODE_JOINED;
+    details_label_apply(d.label); // the add-on's own timer label, if it sent one
+    // The original hides the squad screen with its "out" animation and clears view+0xb2 (the "shown" flag) before the open, and its state 0x11
+    // brings it back with "in" afterwards; the close hook below does the second half.
+    ST8(view + 0xb2, 0);
+    call(c, 0x55f8d4, 2, view + 8, MAIN + 0x177b865, 0);
+    call(c, 0x8f09a8, 3, parent, (uint64_t)details_mode, (uint64_t)(uintptr_t)details_shown);
+    call(c, 0x8f0c84, 1, parent, 0, 0);
+    atomic_store(&details_view, view);
+    atomic_store(&details_closing, 0);
+    atomic_store(&details_open, 1);
+    details_timer_calls = details_input_calls = 0;
+    rt_log("native ui: Details screen opened (mode %d, %zu characters in the field)", details_mode, strlen(details_shown));
+}
+static int details_hook(unsigned id, Cpu *c) {
+    int open = atomic_load(&details_open);
+    if (!open && !atomic_load(&details_closing)) return 0;
+    uint64_t caller = c->x[30];
+    switch (id) {
+    case HOOK_DETAILS_ONLINE:
+        if (caller != MAIN + 0x715c84) return 0;
+        c->x[0] = 1;
+        return 1;
+    case HOOK_DETAILS_TIMER:
+        if (caller != MAIN + 0x715ca4) return 0;
+        if (details_timer_calls++ == 0) rt_log("native ui: Details countdown refresh replaced by the add-on's status text");
+        details_status_apply(c, c->x[0]); // c->x[0] is the Details view; no text from the add-on: the screen keeps its own
+        return 1;
+    case HOOK_DETAILS_CLOSE: {
+        if (!open || caller != MAIN + 0x715d78) return 0;
+        uint64_t view = c->x[19]; // the Details view (the caller's callee-saved register is still intact here)
+        unsigned button = readable_writable(view, 0x98) ? LD32(view + 0x70) : ~0u;
+        uint64_t manager = message_manager();
+        unsigned before = manager ? (unsigned)call(c, 0x928744, 1, manager, 0, 0) : ~0u;
+        // Button 0 is the start button (the return button in the in-squad mode); button 1 is the leave button. The original's Confirm has just
+        // set the notice status to button + 1 (1 for the start or return button), and its squad screen state 0x11 reads that: a 1 sends the view
+        // to its exit state, so the game leaves the menu; any other status returns the view to idle.
+        int leaves = button == 0;
+        uint64_t squad = atomic_load(&details_view);
+        int exits = leaves && readable_writable(squad, 0xc8);
+        if (!leaves && manager) call(c, 0x928734, 2, manager, 0, 0); // Leave: clear it, the squad screen comes back below
+        atomic_store(&details_open, 0);
+        atomic_store(&details_closing, 1); // the fade-out frames keep the add-on's text instead of the game's own 00:00:00
+        details_label_restore();
+        if (exits) {
+            // State 0x11 reads the status through the word at 0x7001dc1410; make sure that object carries the 1 as well.
+            uint64_t holder = rt_native_ui_read64(0x7001dc1410ull);
+            if (holder && holder != manager) call(c, 0x928734, 2, holder, 1, 0);
+            ST8(squad + 0x94, 0x11); // the original code leaves the squad screen from here
+        } else if (readable_writable(squad, 0xc8)) { // the squad screen comes back, as the original's state 0x11 does
+            ST8(squad + 0xb2, 1);
+            call(c, 0x55f8d4, 2, squad + 8, MAIN + 0x178fc1b, 0);
+        }
+        // The Leave button goes to the add-on's leave handler, the Start button (not the in-squad return button) to its start handler.
+        const OnlineAddon *addon = online_addon();
+        void (*handler)(void) = !addon ? NULL : button == 1 ? addon->leave : button == 0 && details_mode != ONLINE_ADDON_MODE_IN_SQUAD ? addon->start : NULL;
+        if (handler) handler();
+        rt_log("native ui: Details closed by button %u (notice manager status was %u, %s; %s; %s)", button, before,
+               leaves ? "kept for the exit" : "cleared", exits ? "squad screen leaves (state 0x11)" : "squad screen returns",
+               handler ? "the add-on was asked" : "no handler for it");
+        return 0; // the original close runs
+    }
+    }
+    return 0;
+}
 static atomic_int confirm_down;
 static atomic_uint_fast64_t confirm_view;
 static int squad_input(Cpu *c) {
     uint64_t view = c->x[0];
     if (!readable_writable(view, 0xc8)) return 0;
+    if (!atomic_load(&details_open)) atomic_store(&details_closing, 0); // the squad screen runs again: the details screen is gone
+    if (atomic_load(&details_open)) {
+        if (atomic_load(&details_view) == view) { // the details screen is on top: the squad screen takes no input meanwhile
+            if (details_input_calls < 3) rt_log("native ui: squad screen input hook still called while the details screen is open (call %u)", ++details_input_calls);
+            return 1;
+        }
+        atomic_store(&details_open, 0); // a different squad screen view: the details screen is gone
+        details_label_restore();
+    }
     uint32_t input = (uint32_t)call(c, 0x40b93c, 1, 0, 0, 0);
     if (!(input & INPUT_CONFIRM)) { atomic_store(&confirm_down, 0); return 0; }
     unsigned selected = LD32(view + 0x90);
@@ -299,6 +416,39 @@ static void busy_set(Cpu *c, int on) {
     busy_shown = holder ? on : 0;
     if (holder) rt_log("native ui: busy window %s", on ? "shown" : "hidden");
 }
+// The details screen's timer: the label is a row of the message table, borrowed the way the toast row is and put back when the screen closes; the
+// countdown text is a pane the screen refreshes every frame from its own timer function, which the hook replaces: when the add-on sent a status text,
+// the same calls the original makes to fill the pane (a variant holding the text, the pane found by name in the screen's layout, the pane's text setter)
+// are made with that text.
+static void details_label_apply(const char *label) {
+    if (!label[0]) return;
+    ensure_rows();
+    unsigned k = MESSAGE_LABEL_ROW;
+    if (!row_copies[k]) { rt_log("native ui: Details label not set: the timer label row was not found"); return; }
+    for (unsigned i = 0; i < row_copies[k]; i++) message_text_write((uint8_t *)(uintptr_t)row_at[k][i], message_text_row(k)->length, label);
+    snprintf(row_text[k], sizeof row_text[k], "%s", label);
+}
+static void details_label_restore(void) {
+    unsigned k = MESSAGE_LABEL_ROW;
+    if (!row_text[k][0]) return;
+    for (unsigned i = 0; i < row_copies[k]; i++)
+        if (readable_writable(row_at[k][i], message_text_row(k)->length + 1))
+            message_text_restore((uint8_t *)(uintptr_t)row_at[k][i], row_original[k], message_text_row(k)->length);
+    row_text[k][0] = 0;
+}
+static _Alignas(16) uint8_t details_variant[0x80]; // the game's text variant (the original keeps it in a 0x48-byte stack frame)
+static void details_status_apply(Cpu *c, uint64_t view) {
+    ModNativeDetails d;
+    mod_native_ui_details(&d);
+    if (!d.status[0] || !readable_writable(view, 0x30)) return;
+    uint64_t variant = (uint64_t)(uintptr_t)details_variant;
+    call(c, 0x926058, 1, variant, 0, 0);                                    // the variant, empty
+    call(c, 0x9262cc, 2, variant, (uint64_t)(uintptr_t)d.status, 0);        // ... holding the text
+    uint64_t pane = call(c, 0x55f16c, 2, view + 0x28, MAIN + 0x1784196, 0); // the countdown pane, found by name in the layout
+    uint64_t setter = call(c, 0x915110, 1, pane, 0, 0);
+    call(c, 0x9172a0, 2, setter, variant, 0);                               // the pane's text setter
+    call(c, 0x926214, 1, variant, 0, 0);                                    // the variant released
+}
 static int waiting_option = -1;
 static uint64_t waiting_since; // kern_now_ns() when the wait began
 static int local_failure; // the add-on refused: the wait ends as a failure at once, with no busy window
@@ -446,6 +596,7 @@ static int squad_state(Cpu *c) {
         if (result == MOD_NATIVE_OK) {
             ST8(view + 0x94, STATE_IDLE);
             rt_log("native ui: %s reported ready", create ? "host" : "join");
+            if (details_enabled()) details_show(c, view, create);
         } else { // reported failure, or no answer in time
             char text[MOD_NATIVE_TEXT_MAX + 1];
             mod_native_ui_message(text, sizeof text);
@@ -495,6 +646,7 @@ int rt_native_ui_hook(unsigned id, Cpu *c) {
     if (id == HOOK_STORY) return story_hook(c);
     // The route is fixed at start: with no add-on card the game's own path costs this one test.
     if (!atomic_load_explicit(&cards_owned, memory_order_relaxed)) return 0;
+    if (id >= HOOK_DETAILS_ONLINE) return details_hook(id, c);
     uint64_t caller = c->x[30];
     switch (id) {
     case HOOK_ONLINE: // the connect state machine's state 14 online check
@@ -514,6 +666,10 @@ int rt_native_ui_hook(unsigned id, Cpu *c) {
         // Gated on an add-on owning a card (the flag above), not on online_owner(OPT_CONNECT): simulated online has no patch on this function or
         // its call site, so it does not depend on the check running, and when the flag already reads yes this answer changes nothing.
         if (caller != MAIN + 0x78bab4) return 0;
+        atomic_store(&details_open, 0); // a new squad screen view is being built: no details screen belongs to it
+        atomic_store(&details_closing, 0);
+        { uint64_t manager = message_manager(); if (manager) call(c, 0x928734, 2, manager, 0, 0); } // an earlier start left status 1
+        details_label_restore();
         c->x[0] = 1;
         return 1;
     case HOOK_SQUAD_IDLE: // Squad screen's per-frame idle connection check

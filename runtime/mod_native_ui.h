@@ -30,6 +30,13 @@ int mod_native_ui_report_message(const char *owner, unsigned wait, unsigned stat
 int mod_native_ui_text_valid(const char *text);
 unsigned mod_native_ui_result(void);
 void mod_native_ui_message(char *out, size_t cap); // the text of the last report, "" when it had none
+// An OK report with details (online_addon_report_details in host.h): the registered owner's, with the wait's number. Only for an add-on
+// registered with MOD_NATIVE_DETAILS. details_status changes the countdown text while the screen is open. 1 when accepted.
+int mod_native_ui_report_details(const char *owner, unsigned wait, const OnlineAddonDetails *details);
+int mod_native_ui_details_status(const char *owner, const char *status);
+// What the last accepted report with details holds ("" and ONLINE_ADDON_MODE_DEFAULT for none); `version` changes whenever the status does.
+typedef struct { char passcode[ONLINE_ADDON_PASSCODE_MAX + 1], field[ONLINE_ADDON_FIELD_MAX + 1], label[ONLINE_ADDON_LABEL_MAX + 1], status[ONLINE_ADDON_STATUS_MAX + 1]; int mode; unsigned version; } ModNativeDetails;
+void mod_native_ui_details(ModNativeDetails *out);
 // A passcode: 1 to ONLINE_ADDON_PASSCODE_MAX (host.h) letters, digits or hyphens. 1 when valid.
 int mod_native_ui_passcode_valid(const char *passcode);
 // A toast with the mod's own words (1 to 46 printable ASCII characters, one line), shown by the game's own toast while Squad
@@ -53,3 +60,4 @@ const char *mod_native_ui_register_addon(const ModNativeUi *request);
 // (online_addon_report in host.h has no number to hand back). status is MOD_NATIVE_OK or MOD_NATIVE_FAILED; text, only with FAILED, may
 // be NULL (see mod_native_ui_report_message). 1 when accepted. A native add-on's toast is online_addon_toast (host.h).
 int mod_native_ui_addon_report(unsigned wait, unsigned status, const char *text);
+int mod_native_ui_addon_report_details(unsigned wait, const OnlineAddonDetails *details); // online_addon_report_details

@@ -370,13 +370,15 @@ typedef struct {
     int  (*create)(char *passcode, int passcode_cap);  // the create card: 1 = created, 0 = failed, 2 = pending; the buffer holds ONLINE_ADDON_PASSCODE_MAX characters and a NUL
     int  (*join)(const char *passcode);                // the join card: 1 = joined, 0 = failed, 2 = pending; the passcode the player typed
     int  (*friends)(void);                             // Play with Friends: 1 = session started
-    void (*leave)(void);                               // drop the pending create or join: called once when its wait times out (leaving the squad comes later)
+    void (*leave)(void);                               // drop the pending create or join: called once when its wait times out, and by the details screen's Leave button
     unsigned flags;                                    // ONLINE_ADDON_* bits; read only when size covers it, 0 for an add-on built without it
     void (*start)(void);                               // the Start button of the details screen; read only when size covers it and ONLINE_ADDON_DETAILS is set
 } OnlineAddon;
 // flags: the add-on has a details screen. After its create or join answered OK, the game's own details screen opens (when the Online mode
 // routes the card to the add-on); its Start button calls `start` and its Leave button calls `leave`. Bits this build does not know are
 // dropped at registration. Like create, join, friends and leave, `start` runs on the game's UI thread, inside the details screen hook: return at once.
+// The screen shows what the add-on answered with (online_addon_report_details below); create's passcode buffer and join's typed text are
+// shown when the handler returns 1 and the add-on reports nothing more.
 enum { ONLINE_ADDON_DETAILS = 1 };
 // The longest passcode: what the player may type for join (letters, digits and hyphens, entered with the recomp's own text entry, not the
 // game's keyboard) and what create's buffer holds. One cap for both.
@@ -397,6 +399,18 @@ int online_addon_toast(const char *text);
 enum { ONLINE_ADDON_FAILED = 0, ONLINE_ADDON_OK = 1 };
 unsigned online_addon_wait(void);
 int online_addon_report(unsigned wait, int ok, const char *text);
+// The answer with what the details screen shows (an add-on with ONLINE_ADDON_DETAILS; its create or join returned 2): the same numbered wait as
+// online_addon_report, once, and it is the OK answer. 1 when accepted; 0 when the add-on has no details screen, wait is 0, closed or answered, or a
+// field is not valid. passcode: 1 to ONLINE_ADDON_PASSCODE_MAX letters, digits or hyphens, or NULL for none (the field is then empty or shows `field`).
+// A passcode longer than ONLINE_ADDON_FIELD_MAX does not fit the screen's passcode field: the field shows `field` (or stays empty) and the whole
+// passcode is copied to the clipboard for the player. mode: ONLINE_ADDON_MODE_*, DEFAULT for the mode the card implies (created, joined).
+// field: ONLINE_ADDON_FIELD_MAX printable ASCII characters at most. label replaces the label of the timer and status its countdown, both
+// printable ASCII (ONLINE_ADDON_LABEL_MAX and ONLINE_ADDON_STATUS_MAX characters at most); NULL leaves the screen's own.
+enum { ONLINE_ADDON_MODE_DEFAULT = -1, ONLINE_ADDON_MODE_CREATED = 0, ONLINE_ADDON_MODE_JOINED = 1, ONLINE_ADDON_MODE_IN_SQUAD = 2 };
+enum { ONLINE_ADDON_FIELD_MAX = 6, ONLINE_ADDON_LABEL_MAX = 13, ONLINE_ADDON_STATUS_MAX = 8 };
+typedef struct { const char *passcode; int mode; const char *field, *label, *status; } OnlineAddonDetails;
+int online_addon_report_details(unsigned wait, const OnlineAddonDetails *details);
+int online_addon_details_status(const char *status);        // changes the countdown text while the screen is open; 1 when accepted
 int online_mode_setting(void);                              // online_route.c: the Online mode as set (ONLINE_*), for the menu row
 void online_route_close(void);                             // online_route.c: no patch set on this game build: Off
 int online_route_apply(void);                               // online_route.c, once at start: fill the table; 1 = an option is ours
