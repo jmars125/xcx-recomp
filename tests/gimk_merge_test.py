@@ -23,6 +23,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 REF = ROOT / 'tests' / 'gimk_ref.py'
+sys.path.insert(0, str(ROOT / 'tests'))
+from gimk_ref import label_of   # noqa: E402
 
 
 def clang():
@@ -342,6 +344,47 @@ class GimkMerge(unittest.TestCase):
         self.assertEqual(struct.unpack_from('<2I', labels[2]), (4300, 100))
         _, out = self.run_both(self.spawn_game(), [('a', g)], code=2)   # no ids: it names a row nobody declared
         self.assertIn('@row:yeti, which its mod.json does not declare', out)
+
+    # ---- a new location's label, made of the mod and the name ("@label:<name>")
+
+    LOC_A = {'kind': 'row', 'name': 'loc/a', 'number': 467, 'table': '<D12FB959>'}
+    TWIN = dict(LOC_A, name='loc/101481')
+    NEW = {'x': 1, 'y': 2, 'z': 3, 'size': [4, 5, 6], 'kind': 2, 'type': 5}
+
+    def test_a_label_by_name(self):
+        game = gimk([(0, 1.0, 0)], [b'FLD_ZONE01_01'])
+        rec = {'records': [dict(self.NEW, label='@label:loc/a'), dict(self.NEW, label='@label:loc/a', x=9)]}
+        # two mods, the same name: two labels, and both boxes of each under its own
+        (recs, labels), out = self.run_both(game, [('moda', rec), ('modb', rec)],
+                                            ids={'moda': [self.LOC_A], 'modb': [dict(self.LOC_A, number=468)]})
+        self.assertNotIn('left out:', out)
+        want = [label_of(m, 'loc/a').encode() for m in ('moda', 'modb')]
+        self.assertEqual([lab.rstrip(b'\0') for lab in labels], [b'FLD_ZONE01_01'] + want)
+        self.assertEqual([len(w) for w in want], [15, 15])   # the entry's last byte stays 0, as in the game's
+        self.assertEqual([(r[2], r[7]) for r in recs], [(1.0, 0), (1.0, 1), (9.0, 1), (1.0, 2), (9.0, 2)])
+        # on an empty base (a region set's, a mod zone's file)
+        (_, labels), _ = self.run_both(gimk([], []), [('moda', rec)], ids={'moda': [self.LOC_A]}, zone=20001)
+        self.assertEqual([lab.rstrip(b'\0') for lab in labels], want[:1])
+
+    def test_a_label_by_name_that_cant_be_used_says_why(self):
+        rec = {'records': [dict(self.NEW, label='@label:loc/a')]}
+        own = label_of('moda', 'loc/a').encode()
+        game = gimk([(0, 1.0, 0)], [b'FLD_ZONE01_01'])
+        for base, ids, why in (
+                (game, None, '@label:loc/a, which is not a location'),
+                (game, [dict(self.LOC_A, name='loc/b')], '@label:loc/a, which is not a location'),
+                (game, [dict(self.LOC_A, table='SEG_ProbeList')], '@label:loc/a, which is not a location'),
+                (game, [dict(self.LOC_A, label_taken=True)], "its label's key is another mod's location's too"),
+                (gimk([(0, 1.0, 0)], [own]), [self.LOC_A], "whose key is that of the file's label"),
+                # two labels with one key (found by search): moda's loc/101481 and modb's loc/6931
+                (gimk([(0, 1.0, 0)], [label_of('modb', 'loc/6931').encode()]), [self.LOC_A, self.TWIN],
+                 "whose key is that of the file's label"),
+                (gimk([(0, 1.0, 0)], [npc_label(b'uni0124_00')], **NPC), [self.LOC_A], 'for the location file'),
+                (gimk([(0, 1.0, 0)], [npc_label(b'LI_A001')], esz=20, magic=b'GMIP'), [self.LOC_A],
+                 'for the location file')):
+            use = {'records': [dict(self.NEW, label='@label:loc/101481')]} if ids and self.TWIN in ids else rec
+            _, out = self.run_both(base, [('moda', use)], ids={'moda': ids} if ids else None, code=2)
+            self.assertIn(why, out)
 
     def test_spawn_groups_that_cant_be_put_on_say_why(self):
         pt = [{'x': 1, 'y': 1, 'z': 1}]

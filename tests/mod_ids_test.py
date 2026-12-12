@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bdat_merge_test import ROOT, Table, write_file, read_file, mm3, clang   # noqa: E402
+from gimk_ref import label_of   # noqa: E402
 
 NAMES = 0x97991FA4          # FLD_FieldNameList: region id = row id
 COND = 0x7A058ADA           # FLD_NameCondition, pointed at by FieldNameList.nameCondition
@@ -454,6 +455,104 @@ class ModIds(unittest.TestCase):
         ids = {'m': [{'kind': 'site', 'name': 'fn/0', 'local': 47, 'number': 110}]}
         _, notes = self.merge(self.site_game(), [('m', m, None)], ids)
         self.has(notes, 'left out: m', 'its site "fn/0" (row 47 of table F63C8049): not a row it adds there')
+
+    # ---- a new location's label, made of the mod and the name ("@label:<name>")
+
+    # What the label of a name is, fixed for good: a mod's saves and other mods never see it, but its boxes, its rows
+    # and the builds it runs on must all say the same. A change here is a mistake.
+    LABELS = {('ashen-shoal', 'loc/shore'): ('L_IKSE2OCFRUBYH', 0xC7FB6CF4),
+              ('ashen-shoal', 'loc/north'): ('L_LWPRMSM6TO64N', 0x149D35F6),
+              ('second-shoal', 'loc/shore'): ('L_KY26TBSCUNPMW', 0x557EA4E7),
+              ('a', 'b'): ('L_OMIGDDECGRT3B', 0xD10C4EE7)}
+
+    @staticmethod
+    def places():
+        return [Table(LOCATIONS, [(mm3(b'ID'), 9), (H_NAME, 7), (L_ID, 2)],
+                      [(mm3(b'FLD_ZONE01_%02d' % r), b'FLD_ZONE01_%02d' % r, r) for r in range(1, 6)])]
+
+    @staticmethod
+    def loc(name, number, **more):
+        return dict({'kind': 'row', 'name': name, 'local': number, 'number': number, 'table': '<D12FB959>'}, **more)
+
+    @staticmethod
+    def rows(*names, **cells):
+        return json.dumps({'patch': True, 'rows': [
+            dict({'ID': '@label:' + n, 'name': '@label:' + n, '<9759C6FA>': '@row:' + n}, **cells) for n in names]})
+
+    def test_the_labels_never_change(self):
+        for (mod, name), (label, key) in self.LABELS.items():
+            self.assertEqual((label_of(mod, name), mm3(label_of(mod, name).encode())), (label, key))
+            t, notes = self.merge(self.places(), [(mod, None, {'FLD_Location': self.rows(name)})],
+                                  {mod: [self.loc(name, 6)]})
+            self.assertEqual(t[LOCATIONS].rows[5:], [(key, label.encode(), 6)], notes)
+
+    def test_the_same_name_in_two_mods_is_two_locations(self):
+        js = {'FLD_Location': self.rows('loc/shore')}
+        t, notes = self.merge(self.places(), [('ashen-shoal', None, js), ('second-shoal', None, js)],
+                              {'ashen-shoal': [self.loc('loc/shore', 6)],
+                               'second-shoal': [dict(self.loc('loc/shore', 7), local=6)]})
+        self.assertFalse([n for n in notes if n.startswith('left out')], notes)
+        self.assertEqual(t[LOCATIONS].rows[5:], [(0xC7FB6CF4, b'L_IKSE2OCFRUBYH', 6),
+                                                 (0x557EA4E7, b'L_KY26TBSCUNPMW', 7)])
+
+    def test_game_labels_and_labels_by_hand_stay_as_they_are(self):
+        js = json.dumps({'patch': True, 'rows': [{'ID': 'FLD_ZONE01_02', '<9759C6FA>': 9},
+                                                 {'ID': 'my_place', 'name': 'my_place', '<9759C6FA>': 6}]})
+        t, _ = self.merge(self.places(), [('a', None, {'FLD_Location': js})], {'a': [self.loc('p', 6)]})
+        self.assertEqual(t[LOCATIONS].rows[1], (mm3(b'FLD_ZONE01_02'), b'FLD_ZONE01_02', 9))
+        self.assertEqual(t[LOCATIONS].rows[5:], [(mm3(b'my_place'), b'my_place', 6)])
+
+    def test_a_label_with_the_key_of_a_row_the_table_has_is_refused(self):
+        # (made here: a game row under the key the label has; 1 in 9 million names)
+        game = self.places()
+        game[0].rows[2] = (0xC7FB6CF4, b'FLD_ZONE01_03', 3)
+        t, notes = self.merge(game, [('ashen-shoal', None, {'FLD_Location': self.rows('loc/shore')})],
+                              {'ashen-shoal': [self.loc('loc/shore', 6)]})
+        self.has(notes, 'left out: ashen-shoal:', "@label:loc/shore: its label's key is that of a location the table has "
+                 '(row 3)')
+        self.assertEqual(t[LOCATIONS].rows[2], (0xC7FB6CF4, b'FLD_ZONE01_03', 3))
+
+    def test_a_label_that_cant_be_used_says_why(self):
+        ok = {'a': [self.loc('p', 6)]}
+        whole = json.dumps({'schema': [{'name': 'ID', 'type': 9}, {'name': 'name', 'type': 7},
+                                       {'name': '<9759C6FA>', 'type': 2}],
+                            'rows': [{'$id': 1, 'ID': '@label:p', 'name': '@label:p', '<9759C6FA>': 1}]})
+        text = Table(TEXT, [(mm3(b'ID'), 9), (H_NAME, 7)], [(1, b'one')])
+        here = '"@label:" is for rows put on FLD_Location'
+        same = "a location's ID and name are the same"
+        row = lambda **c: json.dumps({'patch': True, 'rows': [dict({'<9759C6FA>': 6}, **c)]})
+        for stem, js, ids, why in (
+                ('FLD_Location', row(ID='@label:p', name='p'), ok, same),
+                ('FLD_Location', row(ID='p', name='@label:p'), ok, same),
+                ('FLD_Location', row(ID='@label:p'), ok, same),
+                ('FLD_Location', row(name='@label:p', **{'$id': 5}), ok, same),
+                ('FLD_Location', self.rows('q'), ok, '@label:q, which is not a location'),
+                ('FLD_Location', self.rows('p'), {'a': [self.loc('p', 6, label_taken=True)]},
+                 "its label's key is another mod's location's too"),
+                ('FLD_Location', self.rows('p'), {'a': [self.loc('p', 6, table='SEG_ProbeList')]},
+                 '@label:p, which is not a location'),
+                ('FLD_Location', whole, ok, here),
+                ('F05B0D47', json.dumps({'patch': True, 'rows': [{'ID': 'x', 'name': '@label:p'}]}), ok, here),
+                ('F05B0D47', json.dumps({'patch': True, 'rows': [{'ID': '@label:p', 'name': 'x'}]}), ok, here)):
+            t, notes = self.merge(self.places() + [text.copy()], [('a', None, {stem: js})], ids)
+            self.has(notes, 'left out: a:', why)
+            self.assertEqual((len(t[LOCATIONS].rows), len(t[TEXT].rows)), (5, 1))
+
+    def test_a_location_names_the_same_place_in_every_language(self):
+        # the label is in the one location table; each language's text row is found by the number the cell names
+        js = {'FLD_Location': self.rows('loc/shore', **{'<9026360D>': '@row:name/shore'})}
+        game = self.places()
+        game[0].cols.append((0x9026360D, 2))
+        game[0].rows = [r + (1,) for r in game[0].rows]
+        ids = {'ashen-shoal': [self.loc('loc/shore', 6),
+                               {'kind': 'row', 'name': 'name/shore', 'local': 2, 'number': 3, 'table': '<F05B0D47>'}]}
+        t, _ = self.merge(game, [('ashen-shoal', None, js)], ids)
+        self.assertEqual(t[LOCATIONS].rows[5], (0xC7FB6CF4, b'L_IKSE2OCFRUBYH', 6, 3))
+        for lang in (b'us', b'gb', b'fr', b'it', b'ge', b'sp', b'jp', b'kr', b'cn'):
+            t, _ = self.merge([Table(TEXT, [(mm3(b'ID'), 9), (H_NAME, 7)], [(1, b'one ' + lang)])],
+                              [('ashen-shoal', None, {'F05B0D47': json.dumps({'patch': True, 'rows': [
+                                  {'ID': 'shore_name', 'name': 'Shore ' + lang.decode()}]})})], ids)
+            self.assertEqual(t[TEXT].rows[3 - t[TEXT].base], (mm3(b'shore_name'), b'Shore ' + lang))
 
     # ---- C and the reference agree
 

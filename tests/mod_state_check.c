@@ -317,6 +317,12 @@ int main(int argc, char **argv) {
             }
         } else if (!strcmp(cmd, "fps") && sscanf(line, "%*s %lu", &u1) == 1 && u1) {
             step_ns = 1000000000ull / u1;
+        } else if (!strcmp(cmd, "labels") && sscanf(line, "%*s %127s", a) == 1) {   // as the merge takes them
+            int n = 0;
+            BdatId *ids = mod_ids_of(a, &n);
+            for (int i = 0; i < n; i++)
+                if (ids[i].label[0]) printf("label %s %s %d\n", ids[i].name, ids[i].label, ids[i].label_taken);
+            free(ids);
         } else if (!strcmp(cmd, "sync")) {
             printf("sync\n");
         } else if (!strcmp(cmd, "owner") && sscanf(line, "%*s %127s", a) == 1) {

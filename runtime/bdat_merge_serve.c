@@ -33,8 +33,8 @@
 #include "sha256.h"
 #include "platform/platform.h"
 
-#define VERSION "bdat-merge 9"   // part of the cache name: a change to the merge rules makes new files
-#define GIMK_VERSION "gimk-merge 4"   // the same for placement files (bdat_merge_serve_whole) alone
+#define VERSION "bdat-merge 10"   // part of the cache name: a change to the merge rules makes new files
+#define GIMK_VERSION "gimk-merge 5"   // the same for placement files (bdat_merge_serve_whole) alone
 #define LOG_NOTES 20             // event lines in the log per merge; the report file has all of them
 #define STATUS_CAP 48
 #define STATUS_EVENTS 8          // left-out and caveat lines per merge in the Mods tab; the report has all
@@ -680,6 +680,9 @@ static void hash_ids(Sha256 *s, const BdatId *ids, int n) {
         uint32_t v[6] = {ids[i].kind, ids[i].has_local, ids[i].local, ids[i].number, ids[i].table, (uint32_t)ids[i].nrefs};
         sha256_update(s, v, sizeof v);
         sha256_update(s, ids[i].name, strlen(ids[i].name) + 1);
+        // made of mod.json's id, which is in neither key, and taken or not by what other mods declare
+        sha256_update(s, ids[i].label, sizeof ids[i].label);
+        sha256_update(s, &ids[i].label_taken, 1);
         if (ids[i].nrefs) sha256_update(s, ids[i].refs, (size_t)ids[i].nrefs * 2 * sizeof *ids[i].refs);
     }
     sha256_update(s, "|", 1);

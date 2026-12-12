@@ -118,6 +118,11 @@ typedef void (*ModIdLog)(void *ctx, int kind, const char *line);
 // are off give theirs back. numbers[i][d] gets the number of mods[i].decls[d] (UINT32_MAX: none). 0 when out of room.
 int mod_ids_assign(const ModManifest *mods, int n, ModIdRecord *recs, int *nrecs, int cap, uint32_t **numbers,
                    ModIdLog log, void *ctx);
+// The labels of the mods' locations (bdat_label_of): taken[i][d] = 1 for an entry whose label's key (its 32-bit hash,
+// what the game finds a location by) an entry before it has, in priority order, each with a line; every "@label:" of it
+// is refused, so the later location is left out rather than shown with the other's name. 0 when out of memory (taken
+// is then as it was). An entry without a number (numbers, as mod_ids_assign gives them) has no label: it takes none.
+int mod_ids_labels(const ModManifest *mods, int n, uint32_t *const *numbers, uint8_t **taken, ModIdLog log, void *ctx);
 // The records file: one line per record ("<kind> <table hex or -> <number> <mod> <name>"), # comments.
 // *bad: the lines that are not comments and don't read as a record.
 int mod_ids_parse(const char *text, size_t len, ModIdRecord *recs, int cap, int *bad);

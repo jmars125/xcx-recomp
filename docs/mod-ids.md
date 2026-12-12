@@ -70,6 +70,62 @@ instead of a number (`"@region:ashen-reef"`, `"@flag:discovered/ashen-reef"`, `"
 is the table `SEG_TerminalZone26` when Ashen Reef was given 26. A table named that way that the game doesn't have is a
 new table of the mod ([bdat-merge.md](bdat-merge.md), "New tables"). A name the mod's `mod.json` doesn't declare leaves that table out, with a line.
 
+### Labels of new locations
+
+A location (a landmark, a viewpoint, an area name, a FrontierNav site's place) is tied together by a **label**: its
+box in the zone's or set's `arrangement_locationdata` file has it, and its row of `FLD_Location` (`<D12FB959>`) has it
+as text (`name`) and, as a hash, as the row's key (`ID`). All mods share those labels, of 16 characters at most, and
+two authors can pick the same one. So a new location is named instead: declare its row in `mod.json`'s `rows`, and
+say **`"@label:<that row's name>"`** wherever the label goes.
+
+`mod.json`:
+
+```json
+"flags": [ { "name": "found/shore", "type": 1 } ],
+"rows":  [ { "table": "FLD_Location", "name": "loc/shore", "id": 467 } ]
+```
+
+`romfs/bdat/common/FLD_Location.json` (its shown name `Loc_name`, its type `Loc_type` and
+the other cells, as a game location's row has them, left out here):
+
+```json
+{ "patch": true, "rows": [
+  { "ID": "@label:loc/shore", "name": "@label:loc/shore", "SkipTravel_id": "@row:loc/shore", "flg": "@flag:found/shore" }
+] }
+```
+
+`romfs/gimmick/1501/arrangement_locationdata/<any name>.json`:
+
+```json
+{ "records": [
+  { "label": "@label:loc/shore", "x": -6330, "y": 9.5, "z": 7832, "size": [12, 30, 0], "kind": 2, "type": 5 }
+] }
+```
+
+- The label is made of the mod's id and the name, nothing else: the same on every computer and at every start, so
+  nothing records it. It is `L_` and the 64-bit FNV-1a hash of `<mod id>/<name>` in 13 base 32 digits (A-Z, 2-7, the
+  highest first): 15 characters, as no label of the game's uses the last of its 16 bytes. `loc/shore` of `ashen-shoal`
+  is `L_IKSE2OCFRUBYH`. The log says each one at start.
+- Two mods may both have a `loc/shore`. Saves don't hold labels (that a location was found is the flag its `flg`
+  names), so a location given another name stays found as long as the flag keeps its own.
+- The game finds a location's row by the label's 32-bit hash, so two labels can meet there, rarely (one name in about
+  9 million has the key of a game location). Of two mods' named locations with one key the lower mod's is refused, in its
+  rows and its boxes; one with the key of a row the table has (a game location's) is refused in the rows, and one with
+  the key of a label its location file has in the boxes. Each has a line in the log and the Mods tab: give the
+  location another name. A refused name leaves out all of the mod's `FLD_Location.json`, and of its boxes the JSON file
+  that says it (or, for a key the location file has, all its records for that file); boxes it has elsewhere stay and
+  find nothing, or with a game location's key that location, until the name is changed.
+- A location's `ID` and `name` are the same `@label:`.
+- `@label:` goes in those two places alone. Anywhere else (a table given whole, another table's text or hash cell, a
+  record in a file other than `arrangement_locationdata`) the file is left out with the reason. Nothing else of the
+  game's holds a location's label: the map, fast travel, hexagons and FrontierNav find a location by its row id
+  (`@row:`). Labels of other things (NPCs, collection points, treasure boxes, sounds and the rest) are
+  written as they are: an NPC's begins with the look it has, and the others' belong to other tables.
+- A landmark also needs its row of the map's location menu (`FLD_SkipTravel`, at the same row id) and, for fast travel, a
+  landing spot (`FLD_FormationList`) that row names; its icon and name on the map screen are a row of `<1035774A>`
+  with the location's id.
+- A game location's label stays as the game has it, and a label written by hand for a new location still works.
+
 ## How numbers are given
 
 - A name keeps the number it was given at an earlier start for as long as no other mod holds it, also while its mod

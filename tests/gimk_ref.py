@@ -249,15 +249,46 @@ def f32(v):
     return struct.unpack('<f', struct.pack('<f', float(v)))[0]
 
 
-def rec_of(o, by_label):
+def mm3(d):
+    """The game's name hash: murmur3 (seed 0)."""
+    h, m = 0, 0xFFFFFFFF
+    for i in range(0, len(d) & ~3, 4):
+        k = int.from_bytes(d[i:i + 4], 'little') * 0xCC9E2D51 & m
+        h ^= (k << 15 | k >> 17) * 0x1B873593 & m
+        h = ((h << 13 | h >> 19) & m) * 5 + 0xE6546B64 & m
+    if len(d) & 3:
+        k = int.from_bytes(d[len(d) & ~3:], 'little') * 0xCC9E2D51 & m
+        h ^= (k << 15 | k >> 17) * 0x1B873593 & m
+    h ^= len(d)
+    h = (h ^ h >> 16) * 0x85EBCA6B & m
+    h = (h ^ h >> 13) * 0xC2B2AE35 & m
+    return h ^ h >> 16
+
+
+LOCATIONS = 0xD12FB959   # the location table's name hash (FLD_Location)
+
+
+def label_of(mod, name):
+    """The label of the location mod names name (docs/mod-ids.md, "Labels of new locations"): "L_", then the 64-bit
+    FNV-1a hash of "<mod>/<name>" as 13 base 32 digits (A-Z, 2-7), the highest first."""
+    h = 0xCBF29CE484222325
+    for b in ('%s/%s' % (mod, name)).encode('utf-8'):
+        h = (h ^ b) * 0x100000001B3 & 0xFFFFFFFFFFFFFFFF
+    return 'L_' + ''.join('ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[h >> 5 * i & 31] for i in range(12, -1, -1))
+
+
+def rec_of(o, by_label, ids=None):
     known = {'x', 'y', 'z', 'rx', 'ry', 'rz', 'size', 'kind', 'type', 'like'}
     if by_label:
         known |= {'label', 'index', 'zone'}
     if not isinstance(o, dict) or set(o) - known:
         raise Bad('record')
-    r = {'label': '', 'index': -1, 'group': -1, 'f': {}, 'kind': None, 'type': None, 'like': None, 'zone': None}
+    r = {'label': '', 'index': -1, 'group': -1, 'f': {}, 'kind': None, 'type': None, 'like': None, 'zone': None,
+         'named': None}
     if by_label:
         lab = o.get('label')
+        if isinstance(lab, str) and lab.startswith('@label:'):
+            lab = r['named'] = (ids or {}).get(lab[1:])   # none for a name not declared or one whose key is taken
         if not isinstance(lab, str) or not 1 <= len(lab) <= 16 or any(not printable(ord(c)) for c in lab):
             raise Bad('label')
         r['label'] = lab
@@ -303,8 +334,9 @@ def group_count(b):
 
 
 def records(objs, ids=None, no_groups=False):
-    """objs: the parsed JSON files of one mod, in order. ids: {"row:<name>": number} for "@row:<name>". no_groups: the
-    copy they go on has no spawn groups, so a group may leave out "like"."""
+    """objs: the parsed JSON files of one mod, in order. ids: {"row:<name>": number, "label:<name>": label} for
+    "@row:<name>" and "@label:<name>". no_groups: the copy they go on has no spawn groups, so a group may leave out
+    "like"."""
     e = {'rec': [], 'grp': []}
     for o in objs:
         if not isinstance(o, dict) or set(o) - {'records', 'groups'}:
@@ -313,7 +345,7 @@ def records(objs, ids=None, no_groups=False):
         if not isinstance(rs, list) or not isinstance(gs, list) or not rs + gs:
             raise Bad('lists')
         for x in rs:
-            e['rec'].append(rec_of(x, True))
+            e['rec'].append(rec_of(x, True, ids))
         for x in gs:
             if not isinstance(x, dict) or set(x) - {'name', 'like', 'enemies', 'count', 'level', 'words', 'points'}:
                 raise Bad('group')
@@ -433,6 +465,9 @@ def apply(base, e, zone=0):
             continue
         want = r['label'].encode().ljust(16, b'\0')
         k = next((k for k in range(len(ents)) if ents[k][:16] == want), -1)
+        if r['named'] and (g.h2[:4] != b'GMLD' or any(mm3(e[:16].rstrip(b'\0')) == mm3(want.rstrip(b'\0'))
+                                                         for e in ents[:g.nent])):
+            return None, 'a location label elsewhere, or one the file has'
         if r['zone'] is not None:
             if g.esz != 20 or (k >= 0 and k not in made):
                 return None, 'zone'
@@ -488,6 +523,8 @@ def main(argv):
         if a.startswith('--ids='):
             for mod, entries in json.load(open(a[6:], encoding='utf-8')).items():
                 ids[mod] = {'%s:%s' % (x['kind'], x['name']): x['number'] for x in entries}
+                ids[mod].update({'label:' + x['name']: label_of(mod, x['name']) for x in entries if x['kind'] == 'row' and
+                                 x['table'] in ('FLD_Location', '<%08X>' % LOCATIONS) and not x.get('label_taken')})
             continue
         name, path = a.split('=', 1)
         if name not in order:

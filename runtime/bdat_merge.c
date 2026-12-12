@@ -1147,11 +1147,51 @@ static const JNode *jget(const JNode *o, const char *key, size_t klen) {
 static int resolve(const BdatInput *in, const char *s, size_t n, uint32_t *out, char *why, size_t cap);
 static int fits(uint8_t ty, int64_t v);
 
-// A JSON value v as a cell of type ty at d; strings go to st (their offset in st at d). 1 when it fits, 0 when it is
+#define LABEL_AT "@label:"
+#define H_NAME 0xDBAF43F0u   // murmur3 of "name"
+static int is_label(const JNode *v) {
+    return v && v->type == J_STR && v->len >= sizeof LABEL_AT - 1 && !memcmp(v->s, LABEL_AT, sizeof LABEL_AT - 1);
+}
+
+// "@label:<name>" in v: the mod's location of that name, whose label its BdatId has; NULL with the reason in why.
+static const BdatId *label_id(const JNode *v, const BdatId *ids, int nids, char *why, size_t cap) {
+    const char *name = v->s + sizeof LABEL_AT - 1;
+    size_t n = v->len - (sizeof LABEL_AT - 1);
+    int shown = (int)(v->len > 120 ? 120 : v->len);
+    for (int i = 0; i < nids; i++) {
+        const BdatId *e = &ids[i];
+        if (!e->label[0] || strlen(e->name) != n || memcmp(e->name, name, n)) continue;
+        if (!e->label_taken) return e;
+        snprintf(why, cap, "%.*s: its label's key is another mod's location's too; give it another name", shown, v->s);
+        return NULL;
+    }
+    snprintf(why, cap, "it names %.*s, which is not a location (a row of FLD_Location) its mod.json declares or which "
+             "got no number", shown, v->s);
+    return NULL;
+}
+
+// A JSON value v as a cell of type ty at d, in a row put on the table of that name hash (0: a whole table of the mod's,
+// which takes no "@label:"); strings go to st (their offset in st at d). 1 when it fits, 0 when it is
 // not a value of the type, 2 with the reason in why ('@kind:name' that can't be resolved), -1 out of memory.
-static int json_cell(const JNode *v, uint8_t ty, const BdatInput *in, uint8_t *d, Buf *st, char *why, size_t cap) {
+static int json_cell(const JNode *v, uint8_t ty, uint32_t table, const BdatInput *in, uint8_t *d, Buf *st, char *why,
+                     size_t cap) {
     int good = 1;
-    if (IS_STR(ty)) {
+    if (is_label(v) && (IS_STR(ty) || ty == 9)) {   // a location's label: its text, or the key made of it
+        if (table != BDAT_LOCATIONS) {
+            snprintf(why, cap, "\"" LABEL_AT "\" is for rows put on FLD_Location (\"patch\": true)");
+            return 2;
+        }
+        const BdatId *e = label_id(v, in ? in->ids : NULL, in ? in->nids : 0, why, cap);
+        if (!e) return 2;
+        size_t n = strlen(e->label);
+        if (ty == 9) {
+            wr32(d, mm3((const uint8_t *)e->label, n));
+        } else {
+            if (st->n + n + 1 > 0xffffffffu) return 0;
+            wr32(d, (uint32_t)st->n);
+            if (!put(st, e->label, n + 1)) return -1;
+        }
+    } else if (IS_STR(ty)) {
         good = v->type == J_STR && !memchr(v->s, 0, v->len);
         if (good) {
             if (st->n + v->len + 1 > 0xffffffffu) good = 0;
@@ -1262,13 +1302,35 @@ static int patch_rows(const JNode *root, const Tab *b, const BdatInput *in, Buf 
         const JNode *kv = NULL;
         for (size_t i = 0; i < row->len; i++)
             if (hashname(row->keys[i], row->klen[i]) == cname(b, 0)) kv = row->items[i];
+        if (b->name == BDAT_LOCATIONS) {   // a location's key and text are one label
+            const JNode *nv = NULL;
+            for (size_t i = 0; i < row->len; i++)
+                if (hashname(row->keys[i], row->klen[i]) == H_NAME) nv = row->items[i];
+            if ((is_label(kv) || is_label(nv)) && (!kv || !nv || nv->type != J_STR || kv->type != J_STR ||
+                                                  kv->len != nv->len || memcmp(kv->s, nv->s, kv->len))) {
+                snprintf(why, cap, "row %u: a location's ID and name are the same \"" LABEL_AT "<name>\"", p);
+                goto done;
+            }
+        }
         if (kv && ctype(b, 0) == 9) {
             uint8_t kd[4];
-            if (json_cell(kv, 9, in, kd, &st, why, cap) != 1) {
-                snprintf(why, cap, "row %u: its key is not a hash", p);
+            int good = json_cell(kv, 9, b->name, in, kd, &st, why, cap);
+            if (good != 1) {
+                char r[200];
+                snprintf(r, sizeof r, "%s", good == 2 ? why : "its key is not a hash");
+                snprintf(why, cap, "row %u: %s", p, r);
                 goto done;
             }
             k = rd32(kd);
+            // a new location whose label has the key of a row the table has (the game's, or one of the mod's with a
+            // label written by hand) would change that row instead of adding one
+            int named = is_label(kv);
+            for (uint32_t r = 0; named && r < b->rc; r++)
+                if (key(b, r) == k) {
+                    snprintf(why, cap, "row %u: %.*s: its label's key is that of a location the table has (row %u); give "
+                             "it another name", p, (int)(kv->len > 100 ? 100 : kv->len), kv->s, b->base + r);
+                    goto done;
+                }
             if (target != NONE && k != key(b, target)) {
                 snprintf(why, cap, "row %u: a row with $id keeps its key", p);
                 goto done;
@@ -1311,7 +1373,7 @@ static int patch_rows(const JNode *root, const Tab *b, const BdatInput *in, Buf 
                 snprintf(why, cap, "row %u: the table has no column %.*s", p, nl, row->keys[i]);
                 goto done;
             }
-            int good = json_cell(row->items[i], ctype(b, c), in, rb.p + (size_t)at * rl + b->off[c], &st, why, cap);
+            int good = json_cell(row->items[i], ctype(b, c), b->name, in, rb.p + (size_t)at * rl + b->off[c], &st, why, cap);
             if (good < 0) goto oom;
             if (good != 1) {
                 char r[200];
@@ -1467,7 +1529,7 @@ static int json_table(const uint8_t *data, size_t size, const char *stem, const 
                 snprintf(why, cap, "row %lld: no value for column %u", (long long)id->i, c);
                 goto fail_st;
             }
-            int good = json_cell(v, ty, in, d, &st, why, cap);
+            int good = json_cell(v, ty, 0, in, d, &st, why, cap);
             if (good < 0) goto oom_st;
             if (good == 2) {
                 char r[200];
@@ -1749,7 +1811,7 @@ static const char *const REGION_TABLES[] = {"SEG_TerminalZone", "MNU_SegMapInfoZ
 #define REWARD_TABLE 0xFA12D19Bu   // SEG_ExploreReward
 #define REWARD_COL 0x91C93FADu     // flag_index
 #define VEIN BDAT_VEIN   // base 0
-#define LOCATIONS 0xD12FB959u   // the location table: a location's id is its row id
+#define LOCATIONS BDAT_LOCATIONS   // the location table: a location's id is its row id
 #define PROBES 0x8B4096AEu      // SEG_ProbeList: a probe hexagon's segment id is its row id
 // Table families (in place of one table's name below): the hexagon tables (SEG_Terminal<zone>), the Segments tab's
 // markers (MNU_SegMapInfo<zone>) and the probe lists (SEG_ProbeList, SEG_ProbeListZone<id>): the bare name, the
@@ -3130,6 +3192,10 @@ BdatId *bdat_merge_ids_from_json(const uint8_t *data, size_t size, const char *m
                 }
                 if ((v = jget(e, "number", 6)) && v->type == J_NUM && v->isint) d->number = (uint32_t)v->i;
                 if ((v = jget(e, "table", 5)) && v->type == J_STR) d->table = hashname(v->s, v->len);
+                if (bdat_is_location(d->kind, d->table)) {   // as runtime/mod_ids.c gives them
+                    bdat_label_of(mod, d->name, d->label);
+                    d->label_taken = (v = jget(e, "label_taken", 11)) && v->type == J_TRUE;
+                }
                 if ((v = jget(e, "refs", 4)) && v->type == J_ARR) {
                     d->refs = rp;
                     for (size_t q = 0; q < v->len; q++) {
@@ -3200,8 +3266,9 @@ static int gimk_float(const JNode *v, float *f) {
     return 1;
 }
 
-// One record object (a record by label, or with label NULL a group's point) into r.
-static int gimk_rec(const JNode *o, int by_label, BdatGimkRec *r, char *why, size_t cap, const char *what) {
+// One record object (a record by label, or with label NULL a group's point) into r; ids: the mod's, for "@label:".
+static int gimk_rec(const JNode *o, int by_label, const BdatId *ids, int nids, BdatGimkRec *r, char *why, size_t cap,
+                    const char *what) {
     static const char *const FIELDS[6] = {"x", "y", "z", "rx", "ry", "rz"};
     static const char *const KNOWN[] = {"label", "index", "zone", "x",    "y",    "z",   "rx",
                                         "ry",    "rz",    "size", "kind", "type", "like"};
@@ -3215,16 +3282,27 @@ static int gimk_rec(const JNode *o, int by_label, BdatGimkRec *r, char *why, siz
     if (!key_known(o, KNOWN + !by_label * 3, sizeof KNOWN / sizeof *KNOWN - !by_label * 3, why, cap, what)) return 0;
     if (by_label) {
         const JNode *lab = jget(o, "label", 5), *ix = jget(o, "index", 5);
-        if (!lab || lab->type != J_STR || !lab->len || lab->len > 16) {
-            snprintf(why, cap, "%s: no \"label\" of 1 to 16 characters", what);
-            return 0;
-        }
-        for (size_t c = 0; c < lab->len; c++)
-            if ((unsigned char)lab->s[c] < 0x20 || (unsigned char)lab->s[c] >= 0x7f) {
-                snprintf(why, cap, "%s: its label is not printable ASCII", what);
+        if (is_label(lab)) {
+            char w[300];
+            const BdatId *e = label_id(lab, ids, nids, w, sizeof w);
+            if (!e) {
+                snprintf(why, cap, "%s: %s", what, w);
                 return 0;
             }
-        memcpy(r->label, lab->s, lab->len);
+            memcpy(r->label, e->label, sizeof e->label);
+            r->made = 1;
+        } else {
+            if (!lab || lab->type != J_STR || !lab->len || lab->len > 16) {
+                snprintf(why, cap, "%s: no \"label\" of 1 to 16 characters", what);
+                return 0;
+            }
+            for (size_t c = 0; c < lab->len; c++)
+                if ((unsigned char)lab->s[c] < 0x20 || (unsigned char)lab->s[c] >= 0x7f) {
+                    snprintf(why, cap, "%s: its label is not printable ASCII", what);
+                    return 0;
+                }
+            memcpy(r->label, lab->s, lab->len);
+        }
         if (ix) {
             if (!whole_in(ix, 0, 0xFFFF)) {
                 snprintf(why, cap, "%s: \"index\" is not a whole number from 0", what);
@@ -3444,7 +3522,7 @@ int bdat_gimk_records_json(const uint8_t *data, size_t size, const BdatId *ids, 
         ok = 1;
         for (size_t i = 0; ok && i < nr; i++) {
             snprintf(what, sizeof what, "record %zu", i + 1);
-            ok = gimk_rec(recs->items[i], 1, &r[nrec++], why, cap, what);
+            ok = gimk_rec(recs->items[i], 1, ids, nids, &r[nrec++], why, cap, what);
         }
         for (size_t i = 0; ok && i < ng; i++) {
             snprintf(what, sizeof what, "group %zu", i + 1);
@@ -3457,7 +3535,7 @@ int bdat_gimk_records_json(const uint8_t *data, size_t size, const BdatId *ids, 
             }
             for (size_t c = 0; ok && c < p->len; c++) {
                 snprintf(what, sizeof what, "group %zu, point %zu", i + 1, c + 1);
-                if ((ok = gimk_rec(p->items[c], 0, &r[nrec], why, cap, what)) && (r[nrec].set & 7u) != 7u) {
+                if ((ok = gimk_rec(p->items[c], 0, ids, nids, &r[nrec], why, cap, what)) && (r[nrec].set & 7u) != 7u) {
                     snprintf(why, cap, "%s: needs x, y and z", what);
                     ok = 0;
                 }

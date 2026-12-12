@@ -62,7 +62,9 @@ Records by label, for files whose labels are names (all but the enemy spawn file
 - Fields: `x`, `y`, `z`; `rx`, `ry`, `rz`; `size` (one number: the first size; a list of three: all of them);
   `kind` (the u32 at +48); `type` (the u32 at +44); `like`; `index`; `zone` (below). A key it doesn't know is an
   error, so a typo doesn't pass unseen. Positions, rotations and sizes are numbers a 32-bit float holds; `kind`,
-  `type` and `zone` are whole numbers from 0; a label is 1 to 16 printable ASCII characters.
+  `type` and `zone` are whole numbers from 0; a label is 1 to 16 printable ASCII characters, or in the location file
+  (`arrangement_locationdata`) `"@label:<name>"` for a new location the mod's `mod.json` names
+  ([mod-ids.md](mod-ids.md), "Labels of new locations").
 
 `zone` is for a new label in the NPC and collection point files, whose 20-byte labels end in a zone: the zone whose
 list the label is a row of (`FLD_Litemlist<zone>` for a collection point's items). Without it a new label keeps the
@@ -181,8 +183,9 @@ moment, while the mod list itself is read).
 - The game's labels are matched by their place in the file: a whole copy with fewer labels than the game's is
   left out, and one that inserts a label instead of appending changes every later one, so the other mods' changes
   to those are left out.
-- Labels a mod adds are matched by name, which authors pick: start yours with your mod's id. Two mods adding the same
-  name clash, the higher one's kept, as their rows with that key do in the tables.
+- Labels a mod adds are matched by name. A new location's can be made for it (`"@label:<name>"`, above); the others
+  authors pick: start yours with your mod's id. Two mods adding the same name clash, the higher one's kept, as their
+  rows with that key do in the tables.
 - Numbers inside a whole copy's records or entries (an enemy row in a spawn group) are not moved; in JSON, name your
   own enemy rows with `"@row:<name>"`.
 - A zone loads only the placement files its entry in `gimmick/world_info.bin` names: records for a kind of file a

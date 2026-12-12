@@ -18,6 +18,7 @@ typedef struct {
 enum { BDAT_ID_REGION, BDAT_ID_FLAG, BDAT_ID_REWARD, BDAT_ID_ROW, BDAT_ID_SITE, BDAT_ID_KINDS };
 #define BDAT_FIELD_NAMES 0x97991FA4u   // FLD_FieldNameList: a region's row is its id
 #define BDAT_VEIN 0xF63C8049u          // FnetVeinList: a FrontierNav site's row is its number
+#define BDAT_LOCATIONS 0xD12FB959u     // FLD_Location: a location's id is its row id, its key its label's hash
 // A kind's name, as mod.json, '@kind:name' cells, the records file and the lines say it ("?" for no kind).
 static inline const char *bdat_id_kind_name(int kind) {
     static const char *const names[] = {"region", "flag", "reward", "row", "site"};
@@ -32,7 +33,26 @@ typedef struct {
     uint32_t table;         // BDAT_ID_ROW: the name hash of its table
     const uint32_t *refs;   // BDAT_ID_ROW: (table, column) name hash pairs whose cells hold its row id
     int nrefs;
+    char label[16];         // BDAT_ID_ROW of BDAT_LOCATIONS: the location's label (bdat_label_of); "" for other names
+    uint8_t label_taken;    // another location of an enabled mod has that label's key: every "@label:" of it is refused
 } BdatId;
+
+// 1 for a name ("@label:<name>") that stands for a location: a declared row of BDAT_LOCATIONS.
+static inline int bdat_is_location(int kind, uint32_t table) { return kind == BDAT_ID_ROW && table == BDAT_LOCATIONS; }
+
+// The label of the location mod names name (a row of BDAT_LOCATIONS in its mod.json), for "@label:<name>": "L_" and 13
+// characters (A-Z, 2-7) of the 64-bit FNV-1a hash of "<mod>/<name>", 15 in all: the game's own labels leave the last of
+// an entry's 16 bytes 0. Never changed: it is the same in every build, so nothing keeps it.
+static inline void bdat_label_of(const char *mod, const char *name, char out[16]) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    const char *part[3] = {mod, "/", name};   // a mod id has no '/', so no two (mod, name) pairs read alike
+    for (int i = 0; i < 3; i++)
+        for (const char *s = part[i]; *s; s++) h = (h ^ (uint8_t)*s) * 0x100000001b3ull;
+    out[0] = 'L';
+    out[1] = '_';
+    for (int i = 14; i >= 2; i--, h >>= 5) out[i] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[h & 31];
+    out[15] = 0;
+}
 
 typedef struct {
     const uint8_t *data;  // the whole file; NULL for a mod that has only JSON tables of it
@@ -97,8 +117,9 @@ uint8_t *bdat_gimk_combine(const BdatInput *game, const BdatInput *mods, int n, 
 #define BDAT_GIMK_ZONE (1u << 12)
 #define BDAT_GIMK_NO_LIKE 0xFFFFFFFFu   // a spawn group's like when the JSON gives none
 #define BDAT_GIMK_WORDS 38   // a spawn group's 32-bit words (152 bytes)
-typedef struct {
+typedef struct {      // hashed whole for the cache's key (runtime/bdat_merge_serve.c): no pointers
     char label[17];   // a record by label; "" for a spawn group's point
+    uint8_t made;     // 1: label was made of a location's name ("@label:<name>"); 0: as the JSON gives it
     int index;        // the record of that label it changes, from 0; -1: every one
     int group;        // a spawn group's point: its group in BdatGimkEdits.grp; -1 otherwise
     uint32_t set;
@@ -126,7 +147,8 @@ typedef struct {
 // The spawn groups (labels) of an enemy spawn file ('GMEP'); -1 when b is not one this reads.
 int bdat_gimk_group_count(const uint8_t *b, size_t n);
 // The records and groups of one such file added to *into (several files of one mod go into one); "@row:<name>" in an
-// enemy's row is the number ids gave that row (runtime/mod_ids.c). 0, or -1 with the reason in why (into unchanged).
+// enemy's row is the number ids gave that row (runtime/mod_ids.c), "@label:<name>" in a label the one ids give that
+// location. 0, or -1 with the reason in why (into unchanged).
 int bdat_gimk_records_json(const uint8_t *data, size_t n, const BdatId *ids, int nids, BdatGimkEdits *into, char *why,
                            size_t cap);
 void bdat_gimk_edits_free(BdatGimkEdits *e);

@@ -570,7 +570,19 @@ uint8_t *bdat_gimk_apply(const uint8_t *base, size_t n, const BdatGimkEdits *e, 
             nrec++;
             continue;
         }
+        if (r->made && memcmp(g.h2, "GMLD", 4)) {
+            snprintf(why, cap, "record %d: \"@label:\" is for the location file (locationdata) only", i + 1);
+            goto done;
+        }
         int64_t k = find_label(ent, (uint32_t)nent, g.esz, r->label);
+        // a new location's label: never one the file has, nor one with its key (its hash, which finds the location's row)
+        for (uint32_t q = 0; r->made && q < g.nent; q++) {
+            const char *had = (const char *)ent + (size_t)q * g.esz;
+            if (bdat_merge_name_hash(had, strnlen(had, 16)) != bdat_merge_name_hash(r->label, strlen(r->label))) continue;
+            snprintf(why, cap, "record %d: its \"@label:\" comes out as %s, whose key is that of the file's label "
+                     "\"%.16s\"; give it another name", i + 1, r->label, had);
+            goto done;
+        }
         if (r->set & BDAT_GIMK_ZONE && (g.esz != 20 || (k >= 0 && !made[k]))) {
             if (g.esz != 20) snprintf(why, cap, "label \"%s\": \"zone\" is only for a file whose labels carry one "
                                       "(npcpopdata, itempopdata)", r->label);

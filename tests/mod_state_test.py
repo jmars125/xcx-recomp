@@ -13,6 +13,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tests'))
+from gimk_ref import label_of   # noqa: E402
 FLAG = 0xC000 + 1           # the first mod flag id used here
 REWARD = 0x8000 + 1         # a mod survey reward row's flag_index
 MAP_TRIES = 5               # sessions started per script when the harness can't map the guest addresses (run_script)
@@ -734,6 +736,30 @@ class ModState(unittest.TestCase):
         self.assertEqual([x for x in out if x.startswith('place ')],
                          ['place 24 isle #24 - -', 'place 20 low cove before primordia', 'place 26 low isle after cove',
                           'place 25 low #25 - -', 'place 30 low cape after isle/isle'])
+
+    def test_the_labels_of_locations_and_two_with_one_key(self):
+        # "modb/loc/6931" and "moda/loc/101481" are two labels with one 32-bit key (found by search), which is all the
+        # game finds a location by: the lower mod's is refused, whichever it is, and nothing else is
+        rows = lambda *names: [{'table': 'FLD_Location', 'name': x, 'id': 467 + i} for i, x in enumerate(names)]
+        self.mod('moda', {'id': 'moda', 'rows': rows('loc/101481', 'loc/shore')})
+        self.mod('modb', {'id': 'modb', 'rows': rows('loc/6931', 'loc/shore')})
+        for order, left in ((('moda', 'modb'), 'modb'), (('modb', 'moda'), 'moda')):
+            self.enable('isle', *order)
+            out, _ = self.handed(f'get 1 {FLAG}', 'labels moda', 'labels modb')
+            text = '\n'.join(out)
+            self.assertEqual(text.count("can't be used: its key is that of"), 1)
+            self.assertIn('mod ids: %s: "@label:loc/%s" can\'t be used: its key is that of %s\'s'
+                          % (left, {'moda': 101481, 'modb': 6931}[left], order[0]), text)
+            got = [x.split() for x in out if x.startswith('label ')]
+            self.assertEqual(sorted(got), sorted([
+                ['label', 'loc/101481', 'L_FBN74TC3W6MPX', '1' if left == 'moda' else '0'],
+                ['label', 'loc/6931', 'L_GE2KZDJYN4LPC', '1' if left == 'modb' else '0'],
+                ['label', 'loc/shore', label_of('moda', 'loc/shore'), '0'],
+                ['label', 'loc/shore', label_of('modb', 'loc/shore'), '0']]))
+            self.assertIn('mod ids: moda: "@label:loc/shore" is ' + label_of('moda', 'loc/shore'), text)
+        self.enable('isle', 'modb')   # alone, each keeps its location
+        out, _ = self.handed(f'get 1 {FLAG}')
+        self.assertNotIn("can't be used", '\n'.join(out))
 
     def test_a_mods_folder_by_its_mod_json_id(self):
         # an id mod.json renames is found under its folder; the folder's own name, an unknown id and a mod that is off
