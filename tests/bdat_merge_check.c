@@ -8,6 +8,9 @@
 //                                                     paint files (name=file.json) put on BASE; @NAME=N gives region
 //                                                     NAME number N for every mod (none given: no names are known);
 //                                                     --ids=FILE instead: the numbers handed out, as for merge
+//   bdat_merge_check ends BASE TABLES MOD...          where tables end (bdat_merge_row_ends): TABLES as hex hashes
+//                                                     joined by ',', MOD as for merge; --declares=NAME:HEX leaves
+//                                                     that mod's copy of that table out; prints "end <hex> <row id>"
 // Exit status: 0 done, 2 the files can't be merged (the reason printed), 1 a usage or I/O error.
 #include <stdio.h>
 #include <stdlib.h>
@@ -174,7 +177,7 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
-    if (argc >= 5 && !strcmp(argv[1], "merge")) {
+    if (argc >= 5 && (!strcmp(argv[1], "merge") || !strcmp(argv[1], "ends"))) {
         // name=file.bdat (the mod's full copy) or name=Table.json (one of its tables), any number per name; a mod's
         // priority is where its name first appears
         BdatInput base = {0}, mods[64] = {{0}};
@@ -190,6 +193,8 @@ int main(int argc, char **argv) {
                 if (!(ids = slurp(p + 6, &ids_n))) return 1;
                 continue;
             }
+            // ends' --declares and a mod with no mod.json: read below, once the mods are known
+            if (!strncmp(p, "--declares=", 11) || !strncmp(p, "--loose=", 8)) continue;
             if (!eq) return 1;
             char *name = malloc((size_t)(eq - p) + 1);
             memcpy(name, p, (size_t)(eq - p));
@@ -220,6 +225,33 @@ int main(int argc, char **argv) {
             }
         }
         for (int k = 0; ids && k < n; k++) mods[k].ids = bdat_merge_ids_from_json(ids, ids_n, mods[k].name, &mods[k].nids);
+        for (int a = 4; a < argc; a++)   // --loose=MOD: one with no mod.json
+            for (int k = 0; k < n; k++)
+                if (!strncmp(argv[a], "--loose=", 8) && !strcmp(argv[a] + 8, mods[k].name)) mods[k].loose = 1;
+        if (!strcmp(argv[1], "ends")) {   // argv[3]: the tables
+            uint32_t tables[64], ends[64];
+            static uint8_t counts[64 * 64];
+            int nt = 0;
+            for (const char *q = argv[3]; *q && nt < 64;) {
+                char *end;
+                tables[nt++] = (uint32_t)strtoul(q, &end, 16);
+                q = *end == ',' ? end + 1 : end;
+            }
+            memset(counts, 1, sizeof counts);
+            for (int a = 4; a < argc; a++) {
+                const char *colon = strncmp(argv[a], "--declares=", 11) ? NULL : strchr(argv[a] + 11, ':');
+                if (!colon) continue;
+                size_t len = (size_t)(colon - argv[a] - 11);
+                uint32_t h = (uint32_t)strtoul(colon + 1, NULL, 16);
+                for (int k = 0; k < n; k++)
+                    for (int t = 0; t < nt; t++)
+                        if (strlen(mods[k].name) == len && !memcmp(mods[k].name, argv[a] + 11, len) && tables[t] == h)
+                            counts[k * nt + t] = 0;
+            }
+            if (!bdat_merge_row_ends(&base, mods, n, tables, nt, counts, ends)) return 2;
+            for (int t = 0; t < nt; t++) printf("end %08X %u\n", tables[t], ends[t]);
+            return 0;
+        }
         size_t out_n = 0;
         BdatSummary s;
         char why[512];

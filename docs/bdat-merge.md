@@ -75,7 +75,7 @@ Per table:
 - **Values two mods' rows share.** Where rows two mods add hold the same value in a column in which each of the game's
   rows has a value of its own (an event flag, a site number), the lower mod gets a caveat: the two may clash there.
 - **Spare game rows** that two content mods both take over (a FrontierNav site's rows, a camp slot): the lower mod's
-  edits to that row are left out whole ([mod-ids.md](mod-ids.md), "What can't be moved").
+  edits to that row are left out whole ([mod-ids.md](mod-ids.md), "What has no name").
 
 **New tables.** A table that is not in the game's file (a new area's own hexagon list, for one) is kept: from a mod's
 full copy whose list is the game's with new tables among it, or from a JSON table that names itself with a `"table"`
@@ -112,13 +112,14 @@ that mod is the only one.
 
 A JSON table may name its table with a `"table"` key (a plain name or `<8 hex digits>`). A name the file has (the
 mod's full copy, or the game's) stands for that table; any other name makes a new table (above). Its file name must
-not be another table's: `SEG_TerminalZone26.json` with `"table": "SEG_TerminalZone26"` is fine, `T0.json` with
-`"table": "Other"` is left out ("its file name is another table's").
+not be another table's: `SEG_TerminalZone-reef.json` with `"table": "SEG_TerminalZone@region:reef"` is fine,
+`SHP_ItemData.json` with `"table": "Other"` is left out ("its file name is another table's").
 
 A JSON table that isn't marked as a table of only some rows (below) must be whole. These leave it out, with the
 reason in the report: not valid JSON ("not valid JSON"); no `"schema"` or `"rows"` list ("no schema or rows"); no
 columns, no rows, more than 4096 columns or more than 16,777,215 rows ("no columns or no rows"); a column without a
-name or a known type ("column N: no name or no known type"); a row without `"$id"` ("row N: no $id"); rows not
+name or a known type ("column N: no name or no known type"); a row without `"$id"` ("row N: no $id"), but in a new
+table, where no row has one ([mod-ids.md](mod-ids.md), "Rows of the mod's own tables"); rows not
 numbered one after another ("its rows are not numbered one after another"); a row without a value for a column ("row
 N: no value for column N"); a value that doesn't fit its column ("not a value of its type"); a `"table"` that is not a
 name ("its "table" is not a name"); a file name that is no table of the file, without a `"table"` key ("the game's
@@ -140,7 +141,8 @@ higher mod win over it like any change. The report names each table that stood i
 so a missing translation shows there.
 
 An integer cell may hold `"@kind:name"`, and the `"table"` key a name ending in one: the number the mod was given for
-that name ([mod-ids.md](mod-ids.md)); a name its `mod.json` doesn't declare leaves the table out. This holds in
+that name ([mod-ids.md](mod-ids.md)); a name neither its `mod.json` nor a row of its own new tables has
+leaves the table out. This holds in
 tables of only some rows (below) too.
 
 ### Tables of only some rows
@@ -164,6 +166,10 @@ The rows are put on the table the file names (as for a whole JSON table), in the
   added at the end when the table has no such key (a second row with the same new key changes the added one); in a
   table whose first column is a hash, an added row must give its key;
 - in any other table, a row without `"$id"` is added at the end;
+- a row with `"$name"` is added at the end as the region, site or row of that name its `mod.json` declares, and the
+  merge puts it at the number that name was given ([mod-ids.md](mod-ids.md), "Names in place of numbers"); it has no
+  `"$id"`, and its key, if the table has one, is no other row's; a site's row (`FnetVeinList`) and a location's row
+  (`<D12FB959>`) get that number in the column that holds their own number, whatever the row says there;
 - a row changes only the cells it names, by column name (plain or `<8 hex digits>`), with values as in a whole JSON
   table; the cells it doesn't name keep the table's values, and an added row's are 0 or the empty string.
 
@@ -173,7 +179,9 @@ change, and another mod's changes to other cells of the table stack. A table of 
 
 What it can't do: remove rows or change their order (ship the whole table for that), or pick an added row's number.
 Added rows come after the table's rows, so their numbers move when a higher mod adds rows to the same table too (see
-"Row numbers" above): point at an added row by its key where the game allows it.
+"Row numbers" above): point at an added row by its key where the game allows it, or give it a `"$name"` its
+`mod.json` declares and point at it with `"@row:<name>"` cells. A whole table the game has takes no `"$name"`; a new
+table's rows may say one, with no entry in `mod.json` ([mod-ids.md](mod-ids.md), "Rows of the mod's own tables").
 
 These leave the file out, with the reason in the report: `"patch"` neither true nor false ("its "patch" is not true or
 false"); a `"table"` key ("a table of only some rows names no table of its own"); a `"schema"` ("a table of only some
@@ -193,7 +201,8 @@ and one line per event:
 
 - **priority**: a value or row two mods both changed, and whose was kept;
 - **left out**: a mod's change that wasn't used, and why;
-- **caveat**: something used that may not behave as its mod expects (rows renumbered, a removed row kept);
+- **caveat**: something used that may not behave as its mod expects (rows renumbered, a removed row kept, rows an older
+  mod without a `mod.json` adds by number);
 - **adds nothing**: a mod every one of whose changed tables a higher mod has exactly alike (rows, columns and
   values), so turning it off changes nothing: a mod's single pieces under its own whole version, for one. Listed
   after the mods are read and before the tables are merged; not a conflict, and not counted as one;

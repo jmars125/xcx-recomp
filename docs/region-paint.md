@@ -17,7 +17,7 @@ A paint file sits in the mod's `romfs` folder, next to where the map would be, i
   "runs": [
     [1870, 500, 36, "@region:cinder-isle"],
     [1870, 536, 44, "@region:cinder-reef"],
-    [1871, 500, 36, 24]
+    [1871, 500, 36, 2]
   ]
 }
 ```
@@ -25,8 +25,8 @@ A paint file sits in the mod's `romfs` folder, next to where the map would be, i
 - **`runs`**: each run is `[row, col, len, region]`: `len` cells of row `row`, from column `col` on. A run never wraps
   onto the next row: the part past the row's end is cut off and reported, as is a run that starts outside the map.
 - **`region`**: a region id, 0 to 255, or `"@region:<name>"`, a region of the mod's own by the name its `mod.json`
-  gives it, painted with the number that region was handed out ([mod-ids.md](mod-ids.md)). A number that is one of the
-  mod's own regions' own numbers is painted with the number handed out to it too, as are its whole copy's cells.
+  gives it, painted with the number that region was handed out ([mod-ids.md](mod-ids.md)). A region of the game's is
+  its id; a mod's region by number leaves the mod out ([mod-ids.md](mod-ids.md), "Only names for what a mod adds").
 - **`size`** (optional): the map's width and height the runs were made for. A file made for another size is left out.
 
 A file with a mistake in it is left out as a whole: none of its cells are painted, and the report says why. Mistakes
@@ -34,8 +34,7 @@ are: not JSON, bigger than 64 MiB, a key twice, a run that isn't three whole num
 `len` past 2^31 - 1, `len` 0, a region past 255, a name with no number, and a key this version
 doesn't know. That last one means a check that a later version adds can't be skipped and paint the wrong place.
 
-Builds from before paint files ignore them. A mod that must also work there ships a whole copy of the map as well;
-builds with paint files paint its paint files over its whole copy.
+Builds from before paint files ignore them, and the region then has no cells there.
 
 ## Cells
 
@@ -64,7 +63,8 @@ One mod with a whole copy and no paint anywhere: its copy is used as it is, unle
 ([mod-ids.md](mod-ids.md)): then its cells are painted with the numbers given. A file patch of the map
 (`zone/zone0001.atr.xpatch`, [file-patches.md](file-patches.md)) is used only while no mod has a paint file and one
 mod at most a whole copy, and as the mod has it (its region numbers are not moved); otherwise it is not used and the
-log says so. Paint files are the way to change some cells.
+log says so. Paint files are the way to change some cells, and the only way for a mod with a
+`mod.json` to give cells to a region it adds ([mod-ids.md](mod-ids.md), "Only names for what a mod adds").
 
 ## The report
 
@@ -90,8 +90,8 @@ missing folders on the output path, so it can write straight into a new mod (`ro
 
 ```
 python tools/region_paint.py polygon reef.json --region "@region:cinder-reef" --points "-4650,8700 -4200,8700 -4200,9500 -4650,9500"
-python tools/region_paint.py mask land.json --region 24 --image land.png --affine 20,0,-6000,0,20,7000
-python tools/region_paint.py polygon all.json --into land.json --region 25 --polygon shore.json
+python tools/region_paint.py mask land.json --region "@region:cinder-isle" --image land.png --affine 20,0,-6000,0,20,7000
+python tools/region_paint.py polygon all.json --into land.json --region "@region:cinder-reef" --polygon shore.json
 python tools/region_paint.py info all.json
 ```
 

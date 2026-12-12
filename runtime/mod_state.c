@@ -12,9 +12,9 @@
 //   (the grant, main+0x561b90, tests and sets it through mod_reward_test / mod_reward_claim).
 // - Names, not numbers: each mod says, in mod.json at the top of its folder, which of those ids it uses and what they
 //   are called; the state stores (mod id, name) -> value, so the numbers may change between versions of a mod:
-//     { "id": "ashen-shoal", "version": "1", "regions": [24, 25],
-//       "flags":   [ { "name": "discovered/ashen-reef", "type": 1, "id": 49153 }, ... ],
-//       "rewards": [ { "name": "ashen-reef/5", "index": 32788 }, ... ] }
+//     { "id": "ashen-shoal", "version": "1", "regions": [ { "name": "ashen-reef" }, ... ],
+//       "flags":   [ { "name": "discovered/ashen-reef", "type": 1 }, ... ],
+//       "rewards": [ { "name": "ashen-reef/5" }, ... ] }
 //   An id in the mods' range that no enabled mod declares is kept under the owner "_undeclared".
 // - The Collectopedia: its "registered" and "reward paid" flags are 8555 + a collectible row and 8855 + a reward row,
 //   ranges that touch, so a mod's rows past the game's (300 collectibles, 115 rewards) get flags here instead
@@ -245,7 +245,7 @@ static int plain(const char *s, int n) {
 static int mod_id_ok(const char *s, int n) {
     if (n <= 0 || n > 63 || s[0] < 'a' || s[0] > 'z') return 0;
     for (int i = 0; i < n; i++)
-        if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= '0' && s[i] <= '9') || strchr("._-", s[i]))) return 0;
+        if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= '0' && s[i] <= '9') || (s[i] && strchr("._-", s[i])))) return 0;
     return 1;
 }
 static int jeq(const char *s, int n, const char *lit) { return (int)strlen(lit) == n && !memcmp(s, lit, (size_t)n); }
@@ -258,7 +258,9 @@ static int jmember(J *j, int *first, const char **key, int *kn) {
         if (!jlit(j, '}')) j->bad = 1;
         return 0;
     }
-    return jstr(j, key, kn) && jlit(j, ':');
+    if (jstr(j, key, kn) && jlit(j, ':')) return 1;
+    j->bad = 1;   // a member that is not "key": (a missing colon, a key that is no string) is not JSON
+    return 0;
 }
 
 // ---- writing JSON
@@ -317,17 +319,42 @@ static const Decl *decl_of(uint8_t kind, uint32_t type, uint32_t id) {
 
 // ---- mod.json: what a mod declares (docs/mod-state.md, docs/mod-ids.md); the one reader of that file
 //   { "id": "ashen-shoal", "version": "2",
-//     "regions": [ { "name": "ashen-reef", "id": 25 }, 24, ... ],               (a bare number: an old file)
-//     "flags":   [ { "name": "discovered/ashen-reef", "type": 1, "id": 49153 }, ... ],   ("id" optional)
-//     "rewards": [ { "name": "ashen-reef/5", "index": 32788 }, ... ],                    ("index" optional)
-//     "rows":    [ { "table": "FLD_NameCondition", "name": "cond/ashen-reef", "id": 23,
-//                    "refs": ["FLD_FieldNameList.nameCondition"] }, ... ],
-//     "sites":   [ { "name": "fn/ashen-shoal", "id": 110 }, ... ] }                (FrontierNav site numbers)
+//     "regions": [ { "name": "ashen-reef" }, { "name": "old-harbor", "game": 20 }, ... ],
+//     "flags":   [ { "name": "discovered/ashen-reef", "type": 1 }, ... ],
+//     "rewards": [ { "name": "ashen-reef/5" }, ... ],
+//     "rows":    [ { "table": "FLD_NameCondition", "name": "cond/ashen-reef" }, ... ],
+//     "sites":   [ { "name": "fn/ashen-shoal" }, ... ] }                          (FrontierNav sites)
+//   Every number is handed out, and the row the mod's tables add for a name says "$name" (docs/mod-ids.md). "game" is
+//   the number of a game region (under 24) the mod takes. The numbers older files gave ("id", "index", "refs", a bare
+//   number for a region) are still read, for the line that says what to write instead: the first of them is kept in
+//   ModManifest.numbered, and the mod loader leaves such a mod out (runtime/mod_strict.c).
+
+// The first number the file gives something the mod adds.
+static void numbered(ModManifest *m, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void numbered(ModManifest *m, const char *fmt, ...) {
+    if (m->numbered[0]) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(m->numbered, sizeof m->numbered, fmt, ap);
+    va_end(ap);
+}
+
+// A log line about the file being read, unless this is only a look (mod_manifest_look).
+static void say(const ModManifest *m, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void say(const ModManifest *m, const char *fmt, ...) {
+    if (m->quiet) return;
+    char line[600];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    rt_log("%s", line);
+}
 
 static int add_decl(ModManifest *m, int *cap, const ModIdDecl *d, const char *folder) {
     if (m->n >= MOD_ID_DECLS) {   // past the cap: said once (m->n one over it; mod_manifest_read puts it back)
         if (m->n == MOD_ID_DECLS)
-            rt_log("mods: %s/mod.json: %s \"%s\" and every later entry left out (%d entries at most)", folder,
+            say(m, "mods: %s/mod.json: %s \"%s\" and every later entry left out (%d entries at most)", folder,
                    bdat_id_kind_name(d->kind), d->name, MOD_ID_DECLS);
         m->n = MOD_ID_DECLS + 1;
         return 1;
@@ -336,13 +363,13 @@ static int add_decl(ModManifest *m, int *cap, const ModIdDecl *d, const char *fo
         if (m->decls[i].kind == d->kind && m->decls[i].table == d->table && d->has_local && m->decls[i].has_local &&
             m->decls[i].local == d->local) {
             // one number of its files for two names: the second would move it, and every use of it with it
-            rt_log("mods: %s/mod.json: %s \"%s\" left out: its number %u is \"%s\"'s too", folder,
+            say(m, "mods: %s/mod.json: %s \"%s\" left out: its number %u is \"%s\"'s too", folder,
                    bdat_id_kind_name(d->kind), d->name, d->local, m->decls[i].name);
             return 1;
         }
     for (int i = 0; i < m->n; i++)
         if (m->decls[i].kind == d->kind && !strcmp(m->decls[i].name, d->name)) {   // a row's in any table: '@row:'
-            rt_log("mods: %s/mod.json: a second %s \"%s\" left out", folder, bdat_id_kind_name(d->kind), d->name);
+            say(m, "mods: %s/mod.json: a second %s \"%s\" left out", folder, bdat_id_kind_name(d->kind), d->name);
             return 1;
         }
     m->decls = grow(m->decls, cap, m->n + 1, sizeof *m->decls);
@@ -370,9 +397,10 @@ void mod_manifest_free(ModManifest *m) {
     m->nplaces = 0;
 }
 
-int mod_manifest_read(const char *folder, ModManifest *m) {
+static int manifest_read(const char *folder, ModManifest *m, int quiet) {
     char path[1300];
     memset(m, 0, sizeof *m);
+    m->quiet = quiet;
     if (snprintf(path, sizeof path, "%s/%s/mod.json", romfs_mods_dir(), folder) >= (int)sizeof path) return 0;
     uint64_t size = 0;
     uint8_t *text = plat_file_read(path, &size);
@@ -400,7 +428,7 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                 bad_name |= !mod_id_ok(s, n);
                 if (m->nfeatures < MOD_MANIFEST_FEATURES)
                     long_name |= !jcopy(m->features[m->nfeatures++], sizeof m->features[0], s, n);
-                else rt_log("mods: %s/mod.json: a feature left out (%d features at most)", folder, MOD_MANIFEST_FEATURES);
+                else say(m, "mods: %s/mod.json: a feature left out (%d features at most)", folder, MOD_MANIFEST_FEATURES);
             } while (!j.bad && jlit(&j, ','));
             if (!j.bad && !jlit(&j, ']')) j.bad = 1;
         } else if (kind >= 0 && jlit(&j, '[')) {
@@ -411,12 +439,16 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                 d.kind = (uint8_t)kind;
                 char spot[MOD_ID_SPOT] = "";   // a region's "after"/"before" (add_place)
                 int spot_before = 0;
-                int has_table = 0;
+                int has_table = 0, game = 0;
+                const char *key = NULL;   // the number it gives: "id", "index" or "refs"
                 jws(&j);
                 if (kind == BDAT_ID_REGION && j.p < j.end && *j.p != '{') {   // an old file: the region's number only
                     d.local = jnum(&j);
                     d.has_local = 1;
                     snprintf(d.name, sizeof d.name, "#%u", d.local);
+                    if (d.local < 24) numbered(m, "region %u has no name; write {\"name\": \"<name>\", \"game\": %u}", d.local,
+                                               d.local);
+                    else numbered(m, "region %u has a number and no name; write {\"name\": \"<name>\"}", d.local);
                 } else {
                     const char *k2; int kn2, f2 = 1;
                     if (!jlit(&j, '{')) { j.bad = 1; break; }
@@ -443,7 +475,7 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                                 jskip(&j);   // a number, null, an object: not a name
                             }
                             if (!ok && !j.bad)
-                                rt_log("mods: %s/mod.json: a region's \"%s\" left out: not a name (a string of at "
+                                say(m, "mods: %s/mod.json: a region's \"%s\" left out: not a name (a string of at "
                                        "most %d bytes without quotes, backslashes or spaces at its ends)", folder,
                                        is_before ? "before" : "after", MOD_ID_SPOT - 1);
                         } else if (kind == BDAT_ID_FLAG && jeq(k2, kn2, "type")) {
@@ -451,6 +483,10 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                         } else if (jeq(k2, kn2, kind == BDAT_ID_REWARD ? "index" : "id")) {
                             d.local = jnum(&j);
                             d.has_local = 1;
+                            key = kind == BDAT_ID_REWARD ? "index" : "id";
+                        } else if (kind == BDAT_ID_REGION && jeq(k2, kn2, "game")) {
+                            d.local = jnum(&j);
+                            d.has_local = game = 1;
                         } else if (kind == BDAT_ID_ROW && jeq(k2, kn2, "table") && jstr(&j, &s, &n)) {
                             bad_name |= !plain(s, n);
                             d.table = bdat_merge_name_hash(s, (size_t)n);
@@ -458,6 +494,7 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                             // a region's or a site's row is its number: those tables' rows are "regions" and "sites"
                             if (d.table == BDAT_FIELD_NAMES || d.table == BDAT_VEIN) has_table = -1;
                         } else if (kind == BDAT_ID_ROW && jeq(k2, kn2, "refs") && jlit(&j, '[')) {
+                            if (!key) key = "refs";
                             if (jlit(&j, ']')) continue;
                             do {
                                 if (!jstr(&j, &s, &n)) break;
@@ -465,7 +502,7 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                                 for (int c = 0; c < n; c++)
                                     if (s[c] == '.') dot = s + c;
                                 if (!dot || dot == s || dot == s + n - 1 || d.nrefs == MOD_ID_REFS) {
-                                    rt_log("mods: %s/mod.json: row ref \"%.*s\" left out (Table.column, at most %d)",
+                                    say(m, "mods: %s/mod.json: row ref \"%.*s\" left out (Table.column, at most %d)",
                                            folder, n, s, MOD_ID_REFS);
                                     continue;
                                 }
@@ -480,17 +517,27 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                     }
                 }
                 if (j.bad) break;
-                // a region's, a site's and a row's id is where they are in the mod's own files (its region row, the
-                // raster's bytes, its site's row, its row): without one there's nothing to move
-                int need_id = kind == BDAT_ID_ROW || kind == BDAT_ID_REGION || kind == BDAT_ID_SITE;
+                if (key && kind == BDAT_ID_REGION && d.local < 24)
+                    numbered(m, "region \"%s\": write \"game\": %u instead of \"id\" to take over a game region", d.name,
+                             d.local);
+                else if (key)
+                    numbered(m, "%s \"%s\": leave \"%s\" out, its name is enough", bdat_id_kind_name(kind), d.name, key);
+                if (game && d.local >= 24) {
+                    say(m, "mods: %s/mod.json: region \"%s\" left out: \"game\" is the number of a game region, 0 to 23",
+                           folder, d.name);
+                    continue;
+                }
+                // a region's, a site's and a row's id, when it has one, is where they are in the mod's own files (its
+                // region row, the raster's bytes, its site's row, its row), moved to the number handed out. Without
+                // one, its row in the mod's tables says "$name" (docs/mod-ids.md, "Names in place of numbers")
                 if (has_table < 0) {
-                    rt_log("mods: %s/mod.json: row \"%s\" left out: FLD_FieldNameList and FnetVeinList rows are "
+                    say(m, "mods: %s/mod.json: row \"%s\" left out: FLD_FieldNameList and FnetVeinList rows are "
                            "declared as regions and sites", folder, d.name);
                     continue;
                 }
-                if (!d.name[0] || (need_id && !d.has_local) || (kind == BDAT_ID_ROW && !has_table)) {
-                    rt_log("mods: %s/mod.json: a %s left out: no name%s", folder, bdat_id_kind_name(kind),
-                           kind == BDAT_ID_ROW ? ", table or id" : need_id ? " or id" : "");
+                if (!d.name[0] || (kind == BDAT_ID_ROW && !has_table)) {
+                    say(m, "mods: %s/mod.json: a %s left out: no name%s", folder, bdat_id_kind_name(kind),
+                           kind == BDAT_ID_ROW ? " or table" : "");
                     continue;
                 }
                 if (kind == BDAT_ID_REGION && d.has_local && d.local < 24) {
@@ -498,7 +545,7 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                     if (m->nfixed + nregions < MAX_REGIONS) {
                         m->fixed[m->nfixed++] = d.local;
                         add_place(m, d.name, spot, spot_before, d.local);
-                    } else rt_log("mods: %s/mod.json: region %u left out (%d regions at most)", folder, d.local,
+                    } else say(m, "mods: %s/mod.json: region %u left out (%d regions at most)", folder, d.local,
                                 MAX_REGIONS);
                     continue;
                 }
@@ -507,12 +554,12 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                      : kind == BDAT_ID_SITE ? d.local < MOD_SITE_FIRST || d.local > MOD_SITE_LOCAL_LAST
                      : kind == BDAT_ID_FLAG ? !MOD_IS_FLAG(d.local) : d.local < MOD_REWARD_FIRST || d.local > 0xffff)) {
                     // a number of the game's (or none at all): moving it would rewrite the game's own values
-                    rt_log("mods: %s/mod.json: %s \"%s\" (%u) left out: a number outside the mods' range", folder,
+                    say(m, "mods: %s/mod.json: %s \"%s\" (%u) left out: a number outside the mods' range", folder,
                            bdat_id_kind_name(kind), d.name, d.local);
                     continue;
                 }
                 if (kind == BDAT_ID_REGION && m->nfixed + nregions >= MAX_REGIONS) {
-                    rt_log("mods: %s/mod.json: region \"%s\" left out (%d regions at most)", folder, d.name, MAX_REGIONS);
+                    say(m, "mods: %s/mod.json: region \"%s\" left out (%d regions at most)", folder, d.name, MAX_REGIONS);
                     continue;
                 }
                 nregions += kind == BDAT_ID_REGION;
@@ -530,7 +577,7 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
     if (m->n > MOD_ID_DECLS) m->n = MOD_ID_DECLS;
     long_name |= folder_long && !renamed;   // its id cut short: only when mod.json's "id" names it otherwise
     if (j.bad || long_name || bad_name) {
-        rt_log("mods: %s/mod.json: %s; the mod's saved state is kept but not used", folder,
+        say(m, "mods: %s/mod.json: %s; the mod's saved state is kept but not used", folder,
                j.bad ? "not readable as JSON" : long_name ? "a name or id is longer than the mod state keeps"
                      : "an id that is not lower case letters, digits, '.', '_' or '-', or a name with a quote, "
                        "backslash or control character");
@@ -539,6 +586,8 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
     }
     return 1;
 }
+int mod_manifest_read(const char *folder, ModManifest *m) { return manifest_read(folder, m, 0); }
+int mod_manifest_look(const char *folder, ModManifest *m) { return manifest_read(folder, m, 1); }
 
 static void read_manifest(const char *folder) {
     ModManifest mf;
@@ -564,6 +613,9 @@ static void read_manifest(const char *folder) {
             // a collectible or a Collectopedia reward of the mod's: its flag lives here, by the row's name
             int reward = e->table == TABLE_COLLECT_REWARD;
             if (!mod_ids_number(m.id, BDAT_ID_ROW, e->name, &num)) {
+                // a row named without an id waits for the merge of its table (mod_ids_rows_end), which reads the
+                // manifests again once it has its number
+                if (!e->has_local) continue;
                 rt_log("mods: %s's row \"%s\" was given no number: its Collectopedia marks are kept by number under "
                        "_undeclared", m.id, e->name);
                 continue;
@@ -637,7 +689,7 @@ static char *read_enabled_list(void) {
 
 static void load_manifests(const char *list) {
     nmods = ndecls = 0;
-    manifests_ids = mod_ids_generation();
+    __atomic_store_n(&manifests_ids, mod_ids_generation(), __ATOMIC_RELAXED);
     if (!list) return;
     char *copy = strdup(list), *save = NULL;
     if (!copy) rt_fatal("mod state: out of memory");
@@ -1243,7 +1295,7 @@ static void apply_pending(uint64_t gd) {
 static void follow_enabled_list(char *list) {
     // the same list, read with the numbers it has now (a first read from a flag call may have had older ones)
     if (((!list && !enabled_list) || (list && enabled_list && !strcmp(list, enabled_list))) &&
-        manifests_ids == mod_ids_generation()) {
+        __atomic_load_n(&manifests_ids, __ATOMIC_RELAXED) == mod_ids_generation()) {
         free(list);
         return;
     }
@@ -1361,10 +1413,15 @@ void mod_state_update(void) {
     int sample = now_ms >= next_sample;
     if (sample) next_sample = now_ms + SAMPLE_MS;
     uint32_t g = romfs_mods_generation();   // the enabled mods changed (romfs_mods.c read the list): read them again
-    char *list = sample && g != list_gen ? read_enabled_list() : NULL;   // outside the lock the flag calls wait on
+    // or the hand-out gave numbers since the manifests were read (rows that waited for their table's end: a merge)
+    int renumbered = sample && mod_ids_generation() != __atomic_load_n(&manifests_ids, __ATOMIC_RELAXED);
+    // (read outside the lock the flag calls wait on)
+    char *list = sample && (g != list_gen || renumbered) ? read_enabled_list() : NULL;
     if (list) {
+        // the hand-out's reads and write outside the lock the game's flag calls wait on; not when only the numbers
+        // moved: that hand-out is done (the serial moves after it)
+        if (g != list_gen) mod_ids_refresh();
         list_gen = g;
-        mod_ids_refresh();   // the hand-out's reads and write outside the lock the game's flag calls wait on
     }
     plat_mutex_lock(&lock);
     init_once();
@@ -1437,6 +1494,116 @@ void mod_state_owner(const char *id) {
     if (!runtime_owner(id) && nruntime_owners < MAX_OWNERS)
         snprintf(runtime_owners[nruntime_owners++], sizeof runtime_owners[0], "%s", id);
     plat_mutex_unlock(&lock);
+}
+
+// ---- Requirements: the runtime's capabilities, and the mods that need them
+#define CAPS_MAX 32
+static PlatMutex caps_lock = PLAT_MUTEX_INIT;
+static char caps[CAPS_MAX][64];
+static int caps_on[CAPS_MAX], ncaps;
+
+void mod_capability_set(const char *name, int on) {
+    if (!name || !mod_id_ok(name, (int)strlen(name)) || strlen(name) >= sizeof caps[0]) {
+        rt_log("mods: capability \"%s\" not registered: not a valid name", name ? name : "");
+        return;
+    }
+    on = !!on;
+    int changed = 0, added = 0;
+    plat_mutex_lock(&caps_lock);
+    int i = 0;
+    while (i < ncaps && strcmp(caps[i], name)) i++;
+    if (i == ncaps && ncaps < CAPS_MAX) {   // a new name: unknown counted as off, so only a new one that is on changes
+        snprintf(caps[ncaps], sizeof caps[0], "%s", name);
+        caps_on[ncaps++] = on;
+        changed = on;
+        added = 1;
+    } else if (i < ncaps && caps_on[i] != on) {
+        caps_on[i] = on;
+        changed = 1;
+    }
+    plat_mutex_unlock(&caps_lock);
+    if (i >= CAPS_MAX) {
+        rt_log("mods: capability %s not registered: %d at most (mods that require it stay left out)", name, CAPS_MAX);
+        return;
+    }
+    if (added || changed) rt_log("mods: capability %s %s", name, on ? "on" : "off");
+    if (changed) {
+        // data tables and map pieces are read at start-up: a switch later reaches them at the next start (the Mods
+        // tab shows its restart line), so a capability is best registered before the game opens its first file
+        romfs_mods_reload();   // the mods that need it come in or go out at the next look at the list
+    }
+}
+
+int mod_capability_on(const char *name) {
+    int on = 0;
+    plat_mutex_lock(&caps_lock);
+    for (int i = 0; i < ncaps; i++)
+        if (!strcmp(caps[i], name)) on = caps_on[i];
+    plat_mutex_unlock(&caps_lock);
+    return on;
+}
+
+static void why_add(char *why, size_t cap, size_t *used, const char *s, int n) {
+    if (!why || !cap || *used >= cap) return;
+    int w = snprintf(why + *used, cap - *used, "%s%.*s", *used ? ", " : "", n, s);
+    if (w > 0) *used += (size_t)w;
+    if (*used >= cap) *used = cap - 1;
+}
+
+// Only "requires" of mods/<folder>/mod.json, without a word in the log: romfs_mods.c asks at each look at the list
+// and logs the mods it leaves out; the mod state's own reading of the file reports a file that is not JSON.
+// A requires that is there but not a list of names counts against the mod too (2): a mistake there must not load the
+// mod on a build that lacks what it needs.
+int mod_requires_unmet(const char *folder, char *why, size_t cap) {
+    if (why && cap) why[0] = 0;
+    const char *dir = romfs_mods_dir();
+    char path[1300];
+    if (!dir || !folder || snprintf(path, sizeof path, "%s/%s/mod.json", dir, folder) >= (int)sizeof path) return 0;
+    uint64_t size = 0;
+    uint8_t *text = plat_file_read(path, &size);
+    if (!text) return 0;
+    J j = {(const char *)text, (const char *)text + size, 0, 0};
+    if (size >= 3 && text[0] == 0xEF && text[1] == 0xBB && text[2] == 0xBF) j.p += 3;   // a UTF-8 byte order mark
+    const char *k, *s;
+    int kn, n, first = 1, unmet = 0, bad = 0, seen = 0;
+    size_t used = 0;
+    if (!jlit(&j, '{')) j.bad = 1;
+    while (!j.bad && !unmet && !bad && jmember(&j, &first, &k, &kn)) {
+        if (!jeq(k, kn, "requires")) {
+            jskip(&j);
+            continue;
+        }
+        seen = 1;
+        int ok = jlit(&j, '[');
+        if (ok && !jlit(&j, ']')) {
+            do {
+                if (!jstr(&j, &s, &n)) {
+                    ok = 0;
+                    break;
+                }
+                char name[64];
+                if (n >= 64 || !mod_id_ok(s, n)) {   // no build registers such a name (escapes count as written)
+                    ok = 0;
+                    break;
+                }
+                snprintf(name, sizeof name, "%.*s", n, s);
+                if (mod_capability_on(name)) continue;
+                unmet = 1;   // unknown to this build, or off
+                why_add(why, cap, &used, s, n);
+            } while (jlit(&j, ','));
+            if (ok && !jlit(&j, ']')) ok = 0;
+        }
+        if (!ok) bad = 1;
+    }
+    // not JSON before its requires: counted as a requires that is not a list when the text names one anywhere, so a
+    // mistake elsewhere in the file never loads the mod either; with no requires in it, loaded (the mod state reports
+    // the file where it reads it)
+    static const char key[] = "\"requires\"";
+    for (uint64_t i = 0; j.bad && !seen && !bad && i + sizeof key - 1 <= size; i++)
+        bad = !memcmp(text + i, key, sizeof key - 1);
+    free(text);
+    if (bad && why && cap) why[0] = 0;
+    return bad ? 2 : unmet;
 }
 
 int mod_state_feature(const char *feature, char *owner, size_t cap) {

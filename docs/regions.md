@@ -73,11 +73,11 @@ which the objects' loading and lookups use in place of any row of the game's, an
   region.
 - **The files**, in `gimmick/<number>/`, each optional: `arrangement_itempopdata.gimk` (collection points),
   `arrangement_tboxpopdata.gimk` (treasure boxes), `arrangement_sepopdata.gimk` (sounds) and
-  `arrangement_locationdata.gimk` (locations). Their layout is the game's. They are looked for among the
-  enabled mods' loose files; the log says so when a set has none. Instead of a whole file a mod may give only its
-  records, as JSON in a folder named after the file (`gimmick/<number>/arrangement_itempopdata/<any>.json`,
-  [placement-files.md](placement-files.md)): they are put on an empty file of that kind, and several mods' records for
-  one set are combined, as are two mods' whole copies of one file. A collection point's record gives `zone`, the zone
+  `arrangement_locationdata.gimk` (locations). A mod gives its records, as JSON in a folder named after the file
+  (`gimmick/<number>/arrangement_itempopdata/<any>.json`, [placement-files.md](placement-files.md)): they are put on an
+  empty file of that kind, and several mods' records for one set are combined. The log says so when a set has none. A
+  whole `.gimk` file in the game's layout is for a mod without a `mod.json`
+  ([mod-ids.md](mod-ids.md), "Only names for what a mod adds"). A collection point's record gives `zone`, the zone
   of the item list its label is a row of (without it the label carries the set's number, which needs a
   `FLD_Litemlist<number>` table of the mod's own):
 
@@ -99,8 +99,8 @@ Shortcuts). Its entry in `mod.json` ([mod-ids.md](mod-ids.md)) may name a neighb
 `"before"`:
 
 ```json
-"regions": [ { "name": "ashen-shoal", "id": 24, "after": "cauldros" },
-             { "name": "ashen-reef", "id": 25, "after": "ashen-shoal" } ]
+"regions": [ { "name": "ashen-shoal", "after": "cauldros" },
+             { "name": "ashen-reef", "after": "ashen-shoal" } ]
 ```
 
 - The neighbor is a game region: `primordia`, `noctilum`, `oblivia`, `sylvalum`, `cauldros`, `industrial-district`,

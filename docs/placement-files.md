@@ -119,7 +119,9 @@ record. Zeros are not enough for it to appear: word 30 at 0 is needed but its ot
 zeros never spawns. Give it the words a self-spawning field group has, for example those of an ordinary group of
 Primordia's: `"words": {"7": 2, "11": 1, "15": 4, "29": 1, "36": 1}` (word 15 is 6, 8 or 10 in many groups). What each
 of these words does on its own is not known yet. The same holds for the points of a group in an enemy spawn file that
-has groups but no records: with no point to copy they are the fields given on zeros.
+has groups but no records: with no point to copy they are the fields given on zeros. A mod with a `mod.json`
+gives a region set only records: a whole `.gimk` file in a set's folder leaves the mod out ([mod-ids.md](mod-ids.md),
+"Only names for what a mod adds").
 
 A base with no records is not numbered (see "How copies combine"), so the instance ids (+0) of a mod zone's sound
 file are kept as given, never renumbered: a whole copy gives each of its records an id of its own, or none (0) in

@@ -8,7 +8,7 @@ mod's own); it never reads the game's raster.
                                  [--channel N] [--threshold T] [--into OLD.json] [--grid G]
     python tools/region_paint.py info PAINT.json [--grid G]
 
-R: a region number 0..255, or a name as "@region:<name>" (names need mod ids). X,Z: world meters, in one quoted
+R: a region of the mod's own by name, "@region:<name>", or a game region's number (docs/region-paint.md). X,Z: world meters, in one quoted
 argument, or a JSON file of [[x, z], ...]. A polygon paints
 every cell whose center lies inside it (even-odd rule). A mask paints every cell whose center falls on a mask pixel of
 at least T (default 128) in channel N (default: the last, alpha in RGBA, the gray in a gray image); the affine maps a

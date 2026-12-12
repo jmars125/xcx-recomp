@@ -103,7 +103,7 @@ void romfs_close(uint64_t h) {
 
 // ---- the mods folder
 const char *romfs_mods_dir(void) { return getenv("MODS"); }
-int romfs_mods_priority(char (*ids)[65], int cap) {
+int romfs_mods_enabled(char (*ids)[65], int cap) {   // map_overlay.c reads the mods that are loaded
     char path[2048];
     snprintf(path, sizeof path, "%s/romfs-enabled.txt", getenv("MODS"));
     FILE *f = fopen(path, "r");

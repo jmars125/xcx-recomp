@@ -23,8 +23,6 @@
 #define ROW_PATH 64u
 #define SLOTS_AT 0xd4dcu                 // the manager's two loaded region ids
 #define ITEM_RANGES 0xc4u                // after the collection points' name: four distances, the continents' values
-#define SET_FIRST 20000u                 // set numbers the game's own zones never use
-#define SET_LAST 59999u
 
 // The kinds a mod's set can hold and where a row names their file. Enemies need tables of their own and pools sized
 // from the game's rows (main+0x37f530), so they are not among them.
@@ -59,9 +57,9 @@ static int row_fill(uint32_t id) {
 
 void region_set_add(uint32_t id, uint32_t set) {
     if (!id || id > 255 || set_number[id]) return;
-    if (set < SET_FIRST || set > SET_LAST) {
-        rt_log("regions: FLD_RegionSet%u names set %u; a set's number is from %u to %u: not used", id, set, SET_FIRST,
-               SET_LAST);
+    if (set < REGION_SET_FIRST || set > REGION_SET_LAST) {
+        rt_log("regions: FLD_RegionSet%u names set %u; a set's number is from %u to %u: not used", id, set, REGION_SET_FIRST,
+               REGION_SET_LAST);
         return;
     }
     uint32_t first = id;
@@ -90,8 +88,8 @@ uint8_t *region_sets_gimk_base(const char *key, size_t *n) {
     if (!key || !__atomic_load_n(&any_set, __ATOMIC_ACQUIRE) || strncmp(key, "gimmick/", 8)) return NULL;
     uint32_t set = 0;
     const char *p = key + 8;
-    for (; *p >= '0' && *p <= '9' && set <= SET_LAST; p++) set = set * 10 + (uint32_t)(*p - '0');
-    if (*p != '/' || set < SET_FIRST || set > SET_LAST || p - key != 13) return NULL;
+    for (; *p >= '0' && *p <= '9' && set <= REGION_SET_LAST; p++) set = set * 10 + (uint32_t)(*p - '0');
+    if (*p != '/' || set < REGION_SET_FIRST || set > REGION_SET_LAST || p - key != 13) return NULL;
     int named = 0;
     for (uint32_t i = 1; i < 256 && !named; i++) named = set_number[i] == set;
     for (size_t k = 0; named && k < sizeof KINDS / sizeof *KINDS; k++)

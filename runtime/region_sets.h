@@ -5,6 +5,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define REGION_SET_FIRST 20000u   // set numbers the game's own zones never use
+#define REGION_SET_LAST 59999u
+
 // Region id (1..255) belongs to the set a mod numbered `set` (its FLD_RegionSet<id>). Once a boot, in id order.
 void region_set_add(uint32_t id, uint32_t set);
 // After the last region_set_add: from here on the functions below answer for the sets, and the placement merge has an

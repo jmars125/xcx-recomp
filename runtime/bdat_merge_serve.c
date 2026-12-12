@@ -33,7 +33,7 @@
 #include "sha256.h"
 #include "platform/platform.h"
 
-#define VERSION "bdat-merge 9"   // part of the cache name: a change to the merge rules makes new files
+#define VERSION "bdat-merge 10"   // part of the cache name: a change to the merge rules makes new files
 #define GIMK_VERSION "gimk-merge 4"   // the same for placement files (bdat_merge_serve_whole) alone
 #define LOG_NOTES 20             // event lines in the log per merge; the report file has all of them
 #define STATUS_CAP 48
@@ -579,6 +579,100 @@ static void stem_of(const char *path, char *out, size_t cap) {
     out[n] = 0;
 }
 
+// ---- rows named without a number (runtime/mod_ids.h, mod_ids_rows_waiting)
+
+int bdat_merge_settle_rows(const char *mount, const char *key, const BdatModFiles *mods, int n, uint32_t *tables,
+                           uint32_t *ends_out, int *nt, int cap) {
+    if (n < 1 || n > 64 || !mount || !key) return 0;
+    uint32_t wait[256], t[256];
+    int nwait = 0;
+    for (int k = 0; k < n; k++) {
+        int c = mod_ids_rows_waiting(mods[k].id, t, 256);
+        for (int i = 0; i < c; i++) {
+            int have = 0;
+            for (int x = 0; x < nwait && !have; x++) have = wait[x] == t[i];
+            if (!have && nwait < 256) wait[nwait++] = t[i];
+        }
+    }
+    if (!nwait) return 1;
+    char why[400];
+    size_t stored_n = 0, game_n = 0;
+    uint8_t *stored = game_stored(mount, key, &stored_n, why, sizeof why);
+    uint8_t *game = stored ? game_unpack(stored, stored_n, key, &game_n, why, sizeof why) : NULL;   // takes stored
+    if (!game) {
+        rt_log("bdat merge: %s: where its tables end is not known (%s): rows named there without an id wait", key, why);
+        return 0;
+    }
+    // each mod's copy as serve reads it: its full copy and its JSON tables (an English one standing in for another
+    // language only when it is a table of only some rows, as in serve)
+    BdatInput in[64] = {{0}};
+    BdatJson *json[64] = {0};
+    BdatId *ids[64] = {0};
+    uint8_t *full[64] = {0};
+    uint8_t *counts = calloc((size_t)n * (size_t)nwait, 1);
+    uint32_t ends[256];
+    int ok = counts != NULL;
+    for (int k = 0; k < n && ok; k++) {
+        int nids = 0, nj = 0;
+        uint64_t sz = 0;
+        ids[k] = mod_ids_of(mods[k].id, &nids);
+        if (mods[k].full && !(full[k] = plat_file_read(mods[k].full, &sz))) {
+            rt_log("bdat merge: %s: %s's copy could not be read: where its tables end is not known", key, mods[k].id);
+            ok = 0;
+        }
+        in[k] = (BdatInput){full[k], (size_t)sz, mods[k].id, NULL, 0, ids[k], nids};
+        if (mods[k].njson && !(json[k] = calloc((size_t)mods[k].njson, sizeof *json[k]))) ok = 0;
+        for (int x = 0; ok && x < mods[k].njson; x++) {
+            uint64_t jn = 0;
+            uint8_t *d = plat_file_read(mods[k].json[x], &jn);
+            if (!d) continue;   // as serve: a table that can't be read is left out
+            if (x >= mods[k].njson - mods[k].nfallback && !bdat_json_is_patch(d, (size_t)jn)) {
+                free(d);
+                continue;
+            }
+            char *stem = malloc(300);
+            if (!stem) {
+                free(d);
+                ok = 0;
+                break;
+            }
+            stem_of(mods[k].json[x], stem, 300);
+            json[k][nj++] = (BdatJson){stem, d, (size_t)jn};
+        }
+        in[k].json = json[k];
+        in[k].njson = nj;
+        for (int x = 0; ok && x < nwait; x++)
+            counts[(size_t)k * (size_t)nwait + (size_t)x] = !mod_ids_declares_rows(mods[k].id, wait[x]);
+    }
+    BdatInput base = {game, game_n, "game", NULL, 0, NULL, 0};
+    if (ok && (ok = bdat_merge_row_ends(&base, in, n, wait, nwait, counts, ends)))
+        for (int x = 0; x < nwait; x++) {   // the largest end over every file that holds the table (languages)
+            int i = 0;
+            while (i < *nt && tables[i] != wait[x]) i++;
+            if (i == *nt) {
+                if (*nt == cap) continue;
+                tables[i] = wait[x];
+                ends_out[i] = 0;
+                (*nt)++;
+            }
+            if (ends[x] > ends_out[i]) ends_out[i] = ends[x];
+        }
+    if (!ok) rt_log("bdat merge: %s: where its tables end could not be found: rows named there without an id get no "
+                    "number", key);
+    for (int k = 0; k < n; k++) {
+        for (int x = 0; json[k] && x < in[k].njson; x++) {
+            free((void *)json[k][x].stem);
+            free((void *)json[k][x].data);
+        }
+        free(json[k]);
+        free(full[k]);
+        free(ids[k]);
+    }
+    free(counts);
+    free(game);
+    return ok;
+}
+
 // A merge made before (file, its report next to it) served again: its report's last line is the summary, the lines
 // before it the events, which go to the status lines and the per-mod tags as when it was made.
 // The report file of a merge served (or made ahead) into the report of the merge in progress; under lock.
@@ -685,9 +779,18 @@ static void hash_ids(Sha256 *s, const BdatId *ids, int n) {
     sha256_update(s, "|", 1);
 }
 
+// 1 when mod id has no mod.json: its added rows get a caveat (BdatInput.loose).
+static int loose(const char *id) {
+    char path[1300];
+    const char *dir = romfs_mods_dir();
+    return dir && snprintf(path, sizeof path, "%s/%s/mod.json", dir, id) < (int)sizeof path && !plat_file_exists(path);
+}
+
+// unnamed: per mod, whether it has no mod.json (NULL where the files don't depend on it: placement files).
 // The quick key as 32 hex digits in out; 0 when a file can't be seen (then there's no quick check).
 static int quick_key(const char *rules, const char *key, const uint8_t *stored, size_t stored_n,
-                     const BdatModFiles *mods, int n, BdatId *const *ids, const int *nids, char out[33]) {
+                     const BdatModFiles *mods, int n, BdatId *const *ids, const int *nids, const int *unnamed,
+                     char out[33]) {
     Sha256 s;
     uint8_t d[32];
     uint64_t g[2] = {xxh64(stored, stored_n), stored_n};
@@ -702,6 +805,7 @@ static int quick_key(const char *rules, const char *key, const uint8_t *stored, 
         for (int x = 0; x < mods[k].njson; x++)
             if (!quick_file(&s, mods[k].json[x])) return 0;
         hash_ids(&s, ids[k], nids[k]);
+        if (unnamed) sha256_update(&s, unnamed[k] ? "l" : "m", 1);
     }
     sha256_final(&s, d);
     hex(d, 16, out);
@@ -843,7 +947,9 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
         if (mods[k].full) full = k;   // not merged: the caller serves this mod's whole copy
     for (int k = 0; k < n; k++) ids[k] = mod_ids_of(mods[k].id, &nids[k]);   // the numbers each was given
     if (!(stored = game_stored(mount, key, &stored_n, why, sizeof why))) goto done;
-    if (quick_key(VERSION, key, stored, stored_n, mods, n, ids, nids, qkey)) {
+    int unnamed[64];
+    for (int k = 0; k < n; k++) unnamed[k] = loose(mods[k].id);
+    if (quick_key(VERSION, key, stored, stored_n, mods, n, ids, nids, unnamed, qkey)) {
         // "<quick key> <merged file name>": the same inputs as then, and its file still there
         uint64_t qn = 0;
         char *q = (char *)plat_file_read(quick, &qn), *nl = q ? strchr(q, '\n') : NULL;
@@ -973,6 +1079,7 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
             sha256_update(&s, &english[k], sizeof english[k]);
         }
         hash_ids(&s, ids[k], nids[k]);
+        sha256_update(&s, unnamed[k] ? "l" : "m", 1);
     }
     sha256_final(&s, d);
     hex(d, 16, name);
@@ -991,7 +1098,7 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
 
     BdatInput base = {game, game_n, "game", NULL, 0, NULL, 0}, in[64];
     for (int k = 0; k < n; k++)
-        in[k] = (BdatInput){data[k], (size_t)size[k], label[k], json[k], njson[k], ids[k], nids[k]};
+        in[k] = (BdatInput){data[k], (size_t)size[k], label[k], json[k], njson[k], ids[k], nids[k], unnamed[k]};
     BdatSummary sum;
     char line[400];
     if (raster) {   // the world raster: whole copies' changed cells and paint files (docs/region-paint.md)
@@ -1242,7 +1349,7 @@ int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFile
             empty_n = stored_n;
         }
     }
-    if (quick_key(GIMK_VERSION, key, stored, stored_n, mods, n, ids, nids, qkey)) {
+    if (quick_key(GIMK_VERSION, key, stored, stored_n, mods, n, ids, nids, NULL, qkey)) {
         uint64_t qn = 0;
         char *q = (char *)plat_file_read(quick, &qn), *nl = q ? strchr(q, '\n') : NULL;
         if (nl) *nl = 0;

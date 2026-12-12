@@ -12,6 +12,8 @@ table of only those rows ([bdat-merge.md](bdat-merge.md), "Tables of only some r
 is not used, and the log says so when the mods are read. The world's region map (`zone/zone0001.atr`) is patched
 only while nothing paints it: once any enabled mod has a paint file for it, or two or more have a whole copy, its
 cells are painted from those ([region-paint.md](region-paint.md)) and a `.xpatch` of it is not used (the log says so).
+A mod with a `mod.json` whose patch gives cells to a region it adds isn't loaded: it paints them by name
+([mod-ids.md](mod-ids.md), "Only names for what a mod adds").
 
 ## Making one
 

@@ -60,14 +60,14 @@ lists under "Materials Dropped" (0: none). An entry appears in the Enemy Index o
 
 ## Names and numbers
 
-The mod's `mod.json` names each added row ([mod-ids.md](mod-ids.md)), with the row id it has in the mod's own copy (the
-first one after the game's last row), and the cells that point at it say `@row:<name>`:
+The mod's `mod.json` names each added row ([mod-ids.md](mod-ids.md)); the row itself says `"$name"`, and the cells that
+point at it say `@row:<name>`:
 
 ```json
 "rows": [
-  { "table": "CHR_EnList", "name": "enemy/cinder_evello", "id": 4174 },
-  { "table": "<23786F1B>", "name": "enemy-name/cinder_evello", "id": 3085 },
-  { "table": "BTL_EnBook", "name": "book/cinder_evello", "id": 1452 }
+  { "table": "CHR_EnList", "name": "enemy/cinder_evello" },
+  { "table": "<23786F1B>", "name": "enemy-name/cinder_evello" },
+  { "table": "BTL_EnBook", "name": "book/cinder_evello" }
 ]
 ```
 
@@ -77,7 +77,7 @@ first one after the game's last row), and the cells that point at it say `@row:<
 {
   "patch": true,
   "rows": [
-    { "ID": "ashen_shoal_cinder_evello", "Name": "@row:enemy-name/cinder_evello", "ZoneID": "@region:ashen-shoal",
+    { "$name": "enemy/cinder_evello", "ID": "ashen_shoal_cinder_evello", "Name": "@row:enemy-name/cinder_evello", "ZoneID": "@region:ashen-shoal",
       "BookID": "@row:book/cinder_evello", "LvMin": 11, "LvMax": 20 }
   ]
 }
@@ -90,7 +90,8 @@ first one after the game's last row), and the cells that point at it say `@row:<
 {
   "patch": true,
   "rows": [
-    { "<8C7DD24D>": "ashen_shoal_cinder_evello_name", "<554EE944>": 19, "<DBAF43F0>": "Cinder Evello" }
+    { "$name": "enemy-name/cinder_evello", "<8C7DD24D>": "ashen_shoal_cinder_evello_name", "<554EE944>": 19,
+      "<DBAF43F0>": "Cinder Evello" }
   ]
 }
 ```
@@ -101,7 +102,7 @@ first one after the game's last row), and the cells that point at it say `@row:<
 {
   "patch": true,
   "rows": [
-    { "ID": "ashen_shoal_cinder_evello_book", "<6AD989F7>": "@row:enemy/cinder_evello",
+    { "$name": "book/cinder_evello", "ID": "ashen_shoal_cinder_evello_book", "<6AD989F7>": "@row:enemy/cinder_evello",
       "<BEF6C870>": "@row:enemy/cinder_evello" }
   ]
 }

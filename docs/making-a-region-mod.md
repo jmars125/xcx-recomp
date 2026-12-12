@@ -5,9 +5,8 @@ survey rate and rewards, rows in the map's panels, collection points, an Enemy I
 minimap. It ships none of the game's files: only data rows, tables and files of its own, which the game combines with
 its own copies and with every other enabled region mod while it runs.
 
-This guide makes one such mod from start to finish, **Ashen Shoal**: a small island on the open sea west of Primordia,
-region 24. Each step shows the file the mod ships, or the tool command that writes it with the tool's own output, and
-links the reference doc for the details. All of it is the mod's own: its names, its numbers, its text and its land.
+This guide makes one such mod from start to finish, **Ashen Shoal**: a small island on the open sea west of Primordia. Each step shows the file the mod ships, or the tool command that writes it with the tool's own output, and
+links the reference doc for the details. All of it is the mod's own: its names, its text and its land.
 
 The table lists every step:
 
@@ -16,9 +15,9 @@ The table lists every step:
 | [1. The mod's folder](#1-the-mods-folder) | `mod.json` | [mod-ids.md](mod-ids.md), [mod-state.md](mod-state.md) | master |
 | [2. The region's rows](#2-the-regions-rows) | data rows as JSON | [regions.md](regions.md), [bdat-merge.md](bdat-merge.md) | master |
 | [3. Hexagons and survey rewards](#3-hexagons-and-survey-rewards) | new tables, reward rows | [regions.md](regions.md) | master |
-| [4. Its cells on the region map](#4-its-cells-on-the-region-map) | a paint file (or a file patch) | [region-paint.md](region-paint.md), [file-patches.md](file-patches.md) | master |
+| [4. Its cells on the region map](#4-its-cells-on-the-region-map) | a paint file | [region-paint.md](region-paint.md) | master |
 | [5. The land](#5-the-land) | map pieces | [map-mods.md](map-mods.md) | master |
-| [6. Collection points](#6-collection-points) | a region set | [regions.md](regions.md), [placement-files.md](placement-files.md) | master |
+| [6. Collection points](#6-collection-points) | a region set, its records as JSON | [regions.md](regions.md), [placement-files.md](placement-files.md) | master |
 | [7. Enemy Index](#7-enemy-index) | one data row | [regions.md](regions.md) | master |
 | [8. The minimap](#8-the-minimap) | minimap tiles | [regions.md](regions.md) | master |
 | [9. Where it sits in the lists](#9-where-it-sits-in-the-lists) | `after` in `mod.json` | [regions.md](regions.md) | master |
@@ -30,8 +29,7 @@ The table lists every step:
 - Python 3 for the tools in `tools/` (`python` below; `py` on Windows).
 - The game's own copies of the files you compare against, side by side in one folder of your work area (`game/` below,
   no subfolders): the map files `ma9990.wismhd`, `.wismda`, `.winvhe` and `.winvda` (from `map/`), the collision files
-  your map tool changed, `<name>.wihkar` (from `map/mapcoli/`), and, for a build without paint files, `zone0001.atr`
-  (from `zone/`). Unpack them from the game's archive (`sts.arh` / `sts.ard`) with an archive tool for the game. The
+  your map tool changed, `<name>.wihkar` (from `map/mapcoli/`). Unpack them from the game's archive (`sts.arh` / `sts.ard`) with an archive tool for the game. The
   tools read them to find what you changed; none of their bytes go into the mod.
 - Your own map editor's output for the land (`edits/` below): an edited copy of the map header and of its data file with
   the new chunks appended (or a folder of just those chunks), and edited collision files. See step 5.
@@ -41,15 +39,17 @@ the same folder.
 
 ## 1. The mod's folder
 
-`ashen-shoal/mod.json` names everything the mod numbers: its region, its mod flags, its survey rewards' claimed marks
-and the rows it adds to tables that other tables point at by row id.
+`ashen-shoal/mod.json` names everything the mod adds that the game finds by number: its region, its mod flags, its
+survey rewards' claimed marks and the rows it adds to tables that other tables point at by row id. None of them has a
+number: the recomp gives each one its own at start-up, and a mod that writes numbers for what it adds is not loaded
+([mod-ids.md](mod-ids.md), "Only names for what a mod adds").
 
 ```json
 {
   "id": "ashen-shoal",
   "version": "1",
   "regions": [
-    {"name": "ashen-shoal", "id": 24, "after": "primordia"}
+    {"name": "ashen-shoal", "after": "primordia"}
   ],
   "flags": [
     {"name": "discovered/ashen-shoal", "type": 1},
@@ -62,22 +62,20 @@ and the rows it adds to tables that other tables point at by row id.
     {"name": "ashen-shoal/100"}
   ],
   "rows": [
-    {"table": "FLD_NameCondition", "name": "cond/ashen-shoal", "id": 22},
-    {"table": "<F05B0D47>", "name": "name/ashen-shoal", "id": 616, "refs": ["FLD_FieldNameList.name", "MNU_ZoneNameConvert.name"]}
+    {"table": "FLD_NameCondition", "name": "cond/ashen-shoal"},
+    {"table": "<F05B0D47>", "name": "name/ashen-shoal"}
   ]
 }
 ```
 
-- **The region** is 24, the first far region (ids 24 to 255, [regions.md](regions.md), "Region ids"). Every region mod
-  may write 24: when another enabled mod has picked it too, the recomp gives one of them another number and rewrites
-  that mod's tables ([mod-ids.md](mod-ids.md)). So every file below names the region as `@region:ashen-shoal`, never as
-  24, except the region list's own row, which `id` places.
-- **Flags and rewards** have no numbers here: the tables below name them as `@flag:` and `@reward:`, and the recomp
+- **The region** gets a number from 24 to 255 ([regions.md](regions.md), "Region ids"), one no other enabled mod has,
+  and keeps it from then on. Every file below names the region as `@region:ashen-shoal`.
+- **Flags and rewards**: the tables below name them as `@flag:` and `@reward:`, and the recomp
   hands them out from the mods' ranges. Their state (a found region, a claimed reward) is kept beside the save, not in
   it ([mod-state.md](mod-state.md)).
-- **Rows**: the name condition and the place name are new rows of tables that other tables point at by row id. `id` is
-  the row the mod's own copy gives each (the row after the game's last); the recomp moves them when another mod adds
-  rows there too, and fixes the cells `refs` names.
+- **Rows**: the name condition and the place name are new rows of tables that other tables point at by row id. The row
+  itself says `"$name"`, and a cell that points at it `"@row:<name>"` ([mod-ids.md](mod-ids.md), "Names in place of
+  numbers").
 - `after` is step 9.
 
 ## 2. The region's rows
@@ -90,13 +88,14 @@ of the mod's own.
 
 **The region list**, `FLD_FieldNameList.json`. Its row is the region's: the field it lies in (Primordia's, `zoneNo`
 1501, with that field's map, script and sound settings in the other cells), its name, the condition for showing it, and
-its discovery flag `flg`, which the game sets when the party first enters.
+its discovery flag `flg`, which the game sets when the party first enters. `"$name"` says which of `mod.json`'s regions
+the row is.
 
 ```json
 {
   "patch": true,
   "rows": [
-    {"ID": "ashen_shoal", "name": "@row:name/ashen-shoal", "nameCondition": "@row:cond/ashen-shoal", "zoneNo": 1501, "<624D37A7>": "1501", "map": "ma9990", "<4254AA95>": 1, "flg": "@flag:discovered/ashen-shoal", "<0183F0E1>": "cf/ma/ma02", "<00DC74F8>": "cf/map/se_zone1501", "<206A03FE>": 2, "<7F563705>": 1, "script": "fld_1501.sb", "<8A3E66B7>": 3, "<8B7D0C04>": 5, "<D877D87F>": 33, "<A34E7F21>": 20, "<2CC4F780>": 10, "<43774B66>": 100, "<875DEEE6>": 20, "<A9CD7C1F>": 10, "<DABBBDEC>": 100}
+    {"$name": "ashen-shoal", "ID": "ashen_shoal", "name": "@row:name/ashen-shoal", "nameCondition": "@row:cond/ashen-shoal", "zoneNo": 1501, "<624D37A7>": "1501", "map": "ma9990", "<4254AA95>": 1, "flg": "@flag:discovered/ashen-shoal", "<0183F0E1>": "cf/ma/ma02", "<00DC74F8>": "cf/map/se_zone1501", "<206A03FE>": 2, "<7F563705>": 1, "script": "fld_1501.sb", "<8A3E66B7>": 3, "<8B7D0C04>": 5, "<D877D87F>": 33, "<A34E7F21>": 20, "<2CC4F780>": 10, "<43774B66>": 100, "<875DEEE6>": 20, "<A9CD7C1F>": 10, "<DABBBDEC>": 100}
   ]
 }
 ```
@@ -110,7 +109,7 @@ language it leaves out shows the English name ([bdat-merge.md](bdat-merge.md), "
 {
   "patch": true,
   "rows": [
-    {"ID": "ashen_shoal_cond", "<B5FBED01>": "@row:name/ashen-shoal", "<3D6B02F6>": 1, "<798D018C>": "@row:name/ashen-shoal"}
+    {"$name": "cond/ashen-shoal", "ID": "ashen_shoal_cond", "<B5FBED01>": "@row:name/ashen-shoal", "<3D6B02F6>": 1, "<798D018C>": "@row:name/ashen-shoal"}
   ]
 }
 ```
@@ -119,7 +118,7 @@ language it leaves out shows the English name ([bdat-merge.md](bdat-merge.md), "
 {
   "patch": true,
   "rows": [
-    {"<8C7DD24D>": "ashen_shoal_name", "<554EE944>": 18, "name": "Ashen Shoal"}
+    {"$name": "name/ashen-shoal", "<8C7DD24D>": "ashen_shoal_name", "<554EE944>": 18, "name": "Ashen Shoal"}
   ]
 }
 ```
@@ -172,7 +171,7 @@ game must find" and "What the game then does".
 
 A region is a mod region when the game's data has a hexagon table for it, `SEG_TerminalZone<id>`. It is a new table, so
 it is whole: its columns (`schema`, the layout of the game's `SEG_Terminal` tables) and its rows. Its `"table"` key
-names it with the region's name, so it becomes `SEG_TerminalZone24`, or whatever number the region was given
+names it with the region's name, so it becomes `SEG_TerminalZone24` when the region was given 24
 ([bdat-merge.md](bdat-merge.md), "New tables"). Its file name must not be the name of a table the game has: Ashen
 Shoal's is `SEG_TerminalZone-ashen-shoal.json`. It has one hexagon, at cell (-3, 9) of the grid whose base
 `MNU_MapZoneInfo` gives, opened and activated by two of the mod's flags:
@@ -194,12 +193,13 @@ Shoal's is `SEG_TerminalZone-ashen-shoal.json`. It has one hexagon, at cell (-3,
     {"name": "<6F650425>", "type": 2}
   ],
   "rows": [
-    {"$id": 1, "ID": "ashen_hex_1", "<82E1292F>": -3, "<66A25620>": 9, "<11CD08CD>": "@flag:hex/1/open", "<5BF33ED8>": 1, "<70BAC821>": 7, "<018D2A75>": 0, "<7FB034E7>": 60, "<CE1D0217>": 60, "<174DFD51>": 63, "<6F650425>": "@flag:hex/1/active"}
+    {"ID": "ashen_hex_1", "<82E1292F>": -3, "<66A25620>": 9, "<11CD08CD>": "@flag:hex/1/open", "<5BF33ED8>": 1, "<70BAC821>": 7, "<018D2A75>": 0, "<7FB034E7>": 60, "<CE1D0217>": 60, "<174DFD51>": 63, "<6F650425>": "@flag:hex/1/active"}
   ]
 }
 ```
 
-A region holds at most 128 hexagons. Its markers on the Segments tab are another new table of its own,
+The rows of a table of its own have no numbers: one that another row points at (the hexagon a probe reveals) says
+`"$name"` ([mod-ids.md](mod-ids.md), "Rows of the mod's own tables"). A region holds at most 128 hexagons. Its markers on the Segments tab are another new table of its own,
 `MNU_SegMapInfoZone<id>`, and probe links into a neighbor's site `SEG_ProbeListZone<id>` (both optional;
 [regions.md](regions.md)).
 
@@ -223,7 +223,7 @@ Intel and Map Shortcuts. The panels need nothing of the mod's: the recomp adds t
 ## 4. Its cells on the region map
 
 The world's region map, `zone/zone0001.atr`, says which region each 10 m cell of Mira belongs to. The region banner, the
-map's header and the survey read it, so the island's cells must say region 24.
+map's header and the survey read it, so the island's cells must say its region.
 
 A **paint file** lists only the mod's cells, as runs, and the game paints every enabled
 mod's paint onto its own map. `tools/region_paint.py` writes one from a polygon of world X,Z points (or from a mask
@@ -243,21 +243,6 @@ $ python tools/region_paint.py info ashen-shoal/romfs/zone/zone0001/ashen.json
 
 The file holds runs of `[row, col, len, region]`, the region by its name, so it follows the number the region was given.
 How mods combine, the cell rule and the report: [region-paint.md](region-paint.md).
-
-**On a build without paint files** (releases before them), the mod ships the same cells as a file patch of the game's
-map: paint a copy of `zone/zone0001.atr` with the region's own number (24) in your own tool, then let
-`tools/file_patch.py` keep only your bytes ([file-patches.md](file-patches.md)):
-
-```
-$ python tools/file_patch.py make game/zone0001.atr edits/zone0001.atr ashen-shoal/romfs/zone/zone0001.atr.xpatch
-ashen-shoal/romfs/zone/zone0001.atr.xpatch: 7448 bytes (1400 of them the mod's own, the rest offsets into the game's copy)
-$ python tools/file_patch.py check game/zone0001.atr ashen-shoal/romfs/zone/zone0001.atr.xpatch
-applies; the longest run of added bytes the game's copy has: 0 (must be under 8)
-```
-
-A patch holds the region's own number, which is not moved when the region is given another one, and only the top mod's
-patch of a file is used, so two region mods with patches don't combine. A build with paint files uses a patch only while
-no mod has a paint file. Ship the paint file; add the patch for older builds if you need them.
 
 ## 5. The land
 
@@ -305,8 +290,7 @@ made-from mapcoli/ma02a_grd 14145536 e02605e8884778cb
 bodies mapcoli/ma02a_grd bodies-ma02a_grd.bin 519172
 ```
 
-Pieces hold no region ids: the island is region 24 because of its cells (step 4), so the numbers the recomp hands out
-leave the pieces alone.
+Pieces hold no region ids: the island is Ashen Shoal because of its cells (step 4), whatever number the region was given.
 
 A build that doesn't know a line of the mod's `pieces.txt` leaves out all of that mod's pieces, not just the line: a
 `grow` line or a version 3 bodies file (`make` writes one when the mod changes a game body) needs a build that
@@ -332,8 +316,8 @@ the game's grid and needs none.
 
 Field objects (collection points, treasure boxes, sounds, locations) load per region. A far region gets them from a
 **region set** of its own ([regions.md](regions.md), "Region sets"): a one-row table naming the set's number, and the
-set's files in `romfs/gimmick/<number>/`. The number is your own pick, 20000 to 59999, one no other mod uses (it is not
-handed out).
+set's files in `romfs/gimmick/<number>/`. The number is your own pick, 20000 to 59999, one no other mod uses: it is the
+one number in the mod that is not handed out.
 
 The table is `FLD_RegionSet-ashen-shoal.json`:
 
@@ -345,29 +329,37 @@ The table is `FLD_RegionSet-ashen-shoal.json`:
     {"name": "Set", "type": 2}
   ],
   "rows": [
-    {"$id": 1, "ID": "ashen_shoal_set", "Set": 20240}
+    {"ID": "ashen_shoal_set", "Set": 20240}
   ]
 }
 ```
 
-Ashen Shoal's set holds five collection points, `romfs/gimmick/20240/arrangement_itempopdata.gimk`, written whole by the
-mod's own script (448 bytes). The file, all little-endian:
+Ashen Shoal's set holds five collection points. The game has no file for a set; the mod ships only its records, as JSON
+in a folder named after the file, `romfs/gimmick/20240/arrangement_itempopdata/points.json`. The recomp puts them on an
+empty file of that kind and combines them with every other enabled mod's records for the set
+([placement-files.md](placement-files.md), "An empty base"):
 
-- a 16-byte header: `SPT `, then the u32s 1, 2 and 0;
-- the records: a 16-byte section header (`GIMK`, a u16 1, a u16 record count, a u32 16 + the records' size, a u32 0),
-  then 56 bytes per record: two u32 0s, x, y, z, three rotations (floats, radians), three sizes (floats; the first is
-  the radius the item appears in), the u32s type 4 and kind 1, and the u32 number of its label;
-- the labels: the same section header with `GMIP` and the label count, then 20 bytes per label, a 16-byte name and the
-  u32 zone. Label 0 is empty, so a file of five records has six labels.
+```json
+{
+  "records": [
+    {"label": "LI_A001", "zone": 1501, "x": -6330, "y": 9.5, "z": 7832, "size": [1, 0.1, 0], "kind": 1, "type": 4},
+    {"label": "LI_A002", "zone": 1501, "x": -6298, "y": 51.2, "z": 7952, "size": [1, 0.1, 0], "kind": 1, "type": 4},
+    {"label": "LI_A003", "zone": 1501, "x": -6242, "y": 38.1, "z": 7880, "size": [1, 0.1, 0], "kind": 1, "type": 4},
+    {"label": "LI_A004", "zone": 1501, "x": -6290, "y": 40.6, "z": 7896, "size": [1, 0.1, 0], "kind": 1, "type": 4},
+    {"label": "LI_A005", "zone": 1501, "x": -6346, "y": 2.6, "z": 7816, "size": [1, 0.1, 0], "kind": 1, "type": 4}
+  ]
+}
+```
 
-Each of Ashen Shoal's records is a point on the island with a radius of 1 m and a label of its own; a label's name and
-zone must be the key of a row of that zone's item lists, `FLD_Litemlist<zone>`, which says what the point gives (here
-`LI_A001` to `LI_A005`, rows of Primordia's list, zone 1501).
+An empty file has no record to copy, so each record gives everything: its place, its three sizes (the first is the
+radius its item appears in, here 1 m), the `kind` and `type` of a collection point (1 and 4), and `zone`, since the
+set's folder is not a zone. A label's name and zone must be the key of a row of that zone's item list,
+`Litemlist<zone>`, which says what the point gives (here `LI_A001` to `LI_A005`, rows of Primordia's list, zone
+1501).
 
-**Placement records as JSON** are the other way to place things: a mod writes only its records, as JSON,
-for a placement file the game has, and the recomp combines them with the game's copy and every other mod's (two mods
-adding collection points to Primordia both keep theirs), including enemy spawn groups in a continent's spawn file. A
-region set's own folder has no game copy to combine onto, so its files still ship whole.
+The same JSON adds records to a placement file the game has: the recomp combines them with the game's copy and every
+other mod's (two mods adding collection points to Primordia both keep theirs), including enemy spawn groups in a
+continent's spawn file. A set takes only JSON; a whole `.gimk` file there leaves the mod out.
 
 **Collectibles of its own** get a Collectopedia page for the region, after the five continents
 ([regions.md](regions.md), "Collectopedia"): rows of `ITM_CollectList` with `"<8C44DF98>": "@region:ashen-shoal"` (its
@@ -424,29 +416,29 @@ mods/
                              MNU_MapZoneInfo.json MNU_ZoneNameConvert.json SEG_ExploreReward.json
                              SEG_TerminalZone-ashen-shoal.json
       bdat/us/common_ms/     F05B0D47.json
-      gimmick/20240/         arrangement_itempopdata.gimk
+      gimmick/20240/         arrangement_itempopdata/points.json
       map/ma9990.pieces/     pieces.txt and the files it names
       zone/zone0001/         ashen.json
 ```
 
 Copy the folder into `mods/` whole and add its line to `romfs-enabled.txt` (or turn it on in the Mods tab). Setup's
 **Add archive** takes an archive's `romfs/` folder and, from beside it, `mod.json` ([installer.md](installer.md),
-"Mods"); `minimap/` comes along in builds with #416, and before that is copied into `mods/<id>/` by hand. Releases up
-to 0.1.23 unpack only `romfs/`: without `mod.json` every table that names a `@region:`, `@flag:`, `@reward:` or
-`@row:` is left out, and so is the paint file's region, so with them copy both by hand. Data tables, map pieces and the
+"Mods"); `minimap/` comes along in builds with #416, and before that is copied into `mods/<id>/` by hand. The mod needs
+a build newer than release 0.1.23, which knows no names in place of numbers. Data tables, map pieces and the
 region map are read at start-up: a change applies at the next start.
 
 What to look at after a start:
 
 - **The Mods tab** (F1/Esc, Mods): the mod's line in the Mod priority list says what the merges did ("left out",
-  "1400 cells painted"), and under the list its region's number and how many flags, rewards and rows it was given, the
-  moved ones by name in yellow ([mod-ids.md](mod-ids.md), "How numbers are given").
+  "1400 cells painted"), and under the list its region's number and how many flags, rewards and rows it was given
+  ([mod-ids.md](mod-ids.md), "How numbers are given"). A gray row with a line about a number means the whole mod was
+  left out: the line names the file and what to write instead.
 - **The reports** in `<profile>/bdat-merge/` (`<profile>` is the game's profile folder, `profile/` beside the executable
   unless `--profile` or `XCX_PROFILE_DIR` names another): one per merged file, every left-out change with its reason
   ([bdat-merge.md](bdat-merge.md), "The report"). A table the merge leaves out is the most common mistake: a column name
-  the table doesn't have, a `@kind:name` the `mod.json` doesn't declare.
+  the table doesn't have, a `@kind:name` neither the `mod.json` nor a row of the mod's own tables has.
 - **The log** (`logs/xcx.log`): `map pieces:` lines (what was built, which mod lost which entry), the region lines, and
-  a line for every number moved and every file left out.
+  a line for every name that got no number and every file left out.
 - **In the game**: the island's name in the banner and the map's header, its hexagon on the Segments tab, its row in
   Region Intel (hold ZL on the map) and Map Shortcuts (X), its page in the Survey Reward List, its points, and its
   checkbox in the Enemy Index filter.
@@ -469,7 +461,5 @@ What a region mod can't do yet without the game's own content:
 - **Enemies of its own.** A region set holds no enemies, and an enemy keeps the region its enemy row names: an enemy
   that shows under the region's Enemy Index checkbox needs an enemy row of the mod's own, whose columns this guide
   doesn't cover.
-- **Placement records by JSON in a region set** (they combine only with placement files the game has); the set's
-  files are written whole.
 - **Columns by plain name.** Many columns are known only by their hashes; the cells this guide sets are described in its
   words, and other columns are left as the game or a row of the game's has them.
