@@ -6,8 +6,8 @@ datagram it reads is in [wire.md](wire.md); the plan it belongs to is issue #396
 
 The hub is a library with no socket, thread, clock or allocation of its own. Its caller hands it each datagram with
 the address it came from (`coop_hub_receive`), tells it the time (`coop_hub_tick`), and gives it one function to send
-with. Nothing calls it yet: the transport that runs it on its own thread, in the game that creates a room and in the
-coordinator, comes in the next pull request.
+with. The transport runs it on a thread of its own in the game that creates a room ([transport.md](transport.md));
+the coordinator server will run the same library.
 
 ## Seats
 

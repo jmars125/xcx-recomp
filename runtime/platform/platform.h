@@ -310,6 +310,24 @@ int plat_run_self(const char *env_name, const char *env_value, char *out, size_t
 // ---- randomness
 int plat_random(void *out, size_t n);     // cryptographically random bytes; 1 on success
 
+// ---- UDP (udp.c). An address is an IPv4 address and a port in one number: address << 16 | port, both in host order.
+typedef struct PlatUdp PlatUdp;
+#define PLAT_UDP_LOCALHOST 0x7f000001u   // 127.0.0.1: nothing off this computer reaches a socket bound to it
+static inline uint64_t plat_udp_address(uint32_t ip4, uint16_t port) { return (uint64_t)ip4 << 16 | port; }
+// A socket bound to ip4:port (port 0: the OS picks one). NULL when it cannot be had, a port in use included.
+// `buffer`: the receive and the send buffer asked of the OS, in bytes; 0 leaves the OS's. The OS may give less (Linux:
+// at most net.core.rmem_max and wmem_max). The socket does not block, is not inherited by a child process, and on
+// Windows asks that no other program bind the same port beside it.
+PlatUdp *plat_udp_open(uint32_t ip4, uint16_t port, size_t buffer);
+uint16_t plat_udp_port(const PlatUdp *u);   // the port it is bound to
+// Sends one datagram. 1 when the OS took it; it may still be lost. 0 also when the OS has no room for it now: it
+// does not wait. Any thread.
+int plat_udp_send(PlatUdp *u, uint64_t to, const void *bytes, size_t n);
+// Waits up to ms for one datagram. Returns its length with *from set, 0 when none came in time, -1 on an error that
+// will not go away. A datagram longer than cap returns cap + 1 and is gone. One thread at a time.
+int plat_udp_recv(PlatUdp *u, uint64_t *from, void *buf, size_t cap, uint32_t ms);
+void plat_udp_close(PlatUdp *u);            // no thread is inside plat_udp_recv or plat_udp_send
+
 // ---- files. Paths are UTF-8 with either separator; each implementation converts to what the OS wants.
 int plat_file_exists(const char *path);                   // 1 for a file (not a directory)
 int plat_dir_exists(const char *path);                    // 1 for a directory

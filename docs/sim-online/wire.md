@@ -4,8 +4,8 @@ Every datagram that co-op sends, between two games or between a game and the hub
 header. This page is for whoever writes a transport backend, the hub or a tool that reads captures. The code is
 `runtime/coop_wire.c` (`coop_wire.h`); the plan it belongs to is issue #396.
 
-The hub that forwards these datagrams is in [hub.md](hub.md). Nothing sends a datagram yet: the transport and its
-backends come in later pull requests.
+The hub that forwards these datagrams is in [hub.md](hub.md); the transport that sends and receives them is in
+[transport.md](transport.md). The game itself sends none yet: nothing in it calls the transport.
 
 ## The header
 
@@ -97,7 +97,7 @@ What a joiner guarantees:
   keeps a second `CoopWireJoin` per remote peer for that peer's `dst` 0 datagrams. One joiner must never see two
   counters of one sender: early in a session both are near 0, and a two-part message to all and a two-part message
   to one peer could carry the same split id, first sequence and kind and join into one; later, 1,024 apart, each
-  stream would drop what is unfinished in the other. Nothing sends to all yet.
+  stream would drop what is unfinished in the other. The transport sends `STATE` to all (`coop_tp_send` with `dst` 0).
 
 ## Testing
 
