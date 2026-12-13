@@ -24,7 +24,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import extracted, ini, nsz
+from . import extracted, ini, nsz, nup
 from .layout import APP_ID, BASE, EXE, GAME_EXE, SUPPORTED, version_tag
 from .shaders import (CHOICES, CLEAR_MARK, PREPARED, SEED_FILES, clear_cache, prepared_intact,  # noqa: F401
                       prepared_missing, shader_cache)
@@ -533,6 +533,9 @@ class Check(Step):
                 found = extract.identify_update(o.extracted['exefs'], versions)['version']
             except ValueError:
                 found = 'unknown'
+            if found not in SUPPORTED and o.extracted.get('nup'):
+                raise InstallError('check.nup_wrong_version', path=str(o.extracted['nup']),
+                                   wanted=' / '.join(SUPPORTED))
             if found not in SUPPORTED:
                 raise InstallError('check.exefs_wrong_version', path=str(o.extracted['exefs']),
                                    wanted=' / '.join(SUPPORTED))
@@ -684,9 +687,10 @@ class Extract(Step):
             else:
                 table = extracted.table_of(ctx.layout, game_version(ctx))
                 files = extracted.check_loose(found['loose'], table,
-                                              lambda d, t: rep.progress('extract', 'check_files', d, t, 'bytes'))
+                                              lambda d, t: rep.progress('extract', 'check_files', d, t, 'bytes'),
+                                              found.get('files'))   # a .nup's, read in place (installer/nup.py)
                 extracted.pack_loose(files, table, romfs, lambda d, t: rep.progress('extract', 'pack', d, t, 'bytes'))
-        ctx.state['inputs'] = {'extracted': str(found['exefs'].parent)}
+        ctx.state['inputs'] = {'extracted': str(found.get('nup') or found['exefs'].parent)}
         (dest / 'profile').mkdir(exist_ok=True)
         st = (romfs / 'romfs.bin').stat()
         return {'romfs_size': st.st_size, 'romfs_mtime_ns': st.st_mtime_ns}
@@ -735,6 +739,12 @@ def dlc_inputs(ctx):
     return [Path(p) for p in (getattr(ctx.options, 'dlc', None) or [])]
 
 
+def nup_aoc(ctx):
+    """{title id: {RomFS path: member}} of the add-on content in the .nup given as the game (installer/nup.py), else
+    none."""
+    return (getattr(ctx.options, 'extracted', None) or {}).get('aoc') or {}
+
+
 def dlc_record(f, path, keys):
     """(title id, NCA record) of the add-on content in an opened NSP. InstallError when it holds none of this game's."""
     try:
@@ -751,22 +761,51 @@ def dlc_record(f, path, keys):
 
 class Dlc(Step):
     """Extracts the RomFS of each add-on content file into aoc/<index>/, where xcx.exe mounts it (runtime/fs_host.c
-    mount_aoc). Without --dlc it keeps what an earlier run extracted."""
+    mount_aoc), and that of each add-on content in a .nup (installer/nup.py) as it is. Without --dlc or a .nup that
+    holds some it keeps what an earlier run extracted."""
     id = 'dlc'
 
     def key(self, ctx):
-        files = dlc_inputs(ctx)
-        if not files:   # nothing chosen: whatever is recorded stays current
+        files, aoc = dlc_inputs(ctx), nup_aoc(ctx)
+        if not files and not aoc:   # nothing chosen: whatever is recorded stays current
             return ctx.state.get('steps', {}).get('dlc', {}).get('key') or fingerprint('dlc-1')
-        return fingerprint('dlc-1', *(f'{p.name}:{p.stat().st_size}:{p.stat().st_mtime_ns}' for p in files))
+        parts = [f'{p.name}:{p.stat().st_size}:{p.stat().st_mtime_ns}' for p in files]
+        if aoc:
+            st = ctx.options.extracted['nup'].stat()
+            parts.append(f'nup:{st.st_size}:{st.st_mtime_ns}:{",".join(sorted(aoc))}')
+        return fingerprint('dlc-1', *parts)
 
     def current(self, ctx, record):
         return all((ctx.dest / 'aoc' / str(i)).is_dir() for i in record.get('indices', []))
 
     def run(self, ctx):
+        indices = self.run_nup(ctx)
+        return {'indices': sorted(set(indices + self.run_files(ctx)))}
+
+    @staticmethod
+    def run_nup(ctx):
+        """Write the RomFS of each add-on content of this game in the .nup to aoc/<index>/, as hactool does for an
+        NSP."""
+        rep, indices = ctx.reporter, []
+        for title_id, files in sorted(nup_aoc(ctx).items()):
+            index = aoc_index(title_id)
+            if index is None:
+                continue
+            out = ctx.dest / 'aoc' / str(index)
+            remove(out)
+            try:
+                nup.write_tree(files, out, lambda d, t: rep.progress('dlc', 'extract', d, t, 'bytes'))
+            except nup.NupError as e:
+                raise InstallError('check.input_damaged', input='game', path=str(ctx.options.extracted['nup']),
+                                   detail=str(e)) from None
+            rep.log(f'dlc: the .nup holds add-on content {index} ({title_id})')
+            indices.append(index)
+        return indices
+
+    def run_files(self, ctx):
         files, dest, rep = dlc_inputs(ctx), ctx.dest, ctx.reporter
         if not files:
-            return {'indices': []}
+            return []
         keys_path = Path(ctx.options.keys)
         keys = load_keys(keys_path)
         work = ctx.temp / 'dlc'
@@ -797,7 +836,7 @@ class Dlc(Step):
         finally:
             remove(hactool_keys)
         rep.progress('dlc', 'extract', len(files), len(files), 'files')
-        return {'indices': sorted(set(indices))}
+        return indices
 
 
 # ---- 3. lift
@@ -1313,7 +1352,7 @@ class Cleanup(Step):
         rep.progress('cleanup', 'temp', force=True)
         for stale in dest.glob('update-merge-*'):
             remove(stale)
-        for name in ('gen', 'build', 'check', 'dlc'):
+        for name in ('gen', 'build', 'check', 'dlc', 'nup'):
             remove(ctx.temp / name)
         return {}
 

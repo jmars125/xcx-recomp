@@ -381,7 +381,8 @@ class App:
                 self.vars['lang'].set(self.lang_label(state['lang']))
         else:
             self.update_hint.configure(text='')
-        self.extracted_hint.configure(text=self.cat('ui.extracted_game') if form.extracted_game() else '')
+        hint = 'ui.extracted_game' if form.extracted_game() else 'ui.nup_game' if form.nup_game() else None
+        self.extracted_hint.configure(text=self.cat(hint) if hint else '')
         self.fill_shaders()   # Rebuild follows the install folder
         self.fit()
 
@@ -399,7 +400,7 @@ class App:
             self.prepare_var.set(shaders)
 
     def pick_file(self, name, pick_id):
-        types = [(self.cat('ui.type_game'), '*.nsp *.xci *.nsz *.xcz'), (self.cat('ui.type_all'), '*.*')]
+        types = [(self.cat('ui.type_game'), '*.nup *.nsp *.xci *.nsz *.xcz'),(self.cat('ui.type_all'), '*.*')]
         if name in ('update', 'dlc'):
             types = [(self.cat('ui.type_nsp'), '*.nsp *.nsz'), (self.cat('ui.type_all'), '*.*')]
         if name == 'keys':

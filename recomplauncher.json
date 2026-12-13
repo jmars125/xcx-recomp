@@ -6,12 +6,14 @@
   "inputs": [
     {
       "id": "base",
-      "label": "Your Xenoblade Chronicles X: Definitive Edition base game (.nsp, .xci, .nsz or .xcz), or a folder with the extracted 2.0.0 game (exefs and romfs).",
+      "label": "Your Xenoblade Chronicles X: Definitive Edition game (.nup with the 2.0.0 update in it, or .nsp/.xci/.nsz/.xcz with keys), or a folder with the extracted 2.0.0 game (exefs and romfs).",
       "role": "game",
       "formats": [
+        { "type": "file", "extensions": ["nup"] },
         { "type": "file", "extensions": ["nsp", "xci", "nsz", "xcz"], "requires": ["keys"] },
         { "type": "folder" }
-      ]
+      ],
+      "check": { "nup_build_id": "ec4ed46bbc4a9ebbe7ce0af7a4a8ebbc09e5724a" }
     },
     {
       "id": "update",
@@ -19,7 +21,7 @@
       "role": "update",
       "optional": true,
       "formats": [
-        { "type": "file", "extensions": ["nsp", "nsz"] }
+        { "type": "file", "extensions": ["nsp", "nsz"], "requires": ["keys"] }
       ]
     },
     {
@@ -28,7 +30,7 @@
       "role": "dlc",
       "optional": true,
       "formats": [
-        { "type": "file", "extensions": ["nsp", "nsz"] }
+        { "type": "file", "extensions": ["nsp", "nsz"], "requires": ["keys"] }
       ]
     },
     {
