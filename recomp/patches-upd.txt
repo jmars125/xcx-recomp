@@ -33,8 +33,9 @@ site xcx60 main 972dc8 bd089260 @page:x8 bd407d01 1e210800 bd089260
 # The game's frame-rate pick, flag ? 60.0 : 30.0, then stored with its reciprocal (1.0.1 +0xa2ee5c): both arms the
 # limit, the page's +0x44 (x9 is free here: the next use loads it).
 site xcx60 main a1f05c 1e27d001 @page:x9 bd404521
-# A 1/30 s time constant (0x3d088889, 1.0.1 +0x569c0; the mod's 1/60): 1 / limit, the page's +0x40.
-site xcx60 main 56d40 72a7a108 @page:x8 b9404108
+# A 1/30 s time constant (0x3d088889, 1.0.1 +0x569c0; the mod's 1/60): 1 / frame rate shown, the page's +0x78
+# (stays 1/30 s in 30 fps cutscenes, where +0x40 is 1/60 s with 2 vsyncs per frame).
+site xcx60 main 56d40 72a7a108 @page:x8 b9407908
 # The UI's frame step (#107): the frame-rate pick above stores the rate and 1 / rate at +0x78 and +0x7c of the UI
 # root (main+0xa1f044, reached from the menu manager's setup, not each frame), and its per-frame update (main+0xa1f2f0)
 # keeps +0x80 = +0x7c * the speed at +0x94, the step its windows advance by each frame. With the rate fixed at the
@@ -463,6 +464,24 @@ site xcx60 main caf38 1e270101 @page:x8 bd407901 1e214021
 # (150 frames = 5.0 s at 30 fps, 1.25 s at 120 fps). Scale the 149 threshold by 1 / page[+0x4c], rounded, so the check
 # keeps a 5.0 s interval at any frame rate. x10, s0 and s1 are caller-saved and unused by main+0xf2348 or its caller.
 site xcx60 main f2350 7102551f @page:x10 bd404d41 528012aa 1e230140 1e211800 1e25000a 6b0a011f
+
+# Queued attack/hit triggers and multi-shot burst ranged fire: main+0x9bc60 (from actor component main+0x1af56c)
+# decrements each queued entry's 30 Hz trigger delay at +0xbc by -1.0 per frame (s9 loaded once before the loop at
+# main+0x9c098), and main+0xa2190 (type-3 burst ranged handler) decrements its 30 Hz inter-shot interval at +0x108 by
+# the unscaled per-frame step s8 (main+0xa21e4). Above 30 fps queued hits and bursts fired up to 4 times as fast. Scale
+# both decrements by page[+0x4c] (30 / frame rate). At main+0x9c098 x9 is dead until reloaded; at main+0xa21e4 x8 is
+# dead on both paths and s1 is unused in the function.
+site xcx60 main 9c098 1e3e1009 @page:x9 bd404d29 1e214129
+site xcx60 main a21e4 1e283800 @page:x8 bd404d01 1e210901 1e213800
+# Enemy trample / body-part contact-hazard re-hit cooldown (main+0x11e610): sets u16 [x26+0x90] from a 30 Hz frame
+# count at [x26+0x5c] (main+0x11ebf8) and subtracts 1 per frame, dealing 4 times the contact DPS at 120 fps. Divide the
+# stored count by page[+0x4c] (clamped to 65535.0 before fcvtau so u16 cannot wrap at high fps) as the HUD windows above
+# do, keeping each collider independent. s1 and q2 are live here; x9, s0 and s3 are caller-saved and dead before main+0x11ec0c.
+site xcx60 main 11ebf8 79012348 @page:x9 1e230100 bd404d23 1e231800 529fe009 72a8efe9 1e270123 1e237800 1e250008 79012348
+# Battle proximity-aura / hazard / spike ticks (main+0x98db0, sibling to main+0x56d3c from main+0x1cbc24): builds a
+# fixed 1/30 s constant (0x3d088889) to step its timers, firing 4 times as often at 120 fps. Load page[+0x78] (1 / frame
+# rate shown) instead. x9 only builds the constant here and is overwritten before its next read.
+site xcx60 main 98ddc 72a7a109 @page:x9 b9407929
 
 # Grass distance (runtime/grass.c, XCX_GRASS_DISTANCE). runtime/grass.c writes three floats to the patch page: +0x100
 # the scale, +0x104 the fine window (30 m x scale; 30 m with Far grass Lighter) and +0x108 the minimum range (30 m x
