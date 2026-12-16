@@ -455,6 +455,15 @@ site xcx60 main 36b9ac 1e201909 1e200909
 site xcx60 main 14fd74 1e203820 @page:x10 bd404d42 1e220800 1e203820
 site xcx60 main 15176c 1e203820 @page:x10 bd404d42 1e220800 1e203820
 
+# Field 10-minute cooldown (main+0xcae8c, called once per frame from main+0xeb51c with the unscaled 1.0 step in s0):
+# subtracts s8 * (1/30) from the 600.0 s timer at +0x560 each frame, expiring 4 times as fast at 120 fps. Load the
+# negated patch page +0x78 (-1 / frame rate shown) into s1 instead of -1/30. x8 is dead through the function epilogue.
+site xcx60 main caf38 1e270101 @page:x8 bd407901 1e214021
+# Field 5-second periodic check (main+0xf2348): increments the frame counter at +0x90 and fires once it reaches 149
+# (150 frames = 5.0 s at 30 fps, 1.25 s at 120 fps). Scale the 149 threshold by 1 / page[+0x4c], rounded, so the check
+# keeps a 5.0 s interval at any frame rate. x10, s0 and s1 are caller-saved and unused by main+0xf2348 or its caller.
+site xcx60 main f2350 7102551f @page:x10 bd404d41 528012aa 1e230140 1e211800 1e25000a 6b0a011f
+
 # Grass distance (runtime/grass.c, XCX_GRASS_DISTANCE). runtime/grass.c writes three floats to the patch page: +0x100
 # the scale, +0x104 the fine window (30 m x scale; 30 m with Far grass Lighter) and +0x108 the minimum range (30 m x
 # scale).
