@@ -483,6 +483,11 @@ site xcx60 main 11ebf8 79012348 @page:x9 1e230100 bd404d23 1e231800 529fe009 72a
 # rate shown) instead. x9 only builds the constant here and is overwritten before its next read.
 site xcx60 main 98ddc 72a7a109 @page:x9 b9407929
 
+# Battle hitstop and slow-motion (main+0x67cb0): loads -1.0 into s1 once at main+0x67ccc and adds it to all 5 hitstop
+# slot timers (+0x2bc..+0x2dc), shortening crit/kill/appendage-break/Overdrive freeze frames 4x at 120 fps. Load
+# -page[+0x4c] into s1 instead. x8 is overwritten three instructions later at main+0x67cd8.
+site xcx60 main 67ccc 1e3e1001 @page:x8 bd404d01 1e214021
+
 # Grass distance (runtime/grass.c, XCX_GRASS_DISTANCE). runtime/grass.c writes three floats to the patch page: +0x100
 # the scale, +0x104 the fine window (30 m x scale; 30 m with Far grass Lighter) and +0x108 the minimum range (30 m x
 # scale).
