@@ -505,6 +505,20 @@ site xcx60 main 5a6934 1e3e1001 @page:x8 bd404d01 1e214021
 site xcx60 main 6421cc 1e3e1001 @page:x8 bd404d01 1e214021
 site xcx60 main 640d94 7101691f @page:x10 bd404d41 52800b4a 1e230140 1e211800 1e25000a 6b0a011f
 
+# AI navigation stuck-detector and repath timers (main+0x4259f8, main+0x4234a0, main+0x425478): compared raw per-frame
+# |pos - prev_pos|^2 <= 1.0 (triggering false stuck avoidance 6.4x more often at 120 fps) and counted five u8 repath
+# timers (74, 31, 16, 61, 10 frames). Scale the squared-distance threshold by page[+0x4c]^2 at main+0x425ad4 and scale
+# each u8 threshold by 1 / page[+0x4c], clamped to 255.0 so u8 counters never wrap at high fps (74/61/31 saturate at 255 above 103/125/246 fps).
+site xcx60 main 425a88 7101293f @page:x10 bd404d41 5280094a 1e230140 1e211800 52a86fea 1e270141 1e217800 1e25000a 6b0a013f
+site xcx60 main 425ad4 1e2e1004 @page:x9 bd404d24 1e240884
+site xcx60 main 425af0 71007d5f @page:x9 bd404d24 528003e9 1e230123 1e241863 52a86fe9 1e270124 1e247863 1e250069 6b09015f
+site xcx60 main 425bb4 7100415f @page:x9 bd404d24 52800209 1e230123 1e241863 52a86fe9 1e270124 1e247863 1e250069 6b09015f
+site xcx60 main 4234dc 7100f55f @page:x9 bd404d21 528007a9 1e230120 1e211800 52a86fe9 1e270121 1e217800 1e250009 6b09015f
+site xcx60 main 42564c 7100293f @page:x8 bd404d01 52800148 1e230100 1e211800 52a86fe8 1e270101 1e217800 1e250008 6b08013f
+# AI obstacle-avoidance steering timers (main+0x47098, main+0x47790): add page[+0x4c] instead of 1.0 per frame.
+site xcx60 main 474d8 1e2e1001 @page:x9 bd404d21
+site xcx60 main 47a40 1e2e1001 @page:x9 bd404d21
+
 # Grass distance (runtime/grass.c, XCX_GRASS_DISTANCE). runtime/grass.c writes three floats to the patch page: +0x100
 # the scale, +0x104 the fine window (30 m x scale; 30 m with Far grass Lighter) and +0x108 the minimum range (30 m x
 # scale).
