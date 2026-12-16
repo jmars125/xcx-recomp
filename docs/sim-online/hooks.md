@@ -21,11 +21,13 @@ Two sites share entry points with the native UI hook catalog of jmars125/xcx-rec
 instruction, after the game's frame push, so a checked entry hook at the function start runs first; the host function
 pops the frame itself. `tests/sim_online_hooks_test.py` checks that our sites and the catalog never overlap.
 
-## Patch set
+## Patch sets
 
 | Set | Switch | On when |
 |---|---|---|
 | `sim_online` | `XCX_SIM_ONLINE` | any Online option is ours (Online mode Simulated or Hybrid) |
+| `online_prompt` | `XCX_ONLINE_PROMPT` | always on 2.0.0, in every Online mode; off in a game language the prompt has no text for, or when our text file or its rows weren't made |
+| `coop_card` | `XCX_COOP_CARD` | always on 2.0.0, in every Online mode: the card the squad screen's cursor starts on |
 | `squad_local` | `XCX_SQUAD_TASKS_PATCH` | in a simulated squad while squad tasks are ours (turned on at the join, off at the leave) |
 
 ## The session test (not a patch set)
@@ -66,10 +68,30 @@ library get answers of their own for the same reason, even while simulated onlin
 The task itself is started by `runtime/squad_local.c`, which builds the document the server would have sent and
 hands it to the game's own apply function ([squad-tasks.md](squad-tasks.md)).
 
+## `online_prompt`: the load's online prompt
+
+| Site | What the game does there | What we do (`runtime/sim_online.c`) |
+|---|---|---|
+| 0x78b290, 0x78b294, 0x78b298 | the load scene (update main+0x78b180, state 3) adds the box's Online and Offline rows | adds Co-op (row 0x140a, blank in the DE; grayed by patch page word +0x4c8 without a co-op add-on), then Hybrid (row 0x140b) only while page word +0x4cc says the Online mode row is Hybrid, then Offline |
+| 0x78b2dc | state 4: the box's answer arrives (w20, 1-based) | `sim_prompt_answer` (slot 24, `blr`): sets the Online mode row from the choice, applies it, leaves w20 = 1 (online) or 2 (offline) for the game's own test |
+
+Patch page +0x4c8 to +0x4d3 are data words (the place of slots 25 and 26: the box's flags, and the Hybrid flag as the
+box was built, which the patch at 0x78b294 stores). A site that ends in `blr` returns after the site, so the function
+goes on; it sits where the function has already saved its return address.
+
+## `coop_card`: the squad screen's first card
+
+| Site | What the game does there | What we do (host function, `runtime/sim_online.c`) |
+|---|---|---|
+| 0x716090 | the squad screen's constructor zeroes the selected card (+0x90), once per screen | `sim_squad_card` (slot 23, `blr`): stores the card `rt_native_ui_first_card` (`runtime/native_ui_adapter.c`) picks: Play with Friends in Co-op when the add-on serves that card with a handler, else the first card, as the game does |
+
 ## Our wording
 
-`runtime/sim_text.c` builds, in memory at start, a copy of the game's text file in which a few rows of the online
-tutorials and messages are our own sentences (keyed by table and row id): the squad is simulated on this computer and
-nothing is uploaded. Nothing of the game's text is shipped. Each line has a text in each of the game's nine
-languages, and the copy is made from the file of the language the game runs in.
+`runtime/sim_text.c` builds, at start, a copy of the game's text file in which a few rows of the online tutorials and
+messages are our own sentences (keyed by table and row id): the squad is simulated on this computer and nothing is
+uploaded. Nothing of the game's text is shipped. Each line has a text in each of the game's nine languages, and the
+copy is made from the file of the language the game runs in. The load's online prompt's rows are ours in every mode
+(English only: in another language the box keeps the game's two choices). Each row's cell is set for the mode at
+start; when the mode changes in the run, `sim_text_refresh` points the cells in the game's loaded copy at the other
+string.
 `runtime/romfs_mods.c` serves that copy in place of the game's (or a text mod's) file.

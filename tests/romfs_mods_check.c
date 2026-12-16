@@ -138,6 +138,7 @@ static const char *mounted = "rom";   // "": the game has not mounted its RomFS 
 const char *romfs_mount_name(void) { return mounted; }
 // simulated online's own text file (sim_text.c): not one this test looks up
 int sim_text_wanted(const char *key) { (void)key; return 0; }
+void sim_text_note_key(const char *key) { (void)key; }
 int sim_text_language(const char *key) { (void)key; return -1; }
 int sim_text_serve(const char *key, const char *mount, const char *base, char *out, size_t cap) {
     (void)key; (void)mount; (void)base; (void)out; (void)cap;
