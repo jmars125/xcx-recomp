@@ -519,6 +519,17 @@ site xcx60 main 42564c 7100293f @page:x8 bd404d01 52800148 1e230100 1e211800 52a
 site xcx60 main 474d8 1e2e1001 @page:x9 bd404d21
 site xcx60 main 47a40 1e2e1001 @page:x9 bd404d21
 
+# Audio manager dt floor and fade elapsed ms precision: main+0x251e0 clamped dt to [1/60, 2/60], running fades and
+# 0.5 s sound cooldowns 2x fast at 120 fps (lower the floor to 1/1000 s while keeping the 2/60 ceiling); main+0x2a420
+# truncated per-frame ms increments to int32 at [x22+0x6c], losing 10-14% at 144-180 fps (keep [x22+0x6c] as float32 ms).
+site xcx60 main 25250 1e214d20 52824de8 72a75068 1e270103 1e236820
+site xcx60 main 2a4a4 b9406ec9 bd406ec1
+site xcx60 main 2a4a8 1e380008 1e212800
+site xcx60 main 2a4ac 0b080128 d503201f
+site xcx60 main 2a4b0 b9006ec8 bd006ec0
+site xcx60 main 2a4d8 5e21d800 d503201f
+site xcx60 main 2a50c 5e21d800 d503201f
+
 # Grass distance (runtime/grass.c, XCX_GRASS_DISTANCE). runtime/grass.c writes three floats to the patch page: +0x100
 # the scale, +0x104 the fine window (30 m x scale; 30 m with Far grass Lighter) and +0x108 the minimum range (30 m x
 # scale).
