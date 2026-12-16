@@ -488,6 +488,14 @@ site xcx60 main 98ddc 72a7a109 @page:x9 b9407929
 # -page[+0x4c] into s1 instead. x8 is overwritten three instructions later at main+0x67cd8.
 site xcx60 main 67ccc 1e3e1001 @page:x8 bd404d01 1e214021
 
+# Soul Challenge QTE post-QTE lock hold and grading window: main+0x5c6284 above scales the ring countdown by page[+0x4c],
+# but main+0x5c5f2c still initializes the post-QTE lock countdown at +0x114 to 10 raw frames (333 ms at 30 fps, 83 ms at
+# 120 fps), and main+0x5c64c0 adds back an unscaled +0x120 tick before grading Perfect/Good (shifting the window +25 ms
+# at 120 fps). Divide the initial 10 frames by page[+0x4c] in main+0x5c5f2c (x10, s0, s1 free; x9 stays live) and scale
+# the undo tick in main+0x5c64c0 by page[+0x4c] (x9 and s2 free; x8 stays live holding 6.9f).
+site xcx60 main 5c5f58 f9008808 f9008808 @page:x10 1e249000 bd404d41 1e211800 1e250008 b9011408
+site xcx60 main 5c6500 1e212800 @page:x9 bd404d22 1e220821 1e212800
+
 # Grass distance (runtime/grass.c, XCX_GRASS_DISTANCE). runtime/grass.c writes three floats to the patch page: +0x100
 # the scale, +0x104 the fine window (30 m x scale; 30 m with Far grass Lighter) and +0x108 the minimum range (30 m x
 # scale).
