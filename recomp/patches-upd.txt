@@ -440,6 +440,21 @@ site xcx60 main 1a0f9c 1e20294c @page:x9 bd404d21 1e210800 1e20294c
 # 2/60 s in 30 fps cutscenes, as on the console. x9 is unused in the function and s1 is not read again.
 site xcx60 main 138a90 1e201828 @page:x9 bd404128 52a84e09 1e270121 1e210908 1e201908
 
+# Enemy respawn and field gimmick managers: main+0x36b950 (called once per frame from main+0xeb51c with an unscaled
+# 1.0 step in s0) converts that step to seconds by dividing by the global 30.0 float (GOT 0x7001d55748) and passes the
+# result to main+0x35fedc and main+0x360190, which drive all 26 field gimmick managers including enemy respawn
+# (main+0x384790, main+0x382a10). Above 30 fps every gimmick stepped 1/30 s per frame (4 times as fast at 120 fps).
+# Multiply s8 by the patch page's +0x78 (1 / frame rate shown, 1/30 s in 30 fps cutscenes) instead of dividing by 30.
+# x8 is overwritten after the call at main+0x36b9b8 and s0 is overwritten immediately by fmov s0, s9.
+site xcx60 main 36b9a8 bd400100 @page:x8 bd407900
+site xcx60 main 36b9ac 1e201909 1e200909
+# Field Spawner Manager (second respawn system): main+0x14fc50 and main+0x1516e0 decrement each spawner entry's 30 Hz
+# respawn cooldown at +0x34 by the unscaled step from main+0x1e1f30 (1.0 per frame), with a 30.0-tick minimum floor at
+# despawn, so cooldowns expired 4 times as fast at 120 fps. Scale the step by the patch page's +0x4c (30 / frame rate)
+# before subtracting. At both sites x10 is overwritten at the loop head (ldp x10, ...) and s2 is dead across the loop.
+site xcx60 main 14fd74 1e203820 @page:x10 bd404d42 1e220800 1e203820
+site xcx60 main 15176c 1e203820 @page:x10 bd404d42 1e220800 1e203820
+
 # Grass distance (runtime/grass.c, XCX_GRASS_DISTANCE). runtime/grass.c writes three floats to the patch page: +0x100
 # the scale, +0x104 the fine window (30 m x scale; 30 m with Far grass Lighter) and +0x108 the minimum range (30 m x
 # scale).
