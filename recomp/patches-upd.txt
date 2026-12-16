@@ -496,6 +496,15 @@ site xcx60 main 67ccc 1e3e1001 @page:x8 bd404d01 1e214021
 site xcx60 main 5c5f58 f9008808 f9008808 @page:x10 1e249000 bd404d41 1e211800 1e250008 b9011408
 site xcx60 main 5c6500 1e212800 @page:x9 bd404d22 1e220821 1e212800
 
+# Battle and field HUD popup hold timers: weapon-change prompt (main+0x5a6830, 120.0 frames) and Quick Cooldown guidance
+# (main+0x64217c, 30*sec frames) subtract raw 1.0 per frame, and the field notification banner (main+0x640d14) compares
+# its frame counter against 90 (3 s at 30 fps), expiring 4x early at 120 fps. Load -page[+0x4c] into s1 at main+0x5a6934
+# and main+0x6421cc (x8 dead on both branches at each), and scale the 90 threshold by 1 / page[+0x4c] at main+0x640d94
+# (x10, s0, s1 unused in main+0x640d14 and its caller).
+site xcx60 main 5a6934 1e3e1001 @page:x8 bd404d01 1e214021
+site xcx60 main 6421cc 1e3e1001 @page:x8 bd404d01 1e214021
+site xcx60 main 640d94 7101691f @page:x10 bd404d41 52800b4a 1e230140 1e211800 1e25000a 6b0a011f
+
 # Grass distance (runtime/grass.c, XCX_GRASS_DISTANCE). runtime/grass.c writes three floats to the patch page: +0x100
 # the scale, +0x104 the fine window (30 m x scale; 30 m with Far grass Lighter) and +0x108 the minimum range (30 m x
 # scale).
