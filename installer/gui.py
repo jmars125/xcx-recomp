@@ -343,6 +343,8 @@ class App:
         self.play_error = ttk.Label(f, style='Err.TLabel', wraplength=620, justify='left')
         self.play_error.pack(anchor='w')
         self.label(f, 'ui.play_hint', wraplength=620, justify='left').pack(anchor='w', pady=(8, 0))
+        if sys.platform == 'linux':
+            self.shortcut_buttons(f).pack(anchor='w', pady=(12, 0))
         return f
 
     def build_finish(self):
@@ -365,6 +367,8 @@ class App:
         self.finish_text.pack(anchor='w', pady=(8, 8))
         self.finish_steps = ttk.Frame(f)
         self.finish_steps.pack(fill='x', pady=(0, 8))
+        if sys.platform == 'linux':
+            self.finish_shortcuts = self.shortcut_buttons(f)
         self.finish_notice = self.notice(f)
         self.finish_notice.pack(fill='x', pady=(8, 0))
         return f
@@ -618,14 +622,36 @@ class App:
             self.open_button.state(['disabled' if not Path(m.dest or '.').is_dir() else '!disabled'])
         if result == 'ok' and m.dest and plays.playable(m.dest, self.layout.release):
             self.finish_play.pack(side='right', before=self.finish_close)
+            if sys.platform == 'linux':
+                self.finish_shortcuts.pack(anchor='w', before=self.finish_notice)
         else:
             self.finish_play.pack_forget()
+            if sys.platform == 'linux':
+                self.finish_shortcuts.pack_forget()
 
     # ---- play -----------------------------------------------------------------------------------------------------
 
     def refresh_play(self):
         self.play_text.configure(text=self.cat('ui.play_text', release=self.layout.release,
                                                dest=self.vars['dest'].get().strip()))
+
+    def shortcut_buttons(self, parent):
+        bar = ttk.Frame(parent)
+        self.button(bar, 'ui.shortcut_desktop', lambda: self.add_shortcut(True)).pack(side='left')
+        self.button(bar, 'ui.shortcut_menu', lambda: self.add_shortcut(False)).pack(side='left', padx=(8, 0))
+        return bar
+
+    def add_shortcut(self, desktop):
+        from . import shortcuts
+        dest = self.model.dest if self.screen == 'finish' else self.vars['dest'].get().strip()
+        try:
+            path = shortcuts.create(dest, desktop)
+        except FileExistsError as e:
+            messagebox.showinfo(self.cat('ui.title'), self.cat('ui.shortcut_exists', path=e.filename), parent=self.root)
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            messagebox.showerror(self.cat('ui.title'), self.cat('ui.shortcut_failed', detail=str(e)), parent=self.root)
+        else:
+            messagebox.showinfo(self.cat('ui.title'), self.cat('ui.shortcut_created', path=str(path)), parent=self.root)
 
     def play(self):
         """Start the game in the install folder with the arguments Setup did not know, hide the window and wait for the

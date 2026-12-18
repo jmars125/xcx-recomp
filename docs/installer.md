@@ -384,6 +384,13 @@ xcx.ini.example, VERSION  the default ini; the release string (the repository's 
 
 ## Linux release
 
+After a successful install or on the Play screen, **Create desktop shortcut** and **Add to applications menu**
+each create a launcher for the installed `xcx` in its game folder. Neither runs automatically. The first uses
+the desktop folder reported by `xdg-user-dir` (or an existing `~/Desktop` if the tool is missing). Some desktops
+also require you to allow launching the new file. The second uses `$XDG_DATA_HOME/applications` (by default
+`~/.local/share/applications`). Setup leaves existing files alone. If you move the game, remove the old
+`xcx-recomp.desktop` entry before creating its replacement.
+
 `tools/make_release_linux.py` builds the same setup for Linux and packs it as `XCX-Setup-<version>-linux.AppImage` (the static
 type-2 runtime: no libfuse2 needed on the host) and as `XCX-Setup-<version>-linux.tar.gz`, the same folder unpacked
 under `XCX-Setup/` with the start script `xcx-setup`, for a launcher that deploys it where an AppImage cannot run
