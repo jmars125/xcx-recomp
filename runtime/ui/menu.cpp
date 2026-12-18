@@ -1064,6 +1064,7 @@ static void tab_game(float scale) {
     static const char *const upd_values[] = {"daily", "off"};
     const char *upd_names[] = {menu_text(UI_UPD_DAILY), menu_text(UI_MENU_OFF)};
     opt_choice_list("XCX_UPDATE_CHECK", UI_UPD_CHECK, upd_values, upd_names, 2, UI_UPD_CHECK_DESC);
+    opt_toggle("XCX_WHATS_NEW", UI_WN_ROW, UI_WN_ROW_DESC);   // What's new after an update: also under the launcher
     opt_end();
 }
 
@@ -2098,6 +2099,31 @@ static char g_registered_owner[65];
 static int g_tab_request = -1;  // select this tab at the next layout; -1 none
 static int g_focus_page = -1;   // this tab's first row takes the cursor once it is shown; -1 none
 
+// One step of looking for a setting's row on every tab, the open one first (the plan's focus step, What's new's Try it).
+// *tries 0 starts a search (and remembers the tab in *start); call again once the tab it asked for has drawn. Returns 1
+// when the row was drawn (it has the cursor), -1 when no tab has it (back on the tab it started on), 0 while looking.
+static int focus_row_step(const char *key, int *tries, int *start) {
+    int order[TAB_COUNT];
+    int tabs = tab_order(order);
+    if (!*tries) {
+        *tries = 1;
+        *start = g_tab;
+    } else if (!opt_focus_pending()) {
+        *tries = 0;
+        return 1;
+    } else if (*tries < tabs) {
+        g_tab_request = order[(tab_position(order, tabs, g_tab) + 1) % tabs];
+        (*tries)++;
+    } else {
+        opt_focus_key("");
+        *tries = 0;
+        g_tab_request = *start;
+        return -1;
+    }
+    opt_focus_key(key);
+    return 0;
+}
+
 // ---- the text entry (swkbd_sdl.c): a field and controller keyboard over the last game image. A activates a grid key;
 // Plus or the OK cell and Enter confirm, B or the Cancel cell and Esc cancel; the gamepad's buttons count once seen released, so the press that
 // opened the entry does not answer it. The fields below belong to the present path while g_text is set; text_lock
@@ -2493,7 +2519,7 @@ static void menu_close_keys(bool popup_was_open) {
     bool was_modal = g_modal || binds_modal() || popup_was_open || popup_open_last || upd_ui_window_up();
     popup_open_last = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
     if (g_tab != TAB_ADVANCED) g_modal = false;
-    if (!was_modal) upd_ui_keys(ImGui::GetIO().WantTextInput);   // Y or U: the update window, while a release is out
+    if (!was_modal) upd_ui_keys(ImGui::GetIO().WantTextInput);   // Y or U: the update window (under RecompLauncher, What's new)
     if (!was_modal && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)))
         set_open(0);
 }
@@ -3229,6 +3255,7 @@ static struct {
     int runpct;                     // runpct N: stored N + 1 (0 = none): % of a longer run done when this boot started
     int nomenu;                     // nomenu: steps leave the menu as it is
     int ftries;                     // focus: tabs tried for the row so far; 0 idle
+    int fstart;                     // focus: the tab it started on
     int pad_input;                  // the plan has button / padpress / click lines: the (fake) pad drives the menu
     int padpress;                   // the plan has padpress lines: ImGui's item hooks run (seen_frame) until it ends
     int stay;                       // stay: the game keeps running after the last line (a person plays on)
@@ -3925,26 +3952,18 @@ static void plan_frame(uint64_t frame) {
         case 'F': {   // focus <XCX_KEY>: the cursor on that row, scrolled into view (its description shows). The open tab
                       // first; a row it doesn't have is looked for on the next tabs in turn, so a plan written before a
                       // row moved to another tab still finds it
-            int order[TAB_COUNT];
-            int tabs = tab_order(order);
-            if (!g_plan.ftries) {
-                g_plan.ftries = 1;
-            } else if (!opt_focus_pending()) {   // drawn: the row has the cursor
-                if (g_plan.ftries > 1)
+            const int tried = g_plan.ftries;
+            const int r = focus_row_step(c.text, &g_plan.ftries, &g_plan.fstart);
+            if (r > 0) {   // drawn: the row has the cursor
+                if (tried > 1)
                     rt_log("menu: test step %d/%d: focus %s: found on the %s tab", plan_num(), g_plan.total, c.text,
                            kTabIds[g_tab]);
-                g_plan.ftries = 0;
-                return;
-            } else if (g_plan.ftries < tabs) {
-                g_tab_request = order[(tab_position(order, tabs, g_tab) + 1) % tabs];
-                g_plan.ftries++;
-            } else {
-                rt_log("menu: test step %d/%d: focus %s: no tab has that row", plan_num(), g_plan.total, c.text);
-                opt_focus_key("");
-                g_plan.ftries = 0;
                 return;
             }
-            opt_focus_key(c.text);
+            if (r < 0) {
+                rt_log("menu: test step %d/%d: focus %s: no tab has that row", plan_num(), g_plan.total, c.text);
+                return;
+            }
             g_plan.resume = frame + 10;
             g_plan.pc--;   // back here to see whether the row was drawn
             return;
@@ -4125,6 +4144,36 @@ static void notice_draw(float scale, float width, bool below) {   // below: unde
                 wrap);
 }
 
+// What's new's Try it (ui/update_ui.cpp): F1 goes to that setting's row, on whichever tab has it (focus_row_step, a few
+// frames a tab). A row no tab draws (a setting another platform or Menu style hides) is given up on with a log line,
+// and F1 goes back to the tab it was on.
+static struct {
+    char key[64];
+    int tries;           // tabs tried, 0 idle
+    int start;           // the tab it started on
+    uint64_t next;       // the frame that looks whether the row was drawn
+} g_try;
+static void try_setting_tick(uint64_t frame, bool open) {
+    if (!open) {
+        if (g_try.tries) {   // F1 closed mid-search: back to the tab it started on at the next open
+            opt_focus_key("");
+            g_tab_request = g_try.start;
+        }
+        g_try.tries = 0;
+        return;
+    }
+    if (const char *k = upd_ui_take_try()) {
+        snprintf(g_try.key, sizeof g_try.key, "%s", k);
+        g_try.tries = 0;
+    } else if (!g_try.tries || frame < g_try.next) {
+        return;
+    }
+    const int r = focus_row_step(g_try.key, &g_try.tries, &g_try.start);
+    if (r > 0) rt_log("menu: what's new: %s found on the %s tab", g_try.key, kTabIds[g_tab]);
+    else if (r < 0) rt_log("menu: what's new: no tab shows %s", g_try.key);
+    else g_try.next = frame + 3;
+}
+
 extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const char **shot) {
     *shot = NULL;
     if (!g_test.parsed) test_parse();
@@ -4146,6 +4195,11 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     bool notice = notice_active(open);
     registered_route(open,text);
     upd_ui_tick(open);   // the title screen starts the day's update check; the title card's clock
+    if (!open && !text && !g_failed_flag() && upd_ui_take_open()) {   // the first start on a new version: What's new
+        set_open(1);                                                   // opens F1 for itself at the title screen
+        open = true;
+    }
+    try_setting_tick(frame, open);
 
     if(!open || text || g_failed_flag()){mod_ui_interaction(0);mod_data_pages_flush();}
     if (!open && !text) {
@@ -4266,6 +4320,10 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
             char version[96];
             menu_version(version, sizeof version);
             upd_ui_window(version, t->width, t->height, scale, g_pad_last);   // the update window over F1, while up
+            upd_ui_whats_new(t->width, t->height, scale, g_pad_last);         // What's new over F1, while up
+            if (upd_ui_take_close()) set_open(0);   // What's new opened F1 for itself and was closed: F1 closes too
+            // its contributors' link: F1 on Credits (not when F1 was closed the same frame: never carried to the next open)
+            if (upd_ui_take_credits() && g_open.load(std::memory_order_relaxed)) g_tab_request = TAB_CREDITS;
         }
         ImGui::GetStyle() = g_base_scaled;
     }

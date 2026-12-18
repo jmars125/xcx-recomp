@@ -584,7 +584,8 @@ static void lazy_init(void) {
 }
 
 void upd_init(void) {
-    if (launcher() || setting_off()) return;   // under the launcher nothing under update/ is touched; Off costs nothing
+    if (launcher() || setting_off()) return;   // under the launcher the check's state is never touched; Off costs nothing
+                                               // (What's new keeps its own record there in both: upd_whats_new_init)
     dir_init();
     ensure_loaded(true);
 }
@@ -780,4 +781,174 @@ void upd_card_shown(const char *tag) {
     plat_mutex_lock(&g_mu);
     if (!g_card[0] || upd_version_cmp(tag, g_card) > 0) { copy_str(g_card, sizeof g_card, tag); state_dirty_async(); }
     plat_mutex_unlock(&g_mu);
+}
+
+// ---- What's new: the installed version's notes (Setup's whats-new.json), shown once at the title screen after an update
+// Read once at start on the main thread (upd_whats_new_init) and never changed after, so the render thread reads it
+// without a lock. The record of the version last started on is update/whats-new-seen.txt: a file of its own, since
+// state.json is not read while the check is off and never touched under RecompLauncher, and What's new works in both.
+static UpdWhatsNew g_wn;              // the notes; version[0] == 0: none for this version
+static bool g_wn_loaded;              // the notes matched the running version
+static int g_wn_due;                  // first start on this version, with notes (atomic; cleared by upd_whats_new_seen)
+static char g_wn_running[32];         // the running version without its build part ("0.3.0-rc1" stays as it is)
+static const char *g_wn_root;         // tests: the folder standing in for the game folder
+static bool g_wn_testing;             // XCX_WHATS_NEW_TEST was set at start: the record goes to its own file
+
+static bool wn_test_file(char *out, size_t cap) { return plat_getenv("XCX_WHATS_NEW_TEST", out, cap) > 0; }
+static const char *wn_seen_name(void) { return g_wn_testing ? "whats-new-seen-test.txt" : "whats-new-seen.txt"; }
+// The game folder: the exe's (tests set g_wn_root).
+static void wn_root(char *out, size_t cap) {
+    if (g_wn_root) { copy_str(out, cap, g_wn_root); return; }
+    char exe[UPD_PATH_CAP];
+    char *s = plat_exe_path(exe, sizeof exe) ? plat_last_sep(exe) : NULL;
+    if (s) { *s = 0; copy_str(out, cap, exe); }
+    else copy_str(out, cap, ".");
+}
+
+// A text of the notes into a field of the window: one too long is cut at a character boundary and logged, never dropped.
+static void wn_text(char *dst, size_t cap, const char *s, const char *what) {
+    if (!s) s = "";
+    copy_str(dst, cap, s);
+    if (strlen(s) >= cap) rt_log("update: what's new: %s cut to %zu bytes: %s", what, strlen(dst), dst);
+}
+
+// Fills out from the notes file's text (installer/whats_new.py: version, highlights, sections, contributors). False when it is
+// not usable. The sections become one Markdown text ("## New" then its lines as bullets) for ui/notes_md.
+static bool wn_parse(const char *text, size_t n, UpdWhatsNew *out, bool *empty) {
+    memset(out, 0, sizeof *out);
+    *empty = false;
+    JNode *root = j_parse(text, n);
+    const char *ver = root ? j_str(root, "version") : NULL;
+    if (!ver || !*ver || strlen(ver) >= sizeof out->version) { j_free(root); return false; }
+    copy_str(out->version, sizeof out->version, ver);
+    const JNode *hl = j_get(root, "highlights");
+    int titled = 0;
+    for (int i = 0; hl && hl->type == J_ARR && i < hl->n; i++) {
+        const JNode *h = &hl->kids[i];
+        const char *title = j_str(h, "title");
+        if (!title || !*title) continue;
+        if (++titled > UPD_WN_HIGHLIGHTS) continue;   // counted for the log below
+        UpdHighlight *d = &out->highlight[out->highlight_count++];
+        wn_text(d->title, sizeof d->title, title, "a highlight's title");
+        wn_text(d->text, sizeof d->text, j_str(h, "text"), "a highlight's text");   // Markdown: ui/update_ui.cpp
+        // a settings key: XCX_ and capitals, digits and _ (ui/update_ui.cpp offers Try it only for one this build has)
+        const char *set = j_str(h, "setting");
+        bool key = set && !strncmp(set, "XCX_", 4) && strlen(set) < sizeof d->setting;
+        for (const char *c = set; key && *c; c++) key = isupper((unsigned char)*c) || isdigit((unsigned char)*c) || *c == '_';
+        if (key) copy_str(d->setting, sizeof d->setting, set);
+        else if (set && *set) rt_log("update: what's new: %s names no settings key (%s): no Try it", d->title, set);
+    }
+    if (titled > UPD_WN_HIGHLIGHTS) rt_log("update: what's new has %d highlights: the first %d are shown", titled, UPD_WN_HIGHLIGHTS);
+    const JNode *people = j_get(root, "contributors");
+    for (int i = 0; people && people->type == J_ARR && i < people->n && out->people_count < UPD_WN_PEOPLE; i++) {
+        const JNode *p = &people->kids[i];
+        if (p->type == J_STR && p->s[0]) wn_text(out->people[out->people_count++], sizeof out->people[0], p->s, "a contributor's name");
+    }
+    if (people && people->type == J_ARR && people->n > UPD_WN_PEOPLE)
+        rt_log("update: what's new names %d contributors: the first %d are shown", people->n, UPD_WN_PEOPLE);
+    Buf b = {0};
+    const JNode *secs = j_get(root, "sections");
+    for (int i = 0; secs && secs->type == J_ARR && i < secs->n; i++) {
+        const JNode *s = &secs->kids[i];
+        const char *name = j_str(s, "name");
+        const JNode *lines = j_get(s, "lines");
+        if (!name || !lines || lines->type != J_ARR || !lines->n) continue;
+        b_str(&b, b.n ? "\n## " : "## "); b_str(&b, name); b_str(&b, "\n");
+        for (int k = 0; k < lines->n; k++)
+            if (lines->kids[k].type == J_STR && lines->kids[k].s[0]) { b_str(&b, "- "); b_str(&b, lines->kids[k].s); b_str(&b, "\n"); }
+    }
+    j_free(root);
+    if (b.bad) { free(b.p); b.p = NULL; rt_log("update: what's new: out of memory for the notes: only the highlights show"); }
+    out->notes = b.p;
+    if (!out->highlight_count && !out->notes) {   // only Internal changes, say: nothing a player would read; recorded
+        rt_log("update: what's new for %s has no highlights and no changes: nothing to show", out->version);
+        *empty = true;
+        return false;
+    }
+    return true;
+}
+
+static char *wn_seen_read(void) {
+    char path[UPD_PATH_CAP + 64];
+    path_of(path, sizeof path, wn_seen_name());
+    uint64_t sz = 0;
+    char *d = (char *)plat_file_read(path, &sz);
+    if (!d) return NULL;
+    char *v = calloc(1, sizeof g_wn_running);   // a longer line is no version of ours: it reads as another version
+    if (v) { size_t k = 0; for (uint64_t i = 0; i < sz && k < sizeof g_wn_running - 1 && d[i] != '\n' && d[i] != '\r'; i++) v[k++] = d[i]; }
+    free(d);
+    return v;
+}
+
+static void wn_seen_write(void *arg) {
+    (void)arg;
+    char path[UPD_PATH_CAP + 64], line[sizeof g_wn_running + 1];
+    plat_file_mkdir_p(g_dir);
+    path_of(path, sizeof path, wn_seen_name());
+    int n = snprintf(line, sizeof line, "%s\n", g_wn_running);
+    if (!plat_file_write_atomic(path, line, (size_t)n)) rt_log("update: could not write %s", path);
+}
+
+static void wn_record(bool now) {
+    if (now) wn_seen_write(NULL);
+    else if (!plat_thread_spawn(wn_seen_write, NULL, "update-seen", 0)) wn_seen_write(NULL);
+}
+
+// What's new off: only "0" (the menu's Off) turns it off.
+static bool wn_off(void) { return !strcmp(cfg_value("XCX_WHATS_NEW"), "0"); }
+
+void upd_whats_new_init(bool driven) {
+    dir_init();
+    copy_str(g_wn_running, sizeof g_wn_running, installed_version());
+    g_wn_running[strcspn(g_wn_running, "+")] = 0;   // the build part only: a release candidate is a version of its own
+    if (!installed_is_numeric()) return;   // a build with no version number has no notes and nothing to compare
+    char test[UPD_PATH_CAP], root[UPD_PATH_CAP], path[UPD_PATH_CAP + 32];
+    bool testing = g_wn_testing = wn_test_file(test, sizeof test);
+    if (driven && !testing) {   // a test's own notes file is the one way a driven start shows the window
+        rt_log("update: what's new: a driven start: not shown, nothing recorded");
+        return;
+    }
+    if (testing) {
+        copy_str(path, sizeof path, test);
+    } else {
+        wn_root(root, sizeof root);
+        snprintf(path, sizeof path, "%s/whats-new.json", root);
+    }
+    uint64_t sz = 0;
+    uint8_t *data = plat_file_read(path, &sz);
+    bool empty = false;   // valid notes with nothing to show (logged by wn_parse)
+    if (data && wn_parse((const char *)data, (size_t)sz, &g_wn, &empty)) {
+        // the notes describe this version, exactly as Setup matched them (installer/whats_new.py semver): 0.3.0-rc1's
+        // notes never show on 0.3.0 or the other way round, and an older whats-new.json left by hand is ignored. A
+        // test's own file is shown whatever version it names
+        char want[sizeof g_wn.version];
+        copy_str(want, sizeof want, g_wn.version);
+        want[strcspn(want, "+")] = 0;
+        g_wn_loaded = testing || !strcmp(want, g_wn_running);
+        if (!g_wn_loaded) rt_log("update: whats-new.json is for %s, not %s: not shown", g_wn.version, g_wn_running);
+    } else if (data && !empty) {
+        rt_log("update: %s is not valid, ignored", path);
+    }
+    free(data);
+    if (!g_wn_loaded) { free(g_wn.notes); memset(&g_wn, 0, sizeof g_wn); }
+    char *seen = wn_seen_read();
+    bool first = !seen || strcmp(seen, g_wn_running) != 0;   // nothing recorded counts as first (an install
+    free(seen);                                                         // from before this record existed)
+    if (!first) return;
+    if (g_wn_loaded && !wn_off()) {
+        __atomic_store_n(&g_wn_due, 1, __ATOMIC_RELEASE);
+        rt_log("update: first start on %s: What's new is due", g_wn_running);
+    } else {
+        wn_record(true);   // nothing to show for this version (no notes, or What's new off): remembered all the same,
+                           // so turning the setting on later never brings up an old version's notes
+    }
+}
+
+const UpdWhatsNew *upd_whats_new(void) { return g_wn_loaded ? &g_wn : NULL; }
+
+bool upd_whats_new_due(void) { return __atomic_load_n(&g_wn_due, __ATOMIC_ACQUIRE) && !wn_off(); }   // due only with notes
+
+void upd_whats_new_seen(void) {
+    if (!__atomic_exchange_n(&g_wn_due, 0, __ATOMIC_ACQ_REL)) return;
+    wn_record(false);
 }

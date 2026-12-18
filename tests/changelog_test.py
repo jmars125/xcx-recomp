@@ -33,7 +33,8 @@ class Folder:
     def run(self, *args):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            code = gc.main(['--dir', str(self.dir), '--changelog', str(self.changelog), *args])
+            code = gc.main(['--dir', str(self.dir), '--changelog', str(self.changelog),
+                            '--notes', str(self.changelog.with_name('release-notes.json')), *args])
         return code, out.getvalue(), err.getvalue()
 
     def __enter__(self):

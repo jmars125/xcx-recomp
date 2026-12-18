@@ -746,4 +746,9 @@ static const char *const text_ja[UI_TEXT_COUNT] = {
     [UI_UPD_CARD_TITLE] = "XCX Recomp %s が公開されました",
     [UI_UPD_CARD_PRESS] = "%s で新しい内容を確認",
     [UI_UPD_CARD_IMPORTANT] = "重要な修正",
+    [UI_WN_TITLE] = "%s の新着情報",
+    [UI_WN_TRY] = "試してみる",
+    [UI_WN_THANKS] = "%s を作ってくれた皆さんに感謝します",
+    [UI_WN_ROW] = "アップデート後に新着情報を表示",
+    [UI_WN_ROW_DESC] = "オン: アップデート後に初めてゲームを起動したとき、タイトル画面で新しいバージョンの注目点、制作に関わった人たち、すべての変更点をまとめたウィンドウを開きます。設定を追加する注目点には「試してみる」があり、その設定へ移動できます。バージョンごとに1回だけ表示され、通信は不要です。\n\nオフ: 表示しません。",
 };

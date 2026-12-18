@@ -186,6 +186,9 @@
 # a newer release is out; a card on the title screen and the version at the top right of the F1 menu then say so.
 # Nothing is sent but the request. off: no check. Never under RecompLauncher, which keeps the game up to date itself.
 # update_check = daily
+# What's new after an update (the Game tab, group Updates): 1 (default) shows the new version's highlights, notes and
+# contributors once, at the title screen, on the first start after an update. 0: never.
+# whats_new = 1
 
 [audio]
 # none mixes without opening an audio device.

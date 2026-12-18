@@ -42,6 +42,40 @@ Only `off` turns the check off; any other word means Daily. The setting applies 
 **Skip this version** quiets that release and every older one: the card and the plate come back only for a newer
 release. The menu has no way to undo a skip; the next release shows as usual.
 
+## What's new
+
+The first time the game starts after an update, the title screen opens the F1 menu with a **What's new** window for
+the version you now have: its highlights, the people who made the release, and every change, by area. It shows once per
+version, works offline, and works the same when RecompLauncher did the updating.
+
+- **Highlights** are cards at the top. A highlight that adds a setting has **Try it**: it closes the window and puts
+  the F1 menu's cursor on that setting, on whichever tab has it. When no tab shows it (a setting this system or Menu
+  style hides), F1 stays on the tab it was on.
+- **The release's contributors** are named on their own strip under the highlights, in at most three lines (a longer
+  list ends in "+N"). The strip links to the F1 menu's **Credits** tab: choosing it closes the window and leaves F1
+  open there.
+- **Every change**, by area (Crashes, Graphics, Game and menus, ...), fills the pane below; the mouse wheel, L and R
+  on a controller, or Page Up and Page Down scroll it.
+- B or Esc closes the window, and the F1 menu with it when the window opened it.
+- Under RecompLauncher the plate at the top right of the F1 menu ("0.2.1 · RecompLauncher") opens the same window
+  again: Y on a controller, U on the keyboard, or a click.
+
+**What's new after an update** (the F1 menu's Game tab, **Updates** group; `whats_new` in the `[game]` section of
+`xcx.ini`): `1` (*On*, the default) or `0` (*Off*: never). The setting does not depend on the update check.
+
+The notes come with the release, not from the network: Setup writes `whats-new.json` into the game folder when it
+installs or updates a release (`installer/whats_new.py`), from the release's changelog fragments. Test builds carry
+none, so they never show the window. A release candidate's notes match only that candidate: `0.3.0-rc1` and `0.3.0`
+are different versions, each with its own notes and its own first start. The game keeps the version it last started on in
+`update/whats-new-seen.txt`; a start on another version with notes for it shows the window, and the window records the
+new version as soon as it opens. A start with nothing recorded counts as a new version too. A start with What's new
+off records the version all the same, so turning it on later never brings up an older release's notes. Notes with
+neither highlights nor changes (a release of only internal changes) show nothing. When the game folder can't be
+written, the record can't be kept and the window shows at every start, like the update check's own state.
+
+![What's new at the title screen: three highlights, the release's contributors and the changes by area.](images/in-game-updates-whats-new.webp)
+*What's new in the Game menu style (a test release)*
+
 ## What is sent
 
 One request a day to `api.github.com`, for the project's public list of releases. Nothing about you or your game goes
@@ -54,7 +88,8 @@ show at once on the next start, even offline.
 
 When RecompLauncher starts the game (it sets `RECOMPLAUNCHER`), the game never checks: the launcher keeps the game up
 to date and its rules ask games not to check for updates themselves. The plate still shows, whatever the setting: it
-reads the full version text, then "· RecompLauncher", and opens nothing. The Check for updates row is grayed out with
+reads the full version text, then "· RecompLauncher", and opens What's new for the installed version (when the
+install has its notes; otherwise nothing). The Check for updates row is grayed out with
 "RecompLauncher keeps this game up to date.".
 
 ## For release makers
@@ -67,4 +102,15 @@ links. HTML comments and tags are dropped, and anything else shows as plain text
 For tests, the environment variable `XCX_UPDATE_FEED` (an https URL or a local file in the shape of GitHub's releases
 API; it is not an `xcx.ini` setting) replaces the GitHub request, and every title screen then checks. The answer, the
 skip and the card then live in `update/state-test.json`, so a test never touches the player's `update/state.json`.
-`tests/update_check/feed.json` is such a file.
+`tests/update_check/feed.json` is such a file. `XCX_WHATS_NEW_TEST` (environment only) names a notes file in the
+shape of `whats-new.json` that is shown whatever version it names; its record lives in `update/whats-new-seen-test.txt`.
+A driven start (`--seconds`, `XCX_INPUT_SCRIPT` or any test key) without it neither shows What's new nor records the
+version, so a scripted run in a player's folder never uses up their window.
+
+### Highlights in a release
+
+A changelog fragment proposes itself as a highlight with a `highlight: <title>` line, and may name the setting it adds
+(`setting: XCX_KEY`, which gives the card its Try it); `changelog/README.md` ("Highlights") says how. The release
+picks one to three of the proposals (`--highlights`); without that it has none and the window shows the notes alone.
+The game offers Try it only for a key among its own settings, so a key a later change renamed or removed gives a card
+without the button. The window does not draw pictures: the packages carry none yet, and a `picture:` line is ignored.

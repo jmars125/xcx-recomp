@@ -747,6 +747,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_UPD_CARD_TITLE] = "XCX Recomp %s is out",
     [UI_UPD_CARD_PRESS] = "Press %s to see what's new",
     [UI_UPD_CARD_IMPORTANT] = "Important fix",
+    [UI_WN_TITLE] = "What's new in %s",
+    [UI_WN_TRY] = "Try it",
+    [UI_WN_THANKS] = "Thanks to the people who made %s",
+    [UI_WN_ROW] = "What's new after an update",
+    [UI_WN_ROW_DESC] = "On: the first time the game starts after an update, the title screen opens a window with the new version's highlights, the people who made it and every change. A highlight that adds a setting has Try it, which takes you to that setting. It shows once per version and needs no connection.\n\nOff: never.",
 };
 
 static const char *const text_ru[UI_TEXT_COUNT] = {
@@ -1462,6 +1467,11 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_UPD_CARD_TITLE] = "Вышла XCX Recomp %s",
     [UI_UPD_CARD_PRESS] = "Нажмите %s, чтобы узнать, что нового",
     [UI_UPD_CARD_IMPORTANT] = "Важное исправление",
+    [UI_WN_TITLE] = "Что нового в %s",
+    [UI_WN_TRY] = "Попробовать",
+    [UI_WN_THANKS] = "Спасибо всем, кто сделал %s",
+    [UI_WN_ROW] = "Что нового после обновления",
+    [UI_WN_ROW_DESC] = "Вкл.: при первом запуске после обновления титульный экран откроет окно с главным в новой версии, её авторами и всеми изменениями. У новинки с настройкой есть кнопка «Попробовать», которая откроет эту настройку. Окно показывается один раз для каждой версии и не требует подключения.\n\nВыкл.: никогда.",
 };
 
 static const char *const text_zh_hans[UI_TEXT_COUNT] = {
@@ -2215,6 +2225,11 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_UPD_CARD_TITLE] = "XCX Recomp %s 已发布",
     [UI_UPD_CARD_PRESS] = "按 %s 查看更新内容",
     [UI_UPD_CARD_IMPORTANT] = "重要修复",
+    [UI_WN_TITLE] = "%s 的新内容",
+    [UI_WN_TRY] = "试试看",
+    [UI_WN_THANKS] = "感谢制作 %s 的各位",
+    [UI_WN_ROW] = "更新后显示新内容",
+    [UI_WN_ROW_DESC] = "开：更新后首次启动游戏时，标题画面会打开一个窗口，介绍新版本的亮点、参与制作的人员以及所有更改。带有设置的亮点有“试试看”，可直接跳到该设置。每个版本只显示一次，无需联网。\n\n关：从不显示。",
 };
 
 #include "i18n/de.inc"

@@ -746,4 +746,9 @@ static const char *const text_ko[UI_TEXT_COUNT] = {
     [UI_UPD_CARD_TITLE] = "XCX Recomp %s 출시",
     [UI_UPD_CARD_PRESS] = "%s을(를) 눌러 새 소식 보기",
     [UI_UPD_CARD_IMPORTANT] = "중요한 수정",
+    [UI_WN_TITLE] = "%s의 새로운 내용",
+    [UI_WN_TRY] = "사용해 보기",
+    [UI_WN_THANKS] = "%s을(를) 만든 분들께 감사드립니다",
+    [UI_WN_ROW] = "업데이트 후 새로운 내용 보기",
+    [UI_WN_ROW_DESC] = "켜기: 업데이트 후 처음 게임을 시작하면 타이틀 화면에서 새 버전의 주요 내용, 만든 사람들, 모든 변경 사항을 보여 주는 창이 열립니다. 설정을 추가하는 항목에는 '사용해 보기'가 있어 그 설정으로 바로 이동합니다. 버전마다 한 번만 표시되며 인터넷 연결이 필요 없습니다.\n\n끄기: 표시하지 않습니다.",
 };

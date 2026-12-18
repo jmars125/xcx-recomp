@@ -5,7 +5,8 @@
 // The way in is the version at the top right of the F1 title strip: while a newer release is out it becomes a small
 // plate, "0.2.0 · 0.2.1 available" with a mint dot (amber and "important fix" for a release marked critical), and Y on a
 // pad, U on the keyboard or a click opens the update window. Under RecompLauncher it reads the full version text, then
-// "· RecompLauncher", and opens nothing (the launcher does the updating, and its rules forbid a check of ours).
+// "· RecompLauncher" (the launcher does the updating, and its rules forbid a check of ours) and opens What's new, the
+// installed version's notes, when the install has them.
 // version: the F1 menu's full version text (menu.cpp menu_version, with the build hash and the game version), which the
 // plate would otherwise hide: the window's "You have" row shows it.
 #pragma once
@@ -40,3 +41,14 @@ void upd_ui_keys(bool typing);
 bool upd_ui_window_up(void);
 void upd_ui_window(const char *version, uint32_t w, uint32_t h, float scale, bool pad);
 bool upd_ui_launcher(void);       // RecompLauncher started the game: the Game tab's row is greyed (its rules)
+
+// What's new: the installed version's highlights, contributors and changes (update_check.h upd_whats_new),
+// over F1 in the update window's frame. It opens once, at the title screen, on the first start of a version: the title
+// screen asks for F1 (upd_ui_take_open), and closing the window closes F1 again (upd_ui_take_close). Under RecompLauncher
+// the plate opens it too. A highlight that adds a setting is a button: Try it closes the window and F1 goes to that row
+// (upd_ui_take_try, the setting's key). The contributors' strip links to the Credits tab (upd_ui_take_credits).
+void upd_ui_whats_new(uint32_t w, uint32_t h, float scale, bool pad);
+bool upd_ui_take_open(void);          // F1 should open for What's new (polled while F1 is closed)
+bool upd_ui_take_close(void);         // What's new closed and had opened F1 itself: close F1 (once)
+const char *upd_ui_take_try(void);    // a setting's key once after Try it, else NULL
+bool upd_ui_take_credits(void);       // once after the contributors' Credits link: F1 shows its Credits tab

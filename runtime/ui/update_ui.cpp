@@ -12,6 +12,7 @@
 #include "ui/notes_md.h"
 
 extern "C" {
+#include "cfg.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
 #include "ui_text.h"
@@ -49,6 +50,21 @@ int g_card_frames;           // frames it was drawn in
 char g_card_version[32], g_card_name[96];
 bool g_card_critical;
 bool g_card_name_checked;    // the release title's glyphs were looked for in the font (it is dropped when any is missing)
+// What's new: the installed version's notes, once at the title screen after an update, or from the plate under
+// RecompLauncher
+bool g_wn;                   // the What's new window is up
+bool g_wn_new;               // it opens this frame: the first Try it (else the Credits link) takes the cursor, the notes start at the top
+bool g_wn_ours;              // the window opened F1 for itself: closing it closes F1 too
+bool g_wn_want_menu;         // the title screen wants F1 open for the window (menu.cpp upd_ui_take_open)
+bool g_wn_want_close;        // the window closed and F1 was opened for it (menu.cpp upd_ui_take_close)
+char g_wn_try[64];           // Try it: the setting whose row F1 goes to (menu.cpp upd_ui_take_try)
+bool g_wn_try_ok[UPD_WN_HIGHLIGHTS];   // the highlight's setting is one of this build's: it gets Try it (the release only
+                                       // checks a key's shape; a key renamed or removed since gets a card without it)
+char g_wn_text[UPD_WN_HIGHLIGHTS][640];   // each highlight's line as plain text (notes_md_plain), made when it opens
+bool g_wn_armed;             // A, Enter and Space were all up for 0.4 s since it opened: a player tapping A through the
+                             // title screen after an update never fires Try it or the Credits link by accident
+double g_wn_up_since = -1;   // ImGui time those keys have been up since (-1: one is down)
+bool g_wn_credits;           // the Credits link was chosen: F1 shows its Credits tab (menu.cpp upd_ui_take_credits)
 
 // The snapshot when a newer release is out and not skipped, else NULL. st keeps the snapshot's storage.
 // The snapshot of this frame: upd_status once per overlay frame (upd_ui_tick starts a new one), whoever asks first.
@@ -68,6 +84,33 @@ void open_window(const char *why) {
     if (g_window) return;
     g_window = g_window_new = g_notes_top = true;
     rt_log("update: window opened (%s)", why);
+}
+
+void open_whats_new(const char *why, bool ours) {
+    if (g_wn || !upd_whats_new()) return;
+    g_window = false;
+    g_wn = g_wn_new = true;
+    const UpdWhatsNew *wn = upd_whats_new();
+    for (int i = 0; i < wn->highlight_count; i++) {
+        g_wn_try_ok[i] = wn->highlight[i].setting[0] && cfg_known(wn->highlight[i].setting);
+        notes_md_plain(wn->highlight[i].text, g_wn_text[i], sizeof g_wn_text[i]);
+        if (wn->highlight[i].setting[0] && !g_wn_try_ok[i])
+            rt_log("update: what's new: %s names no setting of this build (%s): no Try it", wn->highlight[i].title,
+                   wn->highlight[i].setting);
+    }
+    g_wn_armed = false;
+    g_wn_up_since = -1;
+    g_wn_ours = ours;
+    upd_whats_new_seen();   // shown once: the record is written now, whatever the player does next
+    rt_log("update: what's new %s opened (%s)", upd_whats_new()->version, why);
+}
+
+void close_whats_new(const char *why) {
+    if (!g_wn) return;
+    g_wn = false;
+    if (g_wn_ours) g_wn_want_close = true;
+    g_wn_ours = false;
+    rt_log("update: what's new closed (%s)", why);
 }
 
 // The release's download for this system: its size for the window's New row (0 when the release has none).
@@ -135,18 +178,35 @@ void upd_ui_tick(bool menu_open) {
             upd_title_screen();
         } else {       // into the world: no card there, ever
             g_title_at_ms = 0, g_card_at_ms = 0, g_card_done = true;
+            g_wn_want_menu = false;   // What's new waits for the next title screen
         }
     }
     if (menu_open && !g_menu_was_open && g_card_at_ms) {   // F1 while the card is up: it shows what's new
         g_card_at_ms = 0;
         open_window("from the title card");
     }
-    if (!menu_open && g_menu_was_open) g_window = false;
+    if (!menu_open && g_menu_was_open) {
+        g_window = false;
+        if (g_wn) rt_log("update: what's new closed (menu closed)");
+        g_wn = g_wn_ours = false;
+        g_wn_try[0] = 0;          // a Try it chosen the frame F1 closed: dropped, never carried to the next open
+    }
+    if (menu_open && !g_menu_was_open && g_wn_want_menu) {   // F1 opened for What's new
+        g_wn_want_menu = false;
+        open_whats_new("title screen", true);
+    }
     g_menu_was_open = menu_open;
     bool card_over = g_card_drawn_ms && now - g_card_drawn_ms > (uint64_t)(kCardSecs * 1000) && g_card_frames >= kCardFrames;
     if (g_card_at_ms && card_over) g_card_at_ms = 0;
     if (!title || g_card_done || menu_open || now < g_next_look_ms) return;
     g_next_look_ms = now + 500;
+    // What's new comes first: the first start on a new version opens F1 with it (menu.cpp upd_ui_take_open); the card
+    // waits until it has been seen
+    if (upd_whats_new_due()) {
+        if (!g_wn_want_menu) rt_log("update: what's new due at the title screen");
+        g_wn_want_menu = true;
+        return;
+    }
     UpdStatus st;
     const UpdRelease *r = newest(st);
     if (r) {
@@ -259,36 +319,46 @@ bool upd_ui_see(char *out, size_t n) {
     return true;
 }
 
-void upd_ui_keys(bool typing) {
-    if (g_window) return;
-    if (!ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false) && (typing || !ImGui::IsKeyPressed(ImGuiKey_U, false))) return;
+// The plate's action: the update window while a release is out, else (RecompLauncher) the installed notes.
+static void plate_open(const char *why) {
     UpdStatus st;
-    if (newest(st)) open_window(ImGui::IsKeyPressed(ImGuiKey_U, false) ? "U" : "Y");
+    if (newest(st)) open_window(why);
+    else if (st.state == UPD_LAUNCHER) open_whats_new(why, false);
+}
+
+void upd_ui_keys(bool typing) {
+    if (g_window || g_wn) return;
+    if (!ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false) && (typing || !ImGui::IsKeyPressed(ImGuiKey_U, false))) return;
+    plate_open(ImGui::IsKeyPressed(ImGuiKey_U, false) ? "U" : "Y");
 }
 
 // The plate's texts: the installed version, then what is new; false for no plate. Under RecompLauncher the full
 // version text (menu.cpp menu_version: the build hash and the game version support asks for), then RecompLauncher.
-static bool plate_texts(const char *version, char *have, size_t hn, char *what, size_t wn, bool *live, bool *critical) {
+// opens: the plate is a button with a key cap; live: a newer release (bright text, the dot). Under RecompLauncher the
+// plate opens the installed version's notes (What's new) when the install has them: opens without live.
+static bool plate_texts(const char *version, char *have, size_t hn, char *what, size_t wn, bool *live, bool *critical,
+                        bool *opens) {
     UpdStatus st;
     const UpdRelease *r = newest(st);
-    *live = *critical = false;
+    *live = *critical = *opens = false;
     if (st.state == UPD_LAUNCHER) {
         snprintf(have, hn, "%s", version);
         snprintf(what, wn, "%s", menu_text(UI_UPD_LAUNCHER));
+        *opens = upd_whats_new() != nullptr;
         return true;
     }
     if (!r) return false;
     upd_installed(have, hn);
     *critical = st.critical != nullptr;
     snprintf(what, wn, menu_text(*critical ? UI_UPD_PLATE_IMPORTANT : UI_UPD_PLATE_AVAILABLE), r->version);
-    *live = true;
+    *live = *opens = true;
     return true;
 }
 
 bool upd_ui_plate_game(const char *version, float right, float cy, float fs, float scale, bool pad) {
     char have[128], what[128];
-    bool live, critical;
-    if (!plate_texts(version, have, sizeof have, what, sizeof what, &live, &critical)) return false;
+    bool live, critical, opens;
+    if (!plate_texts(version, have, sizeof have, what, sizeof what, &live, &critical, &opens)) return false;
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImFont *font = ImGui::GetFont();
     const char *sep = "  \xC2\xB7  ";
@@ -296,15 +366,15 @@ bool upd_ui_plate_game(const char *version, float right, float cy, float fs, flo
     const float ww = font->CalcTextSizeA(fs, FLT_MAX, 0, what).x;
     const float dot = roundf(fs * 0.2f), gap = roundf(8 * scale), padx = roundf(10 * scale);
     const char *cap = pad ? "Y" : "U";
-    const float capw = live ? look::cap_width(cap, scale, pad) : 0;
-    const float inner = hw + sw + ww + (live ? gap + dot * 2 + gap + capw : 0);
+    const float capw = opens ? look::cap_width(cap, scale, pad) : 0;
+    const float inner = hw + sw + ww + (live ? gap + dot * 2 : 0) + (opens ? gap + capw : 0);
     const float ph = fmaxf(roundf(fs * 1.55f), roundf(ImGui::GetFontSize() * 1.05f) + roundf(4 * scale));   // room for the cap
     const ImVec2 a(right - inner - padx * 2, roundf(cy - ph * 0.5f)), b(right, a.y + ph);
     bool hov = false;
-    if (live) {   // the whole plate is a click target (no nav item: Y is the pad's way)
+    if (opens) {   // the whole plate is a click target (no nav item: Y is the pad's way)
         ImVec2 keep = ImGui::GetCursorScreenPos();
         ImGui::SetCursorScreenPos(a);
-        if (ImGui::InvisibleButton("##update_plate", ImVec2(b.x - a.x, b.y - a.y))) open_window("click");
+        if (ImGui::InvisibleButton("##update_plate", ImVec2(b.x - a.x, b.y - a.y))) plate_open("click");
         hov = ImGui::IsItemHovered();
         if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         ImGui::SetCursorScreenPos(keep);
@@ -322,38 +392,39 @@ bool upd_ui_plate_game(const char *version, float right, float cy, float fs, flo
     if (live) {
         x += gap + dot;
         dl->AddCircleFilled(ImVec2(x, cy), dot, critical ? kAmber : kMint, 16);
-        x += dot + gap;
-        look::cap(dl, x, cy, cap, scale, pad);
+        x += dot;
     }
+    if (opens) look::cap(dl, x + gap, cy, cap, scale, pad);
     return true;
 }
 
 bool upd_ui_plate_classic(const char *version, bool pad) {
     char have[128], what[128];
-    bool live, critical;
-    if (!plate_texts(version, have, sizeof have, what, sizeof what, &live, &critical)) return false;
+    bool live, critical, opens;
+    if (!plate_texts(version, have, sizeof have, what, sizeof what, &live, &critical, &opens)) return false;
     char left[160], right[160];
     snprintf(left, sizeof left, "%s \xC2\xB7 ", have);
-    snprintf(right, sizeof right, live ? "%s  (%s)" : "%s", what, pad ? "Y" : "U");
+    snprintf(right, sizeof right, opens ? "%s  (%s)" : "%s", what, pad ? "Y" : "U");
     const float w = ImGui::CalcTextSize(left).x + ImGui::CalcTextSize(right).x;
     ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - w);
     ImGui::TextDisabled("%s", left);
     ImGui::SameLine(0, 0);
-    if (!live) {
+    if (!opens) {
         ImGui::TextDisabled("%s", right);
         return true;
     }
-    ImGui::TextColored(critical ? ImVec4(0.94f, 0.70f, 0.27f, 1) : ImVec4(0.38f, 0.84f, 0.59f, 1), "%s", right);
+    if (live) ImGui::TextColored(critical ? ImVec4(0.94f, 0.70f, 0.27f, 1) : ImVec4(0.38f, 0.84f, 0.59f, 1), "%s", right);
+    else ImGui::TextDisabled("%s", right);
     if (ImGui::IsItemHovered()) {
         ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) open_window("click");
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) plate_open("click");
     }
     return true;
 }
 
 // ---- the update window
 
-bool upd_ui_window_up(void) { return g_window; }
+bool upd_ui_window_up(void) { return g_window || g_wn; }
 bool upd_ui_launcher(void) { return frame_status().state == UPD_LAUNCHER; }
 
 // The notes panel: a scrolled child of the window; the mouse wheel, L / R (Page Up / Page Down) scroll it. Not a nav
@@ -415,18 +486,11 @@ static void notes_panel(const UpdStatus &st, ImVec2 size, float scale, bool game
     ImGui::PopStyleVar();
 }
 
-void upd_ui_window(const char *version, uint32_t w, uint32_t h, float scale, bool pad) {
-    if (!g_window) return;
-    UpdStatus st;
-    const UpdRelease *r = newest(st);
-    if (!r) {   // skipped elsewhere, the setting turned off, or the launcher: nothing to show
-        g_window = false;
-        return;
-    }
-    const bool game = look::on();
-    // a full-screen catcher under the window: it dims F1 and takes every click and wheel turn outside the window, so
-    // nothing behind it (tabs, rows, Continue) reacts while the window is up. It is brought to the front without taking
-    // the focus: the window below takes it every frame, and two windows taking turns would cancel each D-pad move.
+// A full-screen catcher under a window (the update window, What's new): it dims F1 and takes every click and wheel turn
+// outside the window, so nothing behind it (tabs, rows, Continue) reacts while the window is up. It is brought to the
+// front without taking the focus: the window above takes it every frame, and two windows taking turns would cancel
+// each D-pad move.
+static void catcher(uint32_t w, uint32_t h) {
     ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2((float)w, (float)h), ImGuiCond_Always);
     ImGui::Begin("##update_catch", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
@@ -437,6 +501,18 @@ void upd_ui_window(const char *version, uint32_t w, uint32_t h, float scale, boo
     ImGui::SetCursorScreenPos(ImVec2(0, 0));
     if (ImGui::InvisibleButton("##catch", ImVec2((float)w, (float)h))) rt_log("update: a click outside the window was caught");
     ImGui::End();
+}
+
+void upd_ui_window(const char *version, uint32_t w, uint32_t h, float scale, bool pad) {
+    if (!g_window) return;
+    UpdStatus st;
+    const UpdRelease *r = newest(st);
+    if (!r) {   // skipped elsewhere, the setting turned off, or the launcher: nothing to show
+        g_window = false;
+        return;
+    }
+    const bool game = look::on();
+    catcher(w, h);
     const float ww = fminf(w * 0.80f, 1240 * scale), wh = fminf(h * 0.74f, 700 * scale);
     ImGui::SetNextWindowPos(ImVec2(w * 0.5f, h * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(ww, wh), ImGuiCond_Always);
@@ -544,4 +620,356 @@ void upd_ui_window(const char *version, uint32_t w, uint32_t h, float scale, boo
         rt_log("update: window closed");
         g_window = false;
     }
+}
+
+// ---- What's new: the installed version's notes, once after an update (the title screen opens F1 for it), or from the
+// plate under RecompLauncher. Over F1 like the update window, in its frame: the highlights as cards (a card whose
+// highlight adds a setting is a button: Try it opens F1 on that row), the release's contributors on a strip of their
+// own under them, then every change by area in the notes pane. Menu text in the menu's language; the notes themselves
+// are English (Setup writes them from the changelog).
+
+
+bool upd_ui_take_open(void) {
+    bool v = g_wn_want_menu && upd_whats_new_due();
+    if (g_wn_want_menu && !v) g_wn_want_menu = false;   // turned off meanwhile
+    return v;
+}
+
+bool upd_ui_take_close(void) {
+    bool v = g_wn_want_close;
+    g_wn_want_close = false;
+    return v;
+}
+
+const char *upd_ui_take_try(void) {
+    static char key[64];
+    if (!g_wn_try[0]) return nullptr;
+    snprintf(key, sizeof key, "%s", g_wn_try);
+    g_wn_try[0] = 0;
+    return key;
+}
+
+bool upd_ui_take_credits(void) {
+    bool v = g_wn_credits;
+    g_wn_credits = false;
+    return v;
+}
+
+// The contributors' link: the window closes and F1 stays open on its Credits tab, where everyone who built the game is.
+static void to_credits(void) {
+    rt_log("update: what's new: credits");
+    g_wn_credits = true;
+    g_wn = false;
+    g_wn_ours = false;
+}
+
+static void try_it(const UpdHighlight &h) {
+    rt_log("update: what's new: try it %s", h.setting);
+    snprintf(g_wn_try, sizeof g_wn_try, "%s", h.setting);
+    g_wn = false;
+    g_wn_ours = false;   // F1 stays open on the row
+}
+
+// "A · B · C": the contributors, joined, in at most three lines of width w at font size fs; names that don't fit end
+// it as "+N" (everyone is on the Credits tab, which the strip links to), so a long list never pushes out the notes.
+static std::string people_fit(const UpdWhatsNew &wn, ImFont *f, float fs, float w) {
+    const char *sep = "  \xC2\xB7  ";
+    const float most = f->CalcTextSizeA(fs, FLT_MAX, 0, "A").y * 3.5f;
+    std::string s;
+    for (int i = 0; i < wn.people_count; i++) {
+        std::string next = s + (i ? sep : "") + wn.people[i];
+        char more[16];
+        snprintf(more, sizeof more, "%s+%d", sep, wn.people_count - i - 1);
+        std::string probe = i + 1 < wn.people_count ? next + more : next;
+        if (i && f->CalcTextSizeA(fs, FLT_MAX, w, probe.c_str()).y > most) {
+            snprintf(more, sizeof more, "%s+%d", sep, wn.people_count - i);
+            return s + more;
+        }
+        s = next;
+    }
+    return s;
+}
+
+// people_fit, made again only when the width, the font or its size changes (the notes never change after start).
+static const std::string &people_line(const UpdWhatsNew &wn, ImFont *f, float fs, float w) {
+    static std::string line;
+    static ImFont *k_font;
+    static float k_fs = -1, k_w = -1;
+    if (f != k_font || fs != k_fs || roundf(w) != k_w) line = people_fit(wn, f, fs, w), k_font = f, k_fs = fs, k_w = roundf(w);
+    return line;
+}
+
+// The notes pane of What's new: the sections, scrolled by the wheel, L / R and Page Up / Page Down.
+static void wn_notes(const UpdWhatsNew &wn, ImVec2 size, float scale, bool game) {
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(roundf(20 * scale), roundf(14 * scale)));
+    if (game) ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.04f, 0.06f, 0.10f, 0.55f));
+    // never in the D-pad order (a scrollable child is, even with NoNav): A does nothing there, and a held Down would
+    // carry the cursor off the Credits link onto it; L / R, the wheel and Page Up / Down scroll it
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    ImGui::BeginChild("##wn_notes", size, ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding,
+                      ImGuiWindowFlags_NoNav);
+    if (g_wn_new) ImGui::SetScrollY(0);
+    float step = size.y * 0.8f;
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1) || ImGui::IsKeyPressed(ImGuiKey_PageDown)) ImGui::SetScrollY(ImGui::GetScrollY() + step);
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1) || ImGui::IsKeyPressed(ImGuiKey_PageUp)) ImGui::SetScrollY(ImGui::GetScrollY() - step);
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float width = ImGui::GetContentRegionAvail().x;
+    ImU32 text = game ? look::kText : ImGui::GetColorU32(ImGuiCol_Text);
+    // laid out once per width, look, font size and menu language (the notes never change after start)
+    static NotesMd notes;
+    static float k_width = -1, k_font = -1;
+    static int k_game = -1;
+    static const char *k_lang;
+    if (roundf(width) != k_width || ImGui::GetFontSize() != k_font || (int)game != k_game || menu_lang() != k_lang) {
+        NotesMdLook nl{ImGui::GetFont(), ImGui::GetFontSize() * 0.86f, scale, text, game ? IM_COL32(255, 255, 255, 255) : text,
+                       game ? look::kLabel : IM_COL32(89, 219, 245, 255), game};
+        notes_md_layout(notes, wn.notes ? wn.notes : "", width, nl);
+        k_width = roundf(width), k_font = ImGui::GetFontSize(), k_game = game, k_lang = menu_lang();
+    }
+    notes_md_paint(dl, notes, p, dl->GetClipRectMin().y, dl->GetClipRectMax().y);
+    ImGui::Dummy(ImVec2(width, notes.height));
+    ImGui::EndChild();
+    ImGui::PopItemFlag();
+    if (game) ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+}
+
+// One highlight card in the Game look: a slate plate (the cursor's rim and fill when it has the cursor), the title in
+// white semibold, its line wrapped, and for a setting the "Try it" chip at the bottom. Returns true when chosen.
+static bool wn_card(const UpdHighlight &h, int i, ImVec2 size, float scale, ImGuiID *id_out) {
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImFont *f = ImGui::GetFont();
+    const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + size.x, a.y + size.y);
+    const bool button = g_wn_try_ok[i];
+    bool chosen = false, foc = false, hov = false;
+    if (button) {
+        ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));   // the plate shows the cursor
+        ImGui::PushID(i);
+        chosen = ImGui::InvisibleButton("##wn_card", size, ImGuiButtonFlags_EnableNav);
+        ImGui::PopID();
+        ImGui::PopStyleColor();
+        *id_out = ImGui::GetItemID();
+        hov = ImGui::IsItemHovered();
+        foc = ImGui::IsItemFocused() && ImGui::GetCurrentContext()->NavCursorVisible;
+        if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    } else {
+        ImGui::Dummy(size);
+    }
+    const float cut = roundf(10 * scale), m = roundf(16 * scale), fs = ImGui::GetFontSize();
+    look::row_plate(dl, a, b, cut, scale, foc, hov);
+    float y = a.y + roundf(14 * scale);
+    const float tw = size.x - m * 2;
+    dl->AddText(f, fs, ImVec2(a.x + m, y), look::kText, h.title, nullptr, tw);
+    dl->AddText(f, fs, ImVec2(a.x + m + fmaxf(roundf(0.5f * scale), 1.0f), y), look::kText, h.title, nullptr, tw);   // semibold
+    y += f->CalcTextSizeA(fs, FLT_MAX, tw, h.title).y + roundf(8 * scale);
+    const float bs = roundf(fs * 0.86f);
+    dl->PushClipRect(a, ImVec2(b.x, b.y - (button ? roundf(46 * scale) : roundf(8 * scale))), true);
+    dl->AddText(f, bs, ImVec2(a.x + m, y), IM_COL32(200, 212, 224, 255), g_wn_text[i], nullptr, tw);
+    dl->PopClipRect();
+    if (button) {   // the chip: label cyan, slanted, at the bottom left (as the mock-ups' "Try it ▸")
+        const char *t = menu_text(UI_WN_TRY);
+        const ImVec2 ts = f->CalcTextSizeA(bs, FLT_MAX, 0, t);
+        const float ch = roundf(bs * 1.5f), sl = roundf(8 * scale), ax = roundf(bs * 0.32f);
+        const ImVec2 ca(a.x + m, b.y - roundf(14 * scale) - ch), cb(ca.x + ts.x + sl * 2 + ax * 2 + roundf(10 * scale), ca.y + ch);
+        look::slant(dl, ca, cb, sl, foc || hov ? look::kRim : look::kLabel);
+        dl->AddText(f, bs, ImVec2(ca.x + sl, roundf(ca.y + (ch - ts.y) * 0.5f)), look::kCapText, t);
+        const float tx = ca.x + sl + ts.x + roundf(6 * scale), cy = (ca.y + cb.y) * 0.5f;
+        dl->AddTriangleFilled(ImVec2(tx, cy - ax), ImVec2(tx, cy + ax), ImVec2(tx + ax, cy), look::kCapText);
+    }
+    return chosen;
+}
+
+void upd_ui_whats_new(uint32_t w, uint32_t h, float scale, bool pad) {
+    const UpdWhatsNew *wnp = upd_whats_new();
+    if (!g_wn || !wnp) {
+        g_wn = false;
+        return;
+    }
+    const UpdWhatsNew &wn = *wnp;
+    const bool game = look::on();
+    catcher(w, h);
+    const float ww = fminf(w * 0.80f, 1240 * scale), wh = fminf(h * 0.80f, 760 * scale);
+    ImGui::SetNextWindowPos(ImVec2(w * 0.5f, h * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(ww, wh), ImGuiCond_Always);
+    ImGui::SetNextWindowFocus();
+    ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, game ? ImVec4(0, 0, 0, 0) : ImVec4(bg.x, bg.y, bg.z, 1));
+    ImGui::Begin("##whats_new", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+    ImGui::PopStyleColor();
+    const ImGuiStyle &gs = ImGui::GetStyle();
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImFont *f = ImGui::GetFont();
+    const ImVec2 a = ImGui::GetWindowPos(), b(a.x + ww, a.y + wh);
+    char title[96];
+    snprintf(title, sizeof title, menu_text(UI_WN_TITLE), wn.version);
+    const float fs = ImGui::GetFontSize(), pad_x = roundf(28 * scale);
+    char thanks[160];
+    snprintf(thanks, sizeof thanks, menu_text(UI_WN_THANKS), wn.version);
+    int first_try = -1;
+    for (int i = 0; i < wn.highlight_count && first_try < 0; i++)
+        if (g_wn_try_ok[i]) first_try = i;
+    int chosen = -1;
+    bool close = false, credits = false;
+    ImGuiID first_id = 0;   // the first Try it, else the Credits link: it holds the cursor (see below)
+    ImGuiID credits_id = 0;
+    bool credits_focused = false;   // the cursor is on the Credits link: the footer's A names it
+
+    if (game) {
+        look::plate(dl, a, b, roundf(18 * scale), (look::kBody & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 255));
+        const float th = roundf(40 * scale), slant = roundf(26 * scale);
+        const ImVec2 ts = ImGui::CalcTextSize(title);
+        look::title_tab(dl, a, ImVec2(a.x + roundf(26 * scale) + ts.x + roundf(46 * scale), a.y + th), slant, look::kTitleTab);
+        dl->AddText(ImVec2(a.x + roundf(26 * scale), roundf(a.y + (th - ts.y) * 0.5f)), look::kText, title);
+        dl->AddLine(ImVec2(a.x, a.y + th - 0.5f), ImVec2(b.x, a.y + th - 0.5f), look::kRule, 1.0f);
+        float y = th + roundf(22 * scale);
+        const float inner = ww - pad_x * 2, foot = ImGui::GetFrameHeight() + roundf(24 * scale);
+        // the highlights, three to a row; a card is as tall as its row's longest text needs
+        const int per_row = 3;
+        const float gap = roundf(18 * scale), cw = (inner - gap * (per_row - 1)) / per_row;
+        const float tw = cw - roundf(32 * scale), bs = roundf(fs * 0.86f);
+        for (int r0 = 0; r0 < wn.highlight_count; r0 += per_row) {
+            float chh = 0;
+            bool any_try = false;
+            for (int i = r0; i < wn.highlight_count && i < r0 + per_row; i++) {
+                const UpdHighlight &hl = wn.highlight[i];
+                float hh = f->CalcTextSizeA(fs, FLT_MAX, tw, hl.title).y + roundf(8 * scale) +
+                           f->CalcTextSizeA(bs, FLT_MAX, tw, g_wn_text[i]).y;
+                chh = fmaxf(chh, hh);
+                any_try |= g_wn_try_ok[i];
+            }
+            chh = fminf(chh, roundf(fs * 7.5f)) + roundf(28 * scale) + (any_try ? roundf(46 * scale) : 0);
+            for (int i = r0; i < wn.highlight_count && i < r0 + per_row; i++) {
+                ImGui::SetCursorPos(ImVec2(pad_x + (i - r0) * (cw + gap), y));
+                ImGuiID id = 0;
+                if (wn_card(wn.highlight[i], i, ImVec2(cw, chh), scale, &id)) chosen = i;
+                if (i == first_try) first_id = id;
+            }
+            y += chh + gap;
+        }
+        // the contributors: their own strip, names in white on the release's thanks line
+        if (wn.people_count) {
+            const float m = roundf(16 * scale), lw = inner - m * 2;
+            const std::string &people = people_line(wn, f, fs, lw);
+            const float nh = f->CalcTextSizeA(fs, FLT_MAX, lw, people.c_str()).y;
+            const float sh = roundf(12 * scale) + roundf(bs * 1.3f) + nh + roundf(12 * scale);
+            const ImVec2 pa(a.x + pad_x, a.y + y), pb(pa.x + inner, pa.y + sh);
+            // the whole strip is the link to the Credits tab (its chip at the top right, as a card's Try it)
+            ImGui::SetCursorPos(ImVec2(pad_x, y));
+            ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
+            credits = ImGui::InvisibleButton("##wn_credits", ImVec2(inner, sh), ImGuiButtonFlags_EnableNav);
+            ImGui::PopStyleColor();
+            credits_id = ImGui::GetItemID();
+            const bool hov = ImGui::IsItemHovered(), foc = ImGui::IsItemFocused() && ImGui::GetCurrentContext()->NavCursorVisible;
+            credits_focused = foc;
+            if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            look::row_plate(dl, pa, pb, roundf(10 * scale), scale, foc, hov);
+            dl->AddRectFilled(ImVec2(pa.x, pa.y + roundf(10 * scale)), ImVec2(pa.x + roundf(4 * scale), pb.y - roundf(10 * scale)), look::kPill);
+            {
+                const char *t = menu_text(UI_MENU_TAB_CREDITS);
+                const ImVec2 ts = f->CalcTextSizeA(bs, FLT_MAX, 0, t);
+                const float ch = roundf(bs * 1.5f), sl = roundf(8 * scale), ax = roundf(bs * 0.32f);
+                const ImVec2 cb(pb.x - m, pa.y + roundf(10 * scale) + ch), ca(cb.x - ts.x - sl * 2 - ax * 2 - roundf(10 * scale), cb.y - ch);
+                look::slant(dl, ca, cb, sl, foc || hov ? look::kRim : look::kLabel);
+                dl->AddText(f, bs, ImVec2(ca.x + sl, roundf(ca.y + (ch - ts.y) * 0.5f)), look::kCapText, t);
+                const float tx = ca.x + sl + ts.x + roundf(6 * scale), cy = (ca.y + cb.y) * 0.5f;
+                dl->AddTriangleFilled(ImVec2(tx, cy - ax), ImVec2(tx, cy + ax), ImVec2(tx + ax, cy), look::kCapText);
+            }
+            float ty = pa.y + roundf(12 * scale);
+            dl->AddText(f, bs, ImVec2(pa.x + m, ty), look::kLabel, thanks);
+            ty += roundf(bs * 1.3f);
+            dl->AddText(f, fs, ImVec2(pa.x + m, ty), look::kText, people.c_str(), nullptr, lw);
+            y += sh + gap;
+        }
+        // every change, by area
+        if (wn.notes) {
+            const float nh = wh - y - foot - roundf(8 * scale);
+            if (nh > fs * 3) {
+                ImGui::SetCursorPos(ImVec2(pad_x, y));
+                wn_notes(wn, ImVec2(inner, nh), scale, true);
+            }
+        }
+        // the footer's hints, right-aligned: A and what it does where the cursor is (Try it on a card, Credits on the
+        // contributors' strip), L / R Scroll, B Close
+        const UiTextId a_word = first_try >= 0 && !credits_focused ? UI_WN_TRY : UI_MENU_TAB_CREDITS;
+        const bool a_hint = first_try >= 0 || wn.people_count;
+        const char *k_a = pad ? "A" : "Enter", *k_l = pad ? "L" : "PgUp", *k_r = pad ? "R" : "PgDn", *k_b = pad ? "B" : "Esc";
+        float hw = 0, g6 = roundf(6 * scale), g22 = roundf(22 * scale);
+        if (a_hint) hw += look::cap_width(k_a, scale, pad) + g6 + ImGui::CalcTextSize(menu_text(a_word)).x + g22;
+        if (wn.notes)
+            hw += look::cap_width(k_l, scale, false) + g6 + look::cap_width(k_r, scale, false) + g6 +
+                  ImGui::CalcTextSize(menu_text(UI_UPD_HINT_SCROLL)).x + g22;
+        hw += look::cap_width(k_b, scale, pad) + g6 + ImGui::CalcTextSize(menu_text(UI_UPD_HINT_CLOSE)).x;
+        float x = b.x - pad_x - hw, cy = b.y - foot * 0.5f - roundf(4 * scale);
+        if (a_hint) hint(dl, x, cy, k_a, pad, a_word, scale);
+        if (wn.notes) {
+            x += look::cap(dl, x, cy, k_l, scale, false) + g6;
+            hint(dl, x, cy, k_r, false, UI_UPD_HINT_SCROLL, scale);
+        }
+        hint(dl, x, cy, k_b, pad, UI_UPD_HINT_CLOSE, scale);
+    } else {   // Classic: the same parts in plain ImGui, a Close button at the bottom
+        ImGui::TextColored(ImVec4(0.35f, 0.86f, 0.96f, 1), "%s", title);
+        ImGui::Separator();
+        const float bottom = ImGui::GetFrameHeight() + gs.ItemSpacing.y * 2 + gs.WindowPadding.y;
+        for (int i = 0; i < wn.highlight_count; i++) {
+            const UpdHighlight &hl = wn.highlight[i];
+            ImGui::PushID(i);
+            ImGui::Bullet();
+            ImGui::SameLine();
+            ImGui::TextUnformatted(hl.title);
+            if (g_wn_try_ok[i]) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton(menu_text(UI_WN_TRY))) chosen = i;
+                if (i == first_try) first_id = ImGui::GetItemID();
+            }
+            ImGui::Indent();
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("%s", g_wn_text[i]);
+            ImGui::PopStyleColor();
+            ImGui::Unindent();
+            ImGui::PopID();
+        }
+        if (wn.people_count) {
+            ImGui::Spacing();
+            ImGui::TextColored(ImVec4(0.35f, 0.86f, 0.96f, 1), "%s", thanks);
+            ImGui::SameLine();
+            credits = ImGui::SmallButton(menu_text(UI_MENU_TAB_CREDITS));
+            credits_id = ImGui::GetItemID();
+            const std::string &people = people_line(wn, ImGui::GetFont(), ImGui::GetFontSize(), ImGui::GetContentRegionAvail().x);
+            ImGui::TextWrapped("%s", people.c_str());
+        }
+        ImGui::Spacing();
+        if (wn.notes) {
+            float nh = ImGui::GetContentRegionAvail().y - bottom;
+            if (nh > fs * 3) wn_notes(wn, ImVec2(ImGui::GetContentRegionAvail().x, nh), scale, false);
+        }
+        ImGui::SetCursorPosY(wh - ImGui::GetFrameHeight() - gs.WindowPadding.y);
+        close = ImGui::Button(menu_text(UI_UPD_HINT_CLOSE), ImVec2(roundf(200 * scale), 0));
+    }
+    // The cursor stays in this window: at the opening, and whenever it is not on one of its items (F1 behind puts the
+    // cursor on its first row when the title screen opens it, a frame after the window comes up; an A there would press
+    // F1's Continue). With no Try it, the Credits link takes it; with neither (no contributors), nothing here takes A.
+    ImGuiContext *g = ImGui::GetCurrentContext();
+    if (!first_id) first_id = credits_id;
+    if (first_id && (g_wn_new || g->NavWindow != ImGui::GetCurrentWindow() || !g->NavId)) {
+        ImGui::SetFocusID(first_id, ImGui::GetCurrentWindow());
+        // shown at once, whatever was used last: at the title screen nothing has been pressed yet, and with the cursor
+        // hidden ImGui spends the first A on showing it, so Try it would take two presses
+        if (g_wn_new) g->NavCursorVisible = true;
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) close = true;
+    g_wn_new = false;
+    if (!g_wn_armed) {
+        const bool down = ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown) || ImGui::IsKeyDown(ImGuiKey_Enter) ||
+                          ImGui::IsKeyDown(ImGuiKey_Space) || ImGui::IsKeyDown(ImGuiKey_KeypadEnter);
+        if (down) g_wn_up_since = -1;
+        else if (g_wn_up_since < 0) g_wn_up_since = ImGui::GetTime();
+        else if (ImGui::GetTime() - g_wn_up_since >= 0.4) g_wn_armed = true;
+        if (!g_wn_armed) chosen = -1, credits = false;   // a press of the burst that was going on when it opened
+    }
+    ImGui::End();
+    if (chosen >= 0) try_it(wn.highlight[chosen]);
+    else if (credits) to_credits();
+    else if (close) close_whats_new("closed");
 }

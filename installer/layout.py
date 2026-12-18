@@ -12,6 +12,7 @@ Release (docs/installer.md "Release layout"), root = the unpacked folder:
     bin/                    xcx_xlate.exe (+ xcx_xlate.id), hactool.exe, ninja.exe, SDL3.dll, libopus-0.dll
     xcx.ini.example
     VERSION                 the release version, one line
+    release-notes.json      the "What's new" data (installer/whats_new.py), only in a package built from the release tag
     temp/                   the default temp folder (created)
 
 Linux release (the AppImage's folder, docs/installer.md "Linux release"): python/bin/python3 (python-build-standalone,
