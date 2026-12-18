@@ -49,6 +49,14 @@ static uint64_t now_ns(void) { return plat_now_ns(); }
 
 static void exec_packet(uint32_t op, void *p);
 
+// rec_drain can hand the command buffer to another thread as soon as it sees tail advance. A driver can
+// write commands through write-combined memory, which a release store alone does not order on x86.
+// Order those writes at both points where the recorder reports progress (TotK Recomp runtime/vk_rec.c publish_tail).
+static void recorded_to(uint64_t t) {
+    _mm_sfence();
+    __atomic_store_n(&tail, t, __ATOMIC_RELEASE);
+}
+
 static void rec_main(void *arg) {
     (void)arg;
     plat_thread_priority(rec_prio);
@@ -71,9 +79,9 @@ static void rec_main(void *arg) {
             uint32_t op = (uint32_t)(w & 0xffff), n = (uint32_t)(w >> 32);
             if (op != R_PAD) exec_packet(op, &ring[t % RING_WORDS + 1]);
             t += n;
-            if ((k & 63) == 63) __atomic_store_n(&tail, t, __ATOMIC_RELEASE);
+            if ((k & 63) == 63) recorded_to(t);
         }
-        __atomic_store_n(&tail, t, __ATOMIC_RELEASE);
+        recorded_to(t);
     }
     return;
 }
