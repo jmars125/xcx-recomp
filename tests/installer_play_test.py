@@ -213,10 +213,12 @@ class StartTest(unittest.TestCase):
             self.assertEqual(play.run(Path(self.tmp.name) / 'none'), 127)
 
     def test_setup_environment_stays_out(self):
-        with mock.patch.dict(os.environ, {'TCL_LIBRARY': 'x', 'APPDIR': 'y', 'XCX_KEEP': '1'}):
+        with mock.patch.dict(os.environ, {'TCL_LIBRARY': 'x', 'APPDIR': 'y', 'PYTHONNOUSERSITE': '1',
+                                          'XCX_KEEP': '1'}):
             env = play.game_env()
         self.assertNotIn('TCL_LIBRARY', env)
         self.assertNotIn('APPDIR', env)
+        self.assertNotIn('PYTHONNOUSERSITE', env)
         self.assertEqual(env['XCX_KEEP'], '1')
 
     def test_cli_play_on_a_finished_folder_starts_at_once(self):

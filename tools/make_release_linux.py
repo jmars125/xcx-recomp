@@ -541,6 +541,8 @@ APPRUN = '''#!/bin/sh
 # read-only mount (no bytecode written there). Its arguments go to the window: --play starts the game when this
 # release built it (installer/play.py), and what the window does not know goes on to the game.
 HERE="$(dirname "$(readlink -f "$0")")"
+# A user-installed package named installer would precede the bundled one on Python's search path.
+export PYTHONNOUSERSITE=1
 export PYTHONDONTWRITEBYTECODE=1
 export TCL_LIBRARY="$HERE/python/lib/tcl9.0"
 export TK_LIBRARY="$HERE/python/lib/tk9.0"
@@ -670,7 +672,7 @@ def check_bundle(out):
 
 FAKE_GAME = '''#!/bin/sh
 printf '%s\\n' "$@" > args.txt
-[ -z "$TCL_LIBRARY$APPDIR" ] || exit 9
+[ -z "$TCL_LIBRARY$APPDIR$PYTHONNOUSERSITE" ] || exit 9
 exit 7
 '''
 
@@ -687,7 +689,14 @@ def check_play(out, entry):
     (dest / 'xcx').write_text(FAKE_GAME)
     (dest / 'xcx').chmod(0o755)
     game = ['--fullscreen', '--set', 'FPS_LIMIT=30', '--', '--profile', 'my saves']
-    r = subprocess.run([str(out / entry), '--play', '--dest', str(dest), *game], cwd='/', capture_output=True,
+    # A conflicting installer package in the user site must not hide installer.gui in either entry.
+    user = dest / 'user'
+    version = next((out / 'python/lib').glob('python3.*/site-packages')).parent.name
+    shadow = user / 'lib' / version / 'site-packages/installer'
+    shadow.mkdir(parents=True)
+    (shadow / '__init__.py').touch()
+    env = dict(os.environ, PYTHONUSERBASE=str(user), PYTHONNOUSERSITE='')
+    r = subprocess.run([str(out / entry), '--play', '--dest', str(dest), *game], cwd='/', capture_output=True, env=env,
                        text=True, timeout=120)
     got = (dest / 'args.txt').read_text().splitlines() if (dest / 'args.txt').is_file() else None
     want = ['--fullscreen', '--set', 'FPS_LIMIT=30', '--profile', 'my saves']
