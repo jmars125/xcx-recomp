@@ -485,17 +485,26 @@ static int test_draw(const GfxBackend *b, uint8_t *guest, int *n_drawn, int *n_t
     // {3, 1, 0, 0, 0} draws the same triangle (texel-equal to the direct draw); count 0 draws nothing.
     uint32_t *ix = (uint32_t *)(pool.mem + 0xA0000), *args = (uint32_t *)(pool.mem + 0xA0100);
     ix[0] = 0, ix[1] = 1, ix[2] = 2;
-    for (int pass = 0; pass < 2; pass++) {
-        const uint32_t want[5] = {pass ? 0u : 3u, 1, 0, 0, 0};
+    // Repeat the nonzero draw with a fresh destination. The copy writes the imported buffer before
+    // the draw binds it for the first time. A mirror seeded before the copy would still contain zeros.
+    pool_t fresh = {.magic = NVN_POOL_MAGIC, .flags = 0x22, .mem = guest + 0xD00000, .size = 0x100000,
+                    .game_mem = guest + 0xD00000};
+    CHECK(b->pool_init(&fresh), "pool_init for the first-use indirect arguments");
+    for (int pass = 0; pass < 4; pass++) {
+        // Once the copy's fence has signalled, the same pool must still be eligible for a mirror.
+        if (pass == 3 && vk_mirror_on)
+            CHECK(vk_mem_mirror_probe((uint64_t)(uintptr_t)fresh.mem), "no mirror after the imported write completed");
+        const uint32_t want[5] = {pass == 1 ? 0u : 3u, 1, 0, 0, 0};
         memcpy(args, want, sizeof want);
-        memset(pool.mem + 0xA0200, 0, 20);
+        uint8_t *dst = pass >= 2 ? fresh.mem : pool.mem + 0xA0200;
+        memset(dst, 0, sizeof want);
         uint8_t *q = draw_prefix(stream, hit, &pool, &color);
-        const p_copy_b2b cp = {(uint64_t)(uintptr_t)args, (uint64_t)(uintptr_t)(pool.mem + 0xA0200), 20};
+        const p_copy_b2b cp = {(uint64_t)(uintptr_t)args, (uint64_t)(uintptr_t)dst, 20};
         q = put(q, OP_COPY_B2B, &cp, sizeof cp);
         const p_barrier bar = {0, 0};
         q = put(q, OP_BARRIER, &bar, sizeof bar);
         const p_draw_idx_ind di = {NVN_DRAW_PRIMITIVE_TRIANGLES, NVN_INDEX_TYPE_UNSIGNED_INT, (uint64_t)(uintptr_t)ix,
-                                   (uint64_t)(uintptr_t)(pool.mem + 0xA0200)};
+                                   (uint64_t)(uintptr_t)dst};
         q = put(q, OP_DRAW_IDX_IND, &di, sizeof di);
         q = put(q, OP_END, NULL, 0);
         uint64_t handle = (uint64_t)(uintptr_t)stream;
@@ -505,11 +514,12 @@ static int test_draw(const GfxBackend *b, uint8_t *guest, int *n_drawn, int *n_t
         const NVNcopyRegion r = {0, 0, 0, TEX_W, TEX_H, 1};
         b->read_texels(&color, NULL, &r, (uint8_t *)pxi, TEX_W * 4, TEX_W * TEX_H * 4);
         int ne = 0;
-        for (int k = 0; k < TEX_W * TEX_H; k++) ne += pxi[k] != (pass ? clear_v : px[k]);
-        CHECK(!ne, "indirect draw with count %u: %d of %d texels differ from the %s", want[0], ne, TEX_W * TEX_H,
-              pass ? "cleared target" : "direct draw");
+        for (int k = 0; k < TEX_W * TEX_H; k++) ne += pxi[k] != (pass == 1 ? clear_v : px[k]);
+        CHECK(!ne, "indirect draw pass %d with count %u: %d of %d texels differ from the %s",
+              pass, want[0], ne, TEX_W * TEX_H, pass == 1 ? "cleared target" : "direct draw");
         ind_draw_texels += TEX_W * TEX_H;
     }
+    b->pool_fini(&fresh);
 
     // Compute: a few census compute shaders, one dispatch each, resources unbound (zero buffers and stand-in images).
     int dispatched = 0;

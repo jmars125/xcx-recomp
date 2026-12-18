@@ -204,10 +204,10 @@ void vk_mem_dirty_submit(void);                   // vk_sync_submit, under its l
 // device class is discrete and XCX_MEMORY is unset or auto; set at device selection. The replay (submitting thread
 // under vk_sync_submit's lock) calls:
 // - VK_MEM_USE at a vertex, index, uniform, storage or indirect binding of a span vk_mem_resolve returned: the pool's
-//   mirror is created on first use and sp.buffer becomes it (same offsets); a pool that stays imported keeps its buffer.
+//   mirror is created on first use without outstanding imported writes and sp.buffer becomes it (same offsets).
 // - VK_MEM_PICK where a copy, fill or update reads or writes a span: the mirror if the pool has one, never a new one.
 // - vk_mem_gpu_wrote after recording a GPU write of [sp.offset, sp.offset + size) into sp.buffer: a mirror's bytes go
-//   back to guest memory at the end of the submission. No-op for imported buffers.
+//   back to guest memory at the end of the submission. An imported write defers mirror creation until its fence.
 // - vk_mem_mirror_begin at the start of a submission's recording, vk_mem_mirror_end (records the write-backs; returns
 //   the commands recorded) after its last barrier.
 // vk_sync.c records the copies the mirrors' first accesses queued (vk_mem_mirror_pending) into a prologue command

@@ -55,7 +55,8 @@ typedef struct PoolRec {
     uint8_t bufbound;                  // ever bound as a vertex, index, uniform, storage or indirect buffer
     uint8_t untracked;                 // the last dirty scan found no write watch over it
     // VRAM mirror (POOL_IMPORT, "VRAM mirror" below). mstate and mbuf change on the replay thread only.
-    uint8_t mstate;                    // MS_NONE until the first buffer use, then MS_ON or MS_REFUSED
+    uint64_t import_write;             // last fence writing the imported buffer before mirror creation
+    uint8_t mstate;                    // MS_NONE until the first safe binding, then MS_ON or MS_REFUSED
     uint8_t mhost;                     // MS_ON: the mirror is in host memory (it did not fit the VRAM budget)
     VkBuffer mbuf;                     // MS_ON: copy of [import_lo, import_hi), same offsets as buf
     VmaAllocation malloc_;
@@ -1228,7 +1229,7 @@ static void dirty_frame(uint64_t frame) {
 // An imported pool keeps vertices, indices, constants
 // and storage buffers in system memory, so a discrete GPU reads them over PCIe on every draw (GTX 1050 Ti and RTX
 // 3090 Ti: about 110 ms of GPU time per frame in the field). In mirror mode (device class discrete, XCX_MEMORY) an
-// imported pool gets a device-local buffer over its imported range the first time the replay uses it as a vertex,
+// imported pool gets a device-local buffer over its imported range on the first safe binding as a vertex,
 // index, uniform, storage or indirect buffer (vk_mem_use). From then on those bindings, and the buffer copies, fills
 // and uniform updates that touch the pool (vk_mem_pick), use the mirror at the same offsets. Guest memory stays what
 // the CPU reads and writes; textures and every host path that reads or writes pool bytes keep using it.
@@ -1863,7 +1864,13 @@ static void coverage_log(uint64_t frame) {
 
 void vk_mem_use(VkMemSpan *sp, uint64_t bytes, int remainder) {
     PoolRec *r = sp->pool;
-    if (r->mstate == MS_NONE) mirror_create(r);
+    if (r->mstate == MS_NONE) {
+        // A transfer can write the imported buffer before its first binding. The prologue runs before
+        // that transfer, and a CPU snapshot can also miss a write from a previous submission still in
+        // flight. Keep using the import until the write completes, without waiting on the replay thread.
+        if (r->import_write && r->import_write > vk_sync_fence_done()) return;
+        mirror_create(r);
+    }
     if (r->mstate != MS_ON) return;
     if (r->acc_sub != msub) mirror_sync(r);
     if (r->coverage) mirror_coverage_mark(r->coverage, r->import_hi - r->import_lo, sp->offset, bytes, remainder);
@@ -1892,7 +1899,13 @@ int vk_mem_mirror_probe(uint64_t addr) {
 
 void vk_mem_gpu_wrote(const VkMemSpan *sp, uint64_t size) {
     PoolRec *r = sp->pool;
-    if (!r || r->mstate != MS_ON || sp->buffer != r->mbuf || !size) return;
+    if (!vk_mirror_on || !r || !size) return;
+    if (r->mstate == MS_NONE && sp->buffer == r->buf) {
+        // vk_sync_submit publishes the next value only after recording all parts of this submission.
+        r->import_write = vk_sync_issued() + 1;
+        return;
+    }
+    if (r->mstate != MS_ON || sp->buffer != r->mbuf) return;
     range_add(&wbl, &nwbl, &cwbl, r, sp->offset, size);
 }
 
