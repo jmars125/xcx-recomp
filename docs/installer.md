@@ -299,6 +299,70 @@ Setup's look (`installer/theme.py`) takes the colors of the F1 menu (`runtime/ui
 
 A canceled or failed setup resumes from the last finished step (`xcx-install.json`).
 
+## Updating from the game
+
+The game can update itself (issue #627): it downloads the newer release, unpacks it into
+`<game>/update/setup-<version>/` and, after it quits, runs that release's CLI on its own folder (`installer/update.py`).
+The player's game files are not needed while the new release expects the same ones (the extraction's key is
+unchanged); when it does need them, the helper stops in the check, before any step changes the folder, and the player
+runs Setup by hand. RecompLauncher updates its games itself, so under it (`RECOMPLAUNCHER` set) every one of these
+options refuses, with exit code 2, and writes nothing.
+
+```
+python -m installer --apply-update --dest GAME [--wait-pid PID] [--relaunch] [--progress-lines]
+python -m installer --stage DIR --dest GAME [--progress-lines]
+python -m installer --apply-staged DIR --dest GAME [--wait-pid PID] [--relaunch]
+python -m installer --rollback --dest GAME [--wait-pid PID] [--relaunch]
+```
+
+- `--apply-update`, `--apply-staged` and `--rollback` first wait for the game: for `--wait-pid` to end (up to ten
+  minutes), then for the folder's exe to be released (up to a minute more). Every check comes after that wait, so even a
+  quick refusal never relaunches the game while the old one is still closing. Then they copy `profile/` to
+  `update/save-backups/<old version>-<UTC stamp>/`, keeping the newest three; a rerun of the same release on a profile
+  with the same contents makes no new one.
+- `--apply-update`: the update in place. Runs the steps as an update with the options the folder's last run used (DLSS,
+  FSR 4, the shader choice; the language from `xcx.ini`). Once it succeeds, a build kept by an earlier
+  `--apply-staged` is dropped, and so is `update/staged` when it was staged for this folder: both were made from the
+  build it replaced.
+- `--stage DIR`: builds the release into `DIR` while the game may still run, at the lowest scheduling priority. `DIR`
+  is on the install disk, outside the install's inputs and the helper's own folders; `GAME/update/staged` is the usual
+  place. It links to the install's `romfs/`, `exefs/`, `aoc/`, `mods/` and `profile/` (junctions on Windows, symlinks
+  elsewhere) instead of copying them; the build bakes their real paths into the exe. It starts from copies of
+  `xcx-install.json`, `xcx.ini` and the downloaded DLSS and FidelityFX libraries, so nothing is fetched again, and
+  prepares the shaders as "background" (the game translates them at its next start; the player's own choice is kept in
+  `xcx-stage.json` and goes back into the record at the swap). Nothing outside `GAME/update/` changes (an empty
+  `profile/` is made when there is none, for its path). A disk without folder links (FAT32, exFAT) is refused before
+  anything is made (`update.stage_no_links`); `--apply-update` still works there. A staging run that stopped resumes
+  where it stopped, and one whose preparation was cut short starts over. `xcx-stage.json` in `DIR` names the install,
+  the release it was staged from and, once the build finished, the release it holds.
+- `--apply-staged DIR`: swaps the staged build in by renames, a matter of seconds. Each top-level entry the staged
+  build made (`xcx.exe`, its DLLs, `romfs-index.bin`, the translator, the shader seed, `licenses/`, `build-cache/`,
+  `xcx-install.json` last, ...) replaces `GAME`'s; the replaced ones go to `update/previous/`, whose `manifest.json`
+  lists the names. `xcx.ini`, the inputs and everything the player made stay; `xcx.ini`'s language is the one it holds
+  at the swap. Refused when the staging did not finish, was staged from another build than the one in place, or read
+  other game files than the install holds now (the extraction's or add-on content's key differs).
+- `--rollback`: swaps `update/previous/` back in the same way; the build it replaces becomes `update/previous/`, so a
+  second rollback undoes the first. One build back only, and refused when that build was made for other game files
+  (`update.previous_stale`), or was not kept by the swap that brought in the build now in place.
+- A swap writes each rename to `update/swap.json` before it makes it. A rename that fails, or a cancel, puts back the
+  ones done before it at once (every one is tried). A swap cut short by a crash or power loss is undone by the next run
+  of an action that waits for the game, or finished when only storing `previous/` was left; `--stage` refuses until
+  then (`update.swap_pending`). When the install's record changed since (the swap got as far as the new record, or
+  Setup rebuilt the folder by hand), the journal is dropped instead, since the folder holds a whole build.
+- Each run writes `GAME/update/result.json`: `ok`, `action`, `from` and `to` (releases), `error` (a message id of
+  `installer/text/en.json`, empty on success), `params` (the message's parameters, when it has any), `intact` (the
+  build that was there is still in place), `exit`, `finished`. Builds also write the launcher's progress lines
+  (`--progress-lines`' format) to `GAME/update/progress.txt`; stdout carries the usual events. `--relaunch` starts the
+  game, detached, after a success and after a failure that left the old build intact, never after a refusal or a
+  cancel that came while it waited for the game.
+- One helper runs per install at a time: `update/helper.lock` is locked by the operating system for the helper's life
+  (the lock goes with the process, also when it is killed), and a second helper exits 2 without writing a result. On
+  a file system without such locks the helper runs unlocked, with a warning.
+  `--stage` takes neither `--wait-pid` nor `--relaunch`; under `--play` both still go to the game. None of the four
+  takes `--lang`, `--prepare-shaders` or `--dlss-file`: an update keeps the folder's own choices.
+- Exit codes: 0 done, 2 refused (RecompLauncher, the game still running, another helper running, a swap to undo
+  first), 3 needs the game files (run Setup by hand), 4 failed (see `intact`), 5 canceled.
+
 ## Command line
 
 `installer/` (stdlib only; `installer/layout.py` maps the release folder and, in a repository, the dev toolchain):
@@ -332,8 +396,8 @@ python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR
 - stdout: one JSON event per line, types `start`, `plan`, `step` (started, done, skipped), `progress` (step, phase,
   done/total/unit), `space` (bytes needed and free on the install disk and the temp disk), `warning`, `error`, `end` (`installer/events.py`). Messages are ids with parameters;
   `installer/text/en.json` holds their English text. The human-readable log goes to `<temp>/logs/`.
-- Exit codes: 0 done, 1 failed, 2 bad command line, 3 canceled. The window cancels with Ctrl+Break to the
-  installer's process group.
+- Exit codes: 0 done, 1 failed, 2 bad command line, 3 canceled (the update options have their own, "Updating from
+  the game"). The window cancels with Ctrl+Break to the installer's process group.
 - Each step records a key over its inputs (runner.py). A step with the recorded key and intact output is skipped, so
   resume and update are one rule; output kept from another release is re-hashed first.
 - Peak space on the install disk is about 36 GiB, not 22: the extraction copies both Program NCAs (16.3 GiB) next to
@@ -354,6 +418,8 @@ python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR
   a fake game started from the window's and the CLI's `--play`.
 - `tests/installer_test.py`: bookkeeping with fake steps. `tests/installer_e2e.py`: a dev-mode run with the files of
   `config.local.toml`.
+- `tests/installer_update_test.py`: updating from the game ("Updating from the game"), every option with fake steps,
+  and the swap's failure paths.
 
 ## Release layout
 
