@@ -263,6 +263,59 @@ well: the shadow copies are chosen for the measured cost above, not for a missin
 The Deck's GPU (Van Gogh) has no native ASTC, so its textures go through the compute decoder (`runtime/vk_astc.c`,
 `XCX_ASTC`) as on desktop AMD GPUs without it; frame times measured there include it.
 
+### FSR 3.1 library for Linux
+
+AMD ships FSR 3.1 for Vulkan only inside its Windows DLL. `tools/fsr3lib/build.py` builds a Linux library with the same
+five `ffx*` functions, `libffx_fsr3_vk.so`, from the FidelityFX SDK's open source. It copies the FFX API front end, the
+Vulkan backend and the FSR 3.1 provider out of an SDK checkout, compiles every shader permutation to SPIR-V, writes the
+permutation headers AMD's closed shader tool would, and links the library with the C++ runtime inside.
+
+The SDK is tag v2.4.0 (commit `7539ae8b6568ad29ed78a753404351daf3b5cca7`), as a clone or as GitHub's zip of the tag.
+`build.py` hashes the files it takes and stops if they are not that version's.
+
+```sh
+git clone --depth 1 --branch v2.4.0 https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK build/FidelityFX-SDK
+.venv/bin/python tools/fsr3lib/build.py --sdk build/FidelityFX-SDK --out build/fsr3lib
+clang -std=c2x -O1 tests/fsr3_lib_check.c -o build/fsr3lib/fsr3_lib_check -lvulkan -ldl -lm
+build/fsr3lib/fsr3_lib_check build/fsr3lib/libffx_fsr3_vk.so
+```
+
+The shaders need `glslangValidator` (`glslang`; `glslang-tools` on Debian and Ubuntu), 8.13.3743 or newer for
+`--target-env vulkan1.2`; tested with 16.6.0. `spirv-val` (`spirv-tools`), when present, checks every module.
+`BUILD-INFO.txt` beside the library records the SDK commit, the hash of its files and the compiler, and AMD's
+`license.md`, the library's MIT notice, is put there too. glslang's HLSL front end cannot compile the SDK's 16-bit
+variants, which FSR 3.1 picks on GPUs with `shaderFloat16`, so those use the fp32 shaders. On an RX 9070 that costs
+nothing measurable: 0.800 ms a dispatch against 0.806 ms with the 16-bit variants built by `dxc` (medians, 3840x2160
+output at Quality), with the same errors in the check. No handheld has been measured.
+
+The library differs from AMD's build in one filter. On GPUs whose subgroups run 32 to 64 wide, all of AMD's among them,
+FSR 3.1 reads the Lanczos weights for its history from a look-up table. Built here, that path blurs fine detail: an error
+of 0.040 on the check's still stripes, against 0.013 with the reference Lanczos. So `build.py` compiles those variants
+with the reference, which FSR 3.1 uses on every other GPU. The cause is not found (`LUT_OPTION` in `build.py` has what
+was tried), and whether AMD's own DLL blurs the same way has not been checked.
+
+`tests/fsr3_lib_check.c` runs the library headless on a device with core features only and compares its output with an
+analytic scene: still, panning and suddenly dimmed pictures, and a motion-vector check that zero vectors must lose. It
+passes the flags the game passes for FSR 4, and turns on the library's argument checks: an error the library reports
+fails the check, a warning is only printed. AMD's source drops these messages outside Windows; `build.py`
+(`patch_sources`) passes them on. FSR 3.1 ignores the two flags for gamma-encoded colour; of the game's flags only the
+one for an infinite far plane changes what it does.
+It passes, with the Vulkan validation layer silent, on an RX 9070, a Ryzen 5 7600X's integrated GPU (both RADV) and
+Mesa's CPU driver lavapipe, and also on SwiftShader. Without a GPU, name lavapipe's driver file for the run
+(`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json` on Arch): it takes 10 s on that Ryzen, 16 s on four of its
+threads. `MESA_VK_DEVICE_SELECT=<vendor:device>!` picks among Mesa's GPUs.
+
+The library needs two device features beyond plain Vulkan 1.2: `shaderStorageImageWriteWithoutFormat`, for the output
+image, whose format the caller picks, and `shaderStorageImageExtendedFormats`. Its two pyramid passes also use subgroup
+quad operations in compute shaders. The check stops with exit status 2 without any of these. Every other storage image is
+declared with the format FSR creates it with, which `build.py` takes from AMD's resource descriptions, so
+`shaderStorageImageReadWithoutFormat` is not needed; going by Mesa's source (not tested) its Intel driver offers that
+one by default only from Gfx12.5 on.
+
+AMD's Vulkan backend finds no memory on a device whose device-local memory is all host-visible, and cannot create a
+context there; `build.py` (`patch_sources`) adds a fallback. SwiftShader is such a device, and going by Mesa's source
+(not tested) so are Intel's integrated GPUs without LLC under the i915 kernel driver.
+
 ## Checks
 
 Before a commit:
