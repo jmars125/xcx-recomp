@@ -472,6 +472,67 @@ site xcx60 main 1a0f9c 1e20294c @page:x9 bd404d21 1e210800 1e20294c
 # patch page's +0x40 (the measured frame time) times the interval (60 / s0) instead, as the menus' frame step (#63):
 # 2/60 s in 30 fps cutscenes, as on the console. x9 is unused in the function and s1 is not read again.
 site xcx60 main 138a90 1e201828 @page:x9 bd404128 52a84e09 1e270121 1e210908 1e201908
+# Skell flight and jump cooldown timers (main+0x1946a8): decrements three 30 Hz cooldowns (+0x13ec, +0x13f0, +0x13e8)
+# by the unscaled per-frame step s8. Scale s8 by page[+0x4c] after sub-calls so Skell fuel (main+0x1a0f9c) and
+# main+0x1a1998 are not double-scaled (x8, s0 dead).
+site xcx60 main 194770 b9403668 @page:x8 bd404d00 1e200908 b9403668
+# Skell flight/jump cooldown elapsed timer (main+0x1a1998): adds s8 / 30.0f to +0x13e4 each frame. Scale s8 by
+# page[+0x4c] before dividing by s0 (30.0f) so 30 fps is bit-exact and higher rates step s8 / fps (x8, s2 dead).
+site xcx60 main 1a1bcc 1e201900 @page:x8 bd404d02 1e220902 1e201840
+# Inverted-polarity yaw turn smoothers (main+0x232190, main+0x23a560): originally computed 1 - 30 * dt * d (clamped to
+# [0, 1]), which approaches 1 as fps rises and collapses turn damping. Flip polarity to 30 * (1 - d) * dt (using the
+# incoming s0/s3 = -30 * d and s8 = dt in seconds, equivalent at 30 fps within ~5e-8; clamped to [0, 1] after).
+site xcx60 main 23239c 1f080409 1e27d009 1e202929 1e280929
+site xcx60 main 23a760 1f08046a 1e27d00a 1e23294a 1e28094a
+# Skell movement inverted-polarity smoothers (main+0x223a30, main+0x22a130, main+0x22f5f0): originally scaled the
+# retention weight linearly by 30 * dt (unclamped), collapsing smoothing at high fps. Flip polarity to
+# target_w = clamp((1 - d) * 30 * dt, 0, 1) (at 223d84) and old_w = 1 - target_w (at 22a210, 22f728; equivalent at
+# 30 fps; s8 = dt in seconds).
+site xcx60 main 223d84 1f010c00 1e233800 1e210800 1e2703e4 1e246800 1e237800
+site xcx60 main 22a210 1e280800 1e27d003 1e203860 1e280800 1e2703e1 1e2e1003 1e216800 1e237800 1e203860
+site xcx60 main 22f728 1e280800 1e27d005 1e2038a0 1e280800 1e2703e5 1e2e1006 1e256800 1e267800 1e2038c0
+# Skell ground jump takeoff smoother and early-exit lookahead (main+0x229c24): flip inverted-polarity smoother at
+# 229c74 to old_w = 1 - clamp((1 - d) * 30 * dt, 0, 1), and replace the fixed -1/30 s animation lookahead at 229cb8
+# with -page[+0x78] (-1 / fps, exact -1/30 s at 30 fps and in cutscenes) so midair handoff does not fire early (x8 dead).
+site xcx60 main 229c74 1e280800 1e27d003 1e203860 1e280800 1e2703e3 1e236800 1e227800 1e203840
+site xcx60 main 229cb8 1e212901 @page:x8 bd407901 1e213901
+# Skell water/vehicle jump takeoff smoother and early-exit lookahead (main+0x22f1b0): flip inverted-polarity smoother
+# at 22f240 and replace the fixed -1/30 s lookahead at 22f2bc with -page[+0x78] (x8 dead; exact twin of main+0x229c24).
+site xcx60 main 22f240 1e280800 1e27d005 1e2038a0 1e280800 1e2703e5 1e256800 1e237800 1e203860
+site xcx60 main 22f2bc 1e212901 @page:x8 bd407901 1e213901
+# Shared inverted-polarity smoother helpers (main+0x243774, main+0x24411c): flip w = clamp(30 * dt * d, 0, 1) to
+# old_w = 1 - ((1 - d) * dt * 30) across the paired multiply sites (clamped to [0, 1] by the caller; equivalent at
+# 30 fps, within 1 ulp for d = 0.9f).
+site xcx60 main 243778 1e200820 1e2e1002 1e213841 1e200820
+site xcx60 main 243780 1e210800 1e210800 1e2e1001 1e203820
+site xcx60 main 244120 1e200820 1e2e1002 1e213841 1e200820
+site xcx60 main 244128 1e210800 1e210800 1e2e1001 1e203820
+# Skell Vehicle Mode yaw/roll EMAs and 0.5-centered banking smoother (main+0x22bdb0): scale yaw 0.9/0.1 (22c084) and
+# roll 0.7/0.3 (22c6e8) target weights by 30 * dt (s8 = dt in seconds, clamped to 1.0), and flip the inverted-polarity
+# banking smoother at 22c694 to 1 - clamp((1 - d) * 30 * dt, 0, 1).
+site xcx60 main 22c084 1e220824 1e270104 1e27d002 1e280842 1e220884 1e2e1002 1e227884 1e260088 1e243842 1e220824
+site xcx60 main 22c694 1e220821 1e2e1003 1e223862 1e220821 1e2703e2 1e226821 1e237821 1e213861
+site xcx60 main 22c6e8 1e270106 1e27d010 1e280a10 1e3008a5 1e2e1010 1e3078a5 1e253a06
+# Skell terrain-tilt bone EMAs (main+0x224ad0): scale target weights by page[+0x4c] (clamped to 1.0) and update the
+# paired retention weight (1 - w) at all three tilt blend sites (x8, s3 dead; s0 at 224e28 is the complement weight).
+site xcx60 main 224dd0 1e2139a2 1e2139a2 @page:x8 bd404d03 1e230842 1e2d7842 1e2239a1
+site xcx60 main 224e28 1e270101 1e270101 @page:x8 bd404d03 1e230821 1e2d7821 1e2139a0
+site xcx60 main 224ff0 1e280824 @page:x8 bd404d03 1e230842 1e2a7842 1e223943 1e230824
+# Skell 3D Flight pitch EMAs (main+0x22abb0): scale the 0.7/0.3 pitch blend target weight by page[+0x4c] (clamped to
+# 1.0) and update the complement weight in w8 (loaded into s2 on the next instruction) on both pitch paths (x9, s3 dead).
+site xcx60 main 22ae8c 1e220824 @page:x9 bd404d23 1e230842 1e2e1003 1e237842 1e223863 1e260068 1e220824
+site xcx60 main 22af68 1e220800 @page:x9 bd404d23 1e230842 1e2e1003 1e237842 1e223863 1e260068 1e220800
+# On-foot movement speed EMAs (main+0x23fac0): scale the two BDAT EMA weights loaded into s9 (23fb20) and s12 (23fb40)
+# by 30 * dt (s8 = dt in seconds, clamped to 1.0; s1 dead at both sites).
+site xcx60 main 23fb20 1e204009 1e27d001 1e280821 1e210809 1e2e1001 1e217929
+site xcx60 main 23fb40 1e20400c 1e27d001 1e280821 1e21080c 1e2e1001 1e21798c
+# Player action hold-counter debounces (main+0x20290c): three u8 hold counters (+0x2d/+0x2e/+0x2f) are compared against
+# 3 or 4 frames. Scale the 4-frame threshold by round(4.0f / page[+0x4c]) (minus 1 for the <= 3 checks) so hold windows
+# stay ~133 ms at any frame rate (x13, s0, s1 dead).
+site xcx60 main 2029d4 71000d9f @page:x13 bd404da1 1e221000 1e211800 1e25000d 510005ad 6b0d019f
+site xcx60 main 202a04 7100117f @page:x13 bd404da1 1e221000 1e211800 1e25000d 6b0d017f
+site xcx60 main 202a40 71000d9f @page:x13 bd404da1 1e221000 1e211800 1e25000d 510005ad 6b0d019f
+site xcx60 main 202a84 71000d3f @page:x13 bd404da1 1e221000 1e211800 1e25000d 510005ad 6b0d013f
 
 # Grass distance (runtime/grass.c, XCX_GRASS_DISTANCE). runtime/grass.c writes three floats to the patch page: +0x100
 # the scale, +0x104 the fine window (30 m x scale; 30 m with Far grass Lighter) and +0x108 the minimum range (30 m x
