@@ -25,7 +25,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import extracted, ini, nsz
+from . import extracted, ini, nsz, whats_new
 from .layout import APP_ID, BASE, EXE, GAME_EXE, SUPPORTED, version_tag
 from .shaders import (CHOICES, CLEAR_MARK, PREPARED, SEED_FILES, clear_cache, prepared_intact,  # noqa: F401
                       prepared_missing, shader_cache)
@@ -1503,6 +1503,10 @@ class Cleanup(Step):
             raise InstallError('cleanup.ini_failed', detail=str(e)) from None
         ctx.state['lang'] = ctx.lang
         (dest / 'profile').mkdir(exist_ok=True)
+        try:
+            whats_new.write(ctx.layout, dest)   # the notes are optional: a failure here never fails the install
+        except (OSError, ValueError):
+            pass
         rep.progress('cleanup', 'temp', force=True)
         for stale in dest.glob('update-merge-*'):
             remove(stale)

@@ -22,6 +22,38 @@ area: Graphics
   first contribution adds a `CREDIT_CONTRIBUTOR` line in the same pull request.
 - A pull request that changes nothing a player sees (build, tests, docs, developer tools) uses `area: Internal`.
 
+## Highlights
+
+A change players should notice when they update can propose itself as a highlight. Highlights are meant for the game's
+"What's new" window after an update (in-game updates, #627): highlights first, with a button to the setting, then the
+other lines by area. Which proposals become the release's highlights is decided by whoever makes the release (below).
+To propose one, add up to three lines between `area:` and the first change line:
+
+```
+area: Graphics
+highlight: Bloom
+setting: XCX_BLOOM
+picture: bloom.png
+- A Bloom setting on the Graphics tab (#261, by TechnoOerba)
+```
+
+- `highlight: <title>` proposes the fragment as a highlight (a short title, a few words). Its first change line is
+  the highlight's text. The change lines also stay in the notes under the area, picked or not.
+- `setting: <key>` (optional) is the settings key the window offers to open, like `XCX_BLOOM`.
+- `picture: <file>` (optional) is a plain file name: `.png`, `.jpg` or `.jpeg`, since the game has no WebP decoder.
+  It is recorded in the notes; the packages do not carry pictures yet.
+- A closing bracket with `by` in it is always read as credits, so word other brackets without it.
+- `Internal` changes cannot be highlights.
+- `python tools/gather_changelog.py --check` checks these lines too.
+
+At release time `--release` also writes `release-notes.json` (the version, the highlights, the lines by area without
+issue numbers and credits, and everyone credited with `by <name>` once). Before the release, a plain run
+(`python tools/gather_changelog.py`) lists the proposals. Name the ones to show, one to three, in their order:
+`--release 0.3.0 --highlights 261,302`. Without `--highlights` the release has none, and the window shows only the
+lines by area. Commit it with the release: the packages
+built from the release tag carry it, and Setup turns it into `whats-new.json` in the game folder
+([docs/installer.md](../docs/installer.md), "Making a release").
+
 ## Areas
 
 In the order of the release notes:

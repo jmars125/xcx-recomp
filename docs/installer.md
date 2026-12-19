@@ -40,6 +40,8 @@ The install folder (`main.c` `portable_paths()` reads this layout; it stays port
   logs/                          xcx.log of the last run, xcx.1.log to xcx.4.log of the runs before it
   shader and pipeline caches     prepared by the setup
   xcx-install.json              what built this folder: release version, input hashes, finished steps
+  whats-new.json                 the "What's new" data of this version, only when the package carried notes for it;
+                                 every setup run rewrites or removes it ("Making a release")
 ```
 
 ## Updating the port
@@ -371,6 +373,7 @@ bin/                  xcx_xlate.exe, hactool.exe, SDL3.dll, libopus-0.dll, ninja
 data/                 expected hashes; no shader list (XCX's seed is the census, tools/shader_census.py)
 THIRD_PARTY_NOTICES.md
 xcx.ini.example, VERSION  the default ini; the release string (the repository's VERSION plus the commit)
+release-notes.json   the "What's new" data, only in a package built from the tag v<VERSION> ("Making a release")
 ```
 
 - SDL3 comes from the upstream release, not MSYS2: MSYS2's DLL imports the LGPL libiconv.
@@ -455,9 +458,16 @@ test tag>` prints what the build adds since that tag, for its "New since" notes;
 
 For a release (which branch, and what goes into a patch: [releasing.md](releasing.md)):
 
-1. On the release branch (`release-X.Y`), bump `VERSION`, run `python tools/gather_changelog.py --release <VERSION>`, commit and push.
+1. On the release branch (`release-X.Y`), bump `VERSION`, run `python tools/gather_changelog.py --release <VERSION>`
+   (with `--highlights <PR>,<PR>` for the What's new highlights: a run without `--release` lists the proposals),
+   commit and push.
    The script prints the release notes from the `changelog/<PR>.md` files (grouped by area, in the release notes'
-   order), adds them to the top of `CHANGELOG.md` and deletes the gathered files ([changelog/README.md](../changelog/README.md)).
+   order), adds them to the top of `CHANGELOG.md`, writes `release-notes.json` (the "What's new" data) and deletes the
+   gathered files ([changelog/README.md](../changelog/README.md)). Commit `release-notes.json` with the rest: the
+   packages built from the tag carry it, and Setup's cleanup step writes `whats-new.json` into the game folder from it
+   (`installer/whats_new.py`). A release without the file, or with an older release's file, still builds and installs
+   as before: Setup writes no `whats-new.json` for a version the notes do not match. Test builds (`test-*` tags) carry
+   no notes.
 2. Tag that commit `v<VERSION>` and push the tag. A tag that differs from `VERSION` stops the run. A passing run
    creates a draft release with the three packages and generated notes; put the printed notes above them and edit.
 3. Prove the packages locally. `--prove` reads `generated/upd`, `build/extracted/upd` and `build/upd/shaders`, which are

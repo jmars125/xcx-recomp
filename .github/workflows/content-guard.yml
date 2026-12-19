@@ -62,6 +62,9 @@ jobs:
       # tools/gather_changelog.py on sample files, and every changelog/<PR>.md in the repository parses. No game files.
       - name: Changelog test
         run: python tests/changelog_test.py -v
+      # Changelog fragments -> release-notes.json -> the game folder's whats-new.json (installer/whats_new.py). No game files.
+      - name: What's new notes test
+        run: python tests/whats_new_test.py -v
       # Every call into the test hooks is behind TEST_HOOKS_ON() (runtime/test_hooks.h), so they cost nothing while no
       # test key is set. No game files.
       - name: Test hooks gate test
