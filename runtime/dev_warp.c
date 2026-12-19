@@ -19,7 +19,8 @@
 // xcx-db's tools/warp_for.py prints the line for a location, a placement or an FN site.
 //
 // Requests: other parts of the runtime ask for the same moves at any time (dev_warp_request, dev_warp_request_skip;
-// the test plan's warp and jump lines, runtime/world_probe.c), made by the same frame hook. A position request may
+// the test plan's warp and jump lines, runtime/world_probe.c; co-op's travel with the room's owner, coop_world.c),
+// made by the same frame hook. A position request may
 // leave the zone out (0): the move within NEAR units is made from any zone, a farther one is a map jump with the world
 // field 0 (measured to reach targets in Primordia, Noctilum, Oblivia and Sylvalum; the field itself is not traced), so
 // give 6000 and 7000. The party faces rot degrees (the game's yaw: 0 is +z, 90 is +x), or as the leader faces now
