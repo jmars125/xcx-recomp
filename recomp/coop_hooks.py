@@ -8,8 +8,15 @@ A start goes through the game's own functions, and four places in them ask for s
 the two inner functions that build a session around the network library's backend (main+0x3bb5f0 as host, main+0x3bbe90
 joining), the service's configuration (main+0x4df2a0) and "is the network there" (main+0x3b5fbc). The session's
 messages go through the messaging service's three functions on a topic: its allocator (main+0x1017e50), subscribe
-(main+0x1017ce0) and publish (main+0xbef940). Each hook is at the function's entry, answers only for a session of the
-add-on's, and otherwise leaves the function as it is.
+(main+0x1017ce0) and publish (main+0xbef940).
+
+Four more are for the players (runtime/coop_players.c, docs/sim-online/players.md): the step after a player's object was
+read (main+0x43ebbc), where another game's player is given its party entry here; the queue of records for the other
+games (main+0x4568d0), which an online mission's own state does not enter; the function that builds a party member again
+after a change of gear (main+0x12bae0), which only takes note that this game's player looks different; and the one that
+writes a save (main+0xffa4), before which the save's party list gets back the members that are away.
+Each hook is at the function's entry, answers only for a session of the add-on's, and otherwise leaves the function as
+it is.
 
 When a station leaves, the game takes the number of its player for a party entry and removes the character and the
 Skell that stand there (main+0x44661c), which is right in a mission only. The two calls that look them up
@@ -33,6 +40,10 @@ HOOKS = {
     0x1017e50: 'if (rt_coop_topic_allocator(c)) return;',
     0x1017ce0: 'if (rt_coop_topic_subscribe(c)) return;',
     0xbef940: 'if (rt_coop_topic_publish(c)) return;',
+    0x43ebbc: 'if (rt_coop_player_read(c)) return;',
+    0x4568d0: 'if (rt_coop_record_queue(c)) return;',
+    0x12bae0: 'rt_coop_player_dressed(c);',
+    0xffa4: 'rt_coop_save(c);',
 }
 WORDS = {
     0x45fd50: 0xa9ba7bfd,     # stp x29, x30, [sp, #-0x60]!
@@ -48,6 +59,10 @@ WORDS = {
     0x1017e50: 0xf9400008,    # ldr x8, [x0]
     0x1017ce0: 0xd10143ff,    # sub sp, sp, #0x50
     0xbef940: 0xd10403ff,     # sub sp, sp, #0x100
+    0x43ebbc: 0xd100c3ff,     # sub sp, sp, #0x30
+    0x4568d0: 0xa9bc7bfd,     # stp x29, x30, [sp, #-0x40]!
+    0x12bae0: 0xd10303ff,     # sub sp, sp, #0xc0
+    0xffa4: 0xd10583ff,       # sub sp, sp, #0x160
 }
 
 
