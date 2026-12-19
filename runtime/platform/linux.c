@@ -30,6 +30,7 @@
 #include <sys/un.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
+#include <sys/statvfs.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/utsname.h>
@@ -2093,4 +2094,49 @@ void plat_ipc_close(PlatIpc *c) {
     if (!c) return;
     close(c->fd);
     free(c);
+}
+
+int plat_start_detached(const char *exe, const char *const *args, const char *cwd) {
+    char *argv[64];
+    int argc = 0;
+    argv[argc++] = (char *)exe;
+    for (const char *const *a = args; a && *a && argc < 63; a++) argv[argc++] = (char *)*a;
+    argv[argc] = NULL;
+    posix_spawn_file_actions_t fa;
+    posix_spawnattr_t at;
+    if (posix_spawn_file_actions_init(&fa)) return 0;
+    if (posix_spawnattr_init(&at)) { posix_spawn_file_actions_destroy(&fa); return 0; }
+    // no descriptor of the game goes with it (its sockets, its log, the GPU's files)
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34))
+    posix_spawn_file_actions_addclosefrom_np(&fa, 3);
+#else
+    // older glibc (the release builds' 2.31): each open one by name; a close of one that is gone by then is ignored
+    DIR *fds = opendir("/proc/self/fd");
+    if (fds) {
+        for (struct dirent *e; (e = readdir(fds));) {
+            int fd = atoi(e->d_name);
+            if (fd >= 3 && fd != dirfd(fds)) posix_spawn_file_actions_addclose(&fa, fd);
+        }
+        closedir(fds);
+    }
+#endif
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 29))
+    if (cwd) posix_spawn_file_actions_addchdir_np(&fa, cwd);
+#else
+    (void)cwd;
+#endif
+#ifdef POSIX_SPAWN_SETSID
+    posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSID);   // its own session: the terminal or launcher closing the game's
+#endif                                                    // session does not end it
+    pid_t pid;
+    int ok = posix_spawn(&pid, exe, &fa, &at, argv, environ) == 0;
+    posix_spawnattr_destroy(&at);
+    posix_spawn_file_actions_destroy(&fa);
+    return ok;   // not waited for: the helper outlives the game, and init reaps it
+}
+
+int64_t plat_disk_free(const char *path) {
+    struct statvfs v;
+    if (statvfs(path, &v)) return -1;
+    return (int64_t)v.f_bavail * (int64_t)v.f_frsize;
 }

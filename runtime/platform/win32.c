@@ -746,7 +746,7 @@ int plat_file_stat(const char *path, int64_t *size, int64_t *mtime_ns) {
     WIN32_FILE_ATTRIBUTE_DATA d;
     if (!widen(path, w, WPATH) || !GetFileAttributesExW(w, GetFileExInfoStandard, &d)) return 0;
     *size = (int64_t)(((uint64_t)d.nFileSizeHigh << 32) | d.nFileSizeLow);
-    *mtime_ns = (int64_t)(((uint64_t)d.ftLastWriteTime.dwHighDateTime << 32) | d.ftLastWriteTime.dwLowDateTime) * 100;
+    *mtime_ns = (int64_t)((((uint64_t)d.ftLastWriteTime.dwHighDateTime << 32) | d.ftLastWriteTime.dwLowDateTime) * 100u);
     return 1;
 }
 
@@ -2296,4 +2296,57 @@ long plat_child_read(PlatChild *c, void *buf, size_t cap) {
     DWORD got = 0;
     if (!ReadFile(c->out, buf, (DWORD)cap, &got, NULL)) return -1;
     return (long)got;
+}
+
+// Appends one argument to a command line, quoted the way CommandLineToArgvW and the C runtime split it: backslashes
+// count only before a quote, where they are doubled.
+static size_t cmd_append(wchar_t *cmd, size_t at, size_t cap, const wchar_t *a) {
+    int quote = !*a || wcspbrk(a, L" \t\"") != NULL;
+    if (at && at < cap) cmd[at++] = L' ';
+    if (quote && at < cap) cmd[at++] = L'"';
+    for (const wchar_t *p = a;; p++) {
+        size_t bs = 0;
+        while (*p == L'\\') p++, bs++;
+        size_t times = !*p ? (quote ? 2 * bs : bs) : *p == L'"' ? 2 * bs + 1 : bs;
+        for (size_t i = 0; i < times && at < cap; i++) cmd[at++] = L'\\';
+        if (!*p) break;
+        if (at < cap) cmd[at++] = *p;
+    }
+    if (quote && at < cap) cmd[at++] = L'"';
+    return at;
+}
+
+int plat_start_detached(const char *exe, const char *const *args, const char *cwd) {
+    enum { CAP = 32768 };   // CreateProcessW's limit for a command line
+    wchar_t *cmd = malloc(CAP * sizeof *cmd), wexe[WPATH], wcwd[WPATH], wa[WPATH];
+    if (!cmd || !widen(exe, wexe, WPATH) || (cwd && !widen(cwd, wcwd, WPATH))) return free(cmd), 0;
+    size_t at = cmd_append(cmd, 0, CAP, wexe);
+    for (const char *const *a = args; a && *a; a++) {
+        if (!widen(*a, wa, WPATH)) return free(cmd), 0;
+        at = cmd_append(cmd, at, CAP, wa);
+    }
+    if (at >= CAP) return free(cmd), 0;
+    cmd[at] = 0;
+    STARTUPINFOW si = {.cb = sizeof si};
+    PROCESS_INFORMATION pi;
+    // CREATE_NO_WINDOW: a console program (python.exe) gets no console window; the game it starts makes its own window.
+    // Out of the game's job first: a launcher's job that ends its processes when the game ends would end this one
+    // too. A job that forbids leaving it refuses that (access denied); then it starts inside the job.
+    DWORD flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
+    BOOL ok = CreateProcessW(wexe, cmd, NULL, NULL, FALSE, flags | CREATE_BREAKAWAY_FROM_JOB, NULL, cwd ? wcwd : NULL,
+                             &si, &pi);
+    if (!ok && GetLastError() == ERROR_ACCESS_DENIED)
+        ok = CreateProcessW(wexe, cmd, NULL, NULL, FALSE, flags, NULL, cwd ? wcwd : NULL, &si, &pi);
+    free(cmd);
+    if (!ok) return 0;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 1;
+}
+
+int64_t plat_disk_free(const char *path) {
+    wchar_t w[WPATH];
+    ULARGE_INTEGER avail;
+    if (!widen(path, w, WPATH) || !GetDiskFreeSpaceExW(w, &avail, NULL, NULL)) return -1;
+    return (int64_t)avail.QuadPart;
 }

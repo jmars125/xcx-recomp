@@ -1260,6 +1260,13 @@ static atomic_int restart_started;
 
 int rt_restart_started(void) { return atomic_load(&restart_started); }
 
+int rt_restart_claim(void) {
+    int expect = 0;
+    return atomic_compare_exchange_strong(&restart_started, &expect, 1);
+}
+
+void rt_restart_release(void) { atomic_store(&restart_started, 0); }
+
 int rt_restart_game(void) {
     int expect = 0;
     if (!atomic_compare_exchange_strong(&restart_started, &expect, 1)) return 1;   // under way already

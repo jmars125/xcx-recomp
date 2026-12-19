@@ -42,10 +42,14 @@ def render(catalog, id, params=None):
 
 
 class Reporter:
-    def __init__(self, out=None, log_path=None, lines=False):
+    def __init__(self, out=None, log_path=None, lines=False, also=None):
         self.out = out or sys.stdout
         # lines: print "progress <0 to 1> <text>" lines for a launcher instead of JSON events (--progress-lines)
         self.lines = lines
+        # also: a second stream that gets the launcher's lines whatever out gets (the updater's progress file,
+        # installer/update.py)
+        self.also = also
+        self.errors = []   # the error events so far, in order: (id, params)
         self.step_ids = []
         self.step_share = {}
         self.t0 = time.monotonic()
@@ -70,10 +74,14 @@ class Reporter:
     def emit(self, type, **fields):
         event = {'type': type, 't': round(self.elapsed(), 2), **fields}
         text = self.launcher_line(event) if self.lines else json.dumps(event, ensure_ascii=False)
-        if text:
-            with self.lock:
+        line = (text if self.lines else self.launcher_line(event)) if self.also else None
+        with self.lock:   # one hold for both streams, so they get the lines in the same order
+            if text:
                 self.out.write(text + '\n')
                 self.out.flush()
+            if line:
+                self.also.write(line + '\n')
+                self.also.flush()
         self.log(self.describe(event))
         return event
 
@@ -142,7 +150,12 @@ class Reporter:
     def warning(self, id, **params):
         return self.emit('warning', id=id, params=params)
 
+    @property
+    def error_ids(self):
+        return [id for id, _ in self.errors]
+
     def error(self, id, params, step=None):
+        self.errors.append((id, params))
         fields = {'id': id, 'params': params}
         if step:
             fields['step'] = step

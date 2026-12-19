@@ -498,6 +498,10 @@ double frame_step_limit_hz(void);                         // the frame rate the 
 int rt_restart_game(void);
 // 1 once rt_restart_game has started the copy (the Restart buttons are disabled from then on).
 int rt_restart_started(void);
+// 1 when nothing has started a copy yet, and from now on nothing will (the Restart buttons are disabled): the in-game
+// update takes the quit for Setup's helper, which starts the game again itself. 0 when a restart is under way.
+int rt_restart_claim(void);
+void rt_restart_release(void);   // gives a claim back (what took it started nothing)
 int64_t frame_step_world_us(void);                         // game time since the loaded save's first frame, -1 before
                                                            // (XCX_FPS_LIMIT, live)
 uint64_t frame_step_ticks(void);                           // game time since the first present in 60 Hz ticks (input scripts)

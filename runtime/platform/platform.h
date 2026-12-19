@@ -493,6 +493,13 @@ int plat_clipboard_set(const char *utf8);                 // replaces the clipbo
 size_t plat_clipboard_get(char *out, size_t cap);
 int plat_open_folder(const char *path);                   // shows the folder in the file manager; 1 on success
 int plat_open_url(const char *url);                     // opens an https:// link in the default browser; 1 when started
+// Starts the program exe with args (NULL-terminated, not counting exe itself; may be NULL) in the folder cwd (NULL: this
+// process's), with this process's environment and no window of its own, detached: it outlives this process, inherits
+// no handles or descriptors, and nothing waits for it. 1 when it started. For the in-game update's helper
+// (runtime/update_get.c), which waits for the game to close.
+int plat_start_detached(const char *exe, const char *const *args, const char *cwd);
+// The bytes free to this user on the volume that holds path (an existing file or folder); -1 when unknown.
+int64_t plat_disk_free(const char *path);
 
 // ---- dynamic libraries: a library some machines lack (a GPU vendor's), loaded at run time. A bare name is searched
 // in the system directories only. NULL when missing.

@@ -11,6 +11,9 @@ only when the extraction has to run again. Prints JSON events on stdout (events.
 the exit code is then the game's. A folder that already holds one, given no game files, starts at once without running
 the steps (no events printed). Arguments the installer does not know, and all after a lone --, go to the game
 (runtime/main.c usage: --fullscreen, --windowed, --set KEY=VALUE, --profile DIR, ...).
+
+--apply-update, --stage DIR, --apply-staged DIR and --rollback (with --wait-pid PID and --relaunch) are what the game
+runs to update itself: installer/update.py, which has its own exit codes.
 """
 import argparse
 import hashlib
@@ -100,12 +103,51 @@ def main(argv=None):
     ap.add_argument('--play', action='store_true', help='start the game when the folder holds a finished build of '
                                                       'this release (after running the steps when it does not); '
                                                       'other arguments go to the game')
+    # In-game updates (installer/update.py, docs/installer.md "Updating from the game")
+    ap.add_argument('--apply-update', action='store_true', help='update the install folder in place with this '
+                                                               'release, as the game does after it quits')
+    ap.add_argument('--stage', type=Path, metavar='DIR', help='build this release into DIR (on the install disk) '
+                                                              'without changing the install folder')
+    ap.add_argument('--apply-staged', type=Path, metavar='DIR', help='swap the build staged in DIR into the install '
+                                                                     'folder, keeping the one it replaces')
+    ap.add_argument('--rollback', action='store_true', help='swap the build kept by the last --apply-staged back in')
+    ap.add_argument('--wait-pid', metavar='PID', help='first wait (up to 10 minutes) for this process to end')
+    ap.add_argument('--relaunch', action='store_true', help='start the game afterwards, when there is one to start')
     argv = list(sys.argv[1:] if argv is None else argv)
     after = []
     if '--' in argv:
         i = argv.index('--')
         argv, after = argv[:i], argv[i + 1:]
     args, unknown = ap.parse_known_args(argv)
+    actions = [n for n in ('apply_update', 'stage', 'apply_staged', 'rollback') if getattr(args, n)]
+    updating = bool(actions)
+    if len(actions) > 1:
+        ap.error('--apply-update, --stage, --apply-staged and --rollback go one at a time')
+    if updating and (args.play or any(getattr(args, n) for n in ('game', 'base', 'update', 'dlc', 'keys'))):
+        ap.error('the update options take no game files and no --play')
+    # an update keeps the folder's language, shader choice and DLSS library (update.options): these would be ignored
+    given = [o for o in ('--lang', '--prepare-shaders', '--dlss-file')
+             if any(a == o or a.startswith(o + '=') for a in argv)]
+    if updating and given:
+        ap.error(f'the update options keep the install folder\'s choices: no {", ".join(given)}')
+    if not updating and args.play:
+        # under --play these two belong to the game's own arguments: handed on unread
+        if args.relaunch:
+            unknown.append('--relaunch')
+        if args.wait_pid is not None:
+            unknown += ['--wait-pid', args.wait_pid]
+        args.wait_pid, args.relaunch = None, False
+    if updating and args.wait_pid is not None:
+        try:
+            args.wait_pid = int(args.wait_pid)
+        except ValueError:
+            args.wait_pid = 0
+        if not 0 < args.wait_pid < 2 ** 31:
+            ap.error('--wait-pid takes a process id')
+    if not updating and (args.wait_pid or args.relaunch):
+        ap.error('--wait-pid and --relaunch go with --apply-update, --apply-staged or --rollback')
+    if args.stage and (args.wait_pid or args.relaunch):
+        ap.error('--stage runs beside the game: no --wait-pid or --relaunch')
     if unknown and not args.play:
         ap.error(f'unrecognized arguments: {" ".join(unknown)}')
     game_args = unknown + after
@@ -127,20 +169,34 @@ def main(argv=None):
             signal.signal(getattr(signal, name), cancel)
     layout = layouts.find(args.root)
     dest = args.dest.resolve()
+    if updating:
+        from . import update
+        return update.main(args, layout, dest)
     given = any(getattr(args, n) for n in ('game', 'base', 'update', 'dlc', 'keys')) or args.verify
     if args.play and not given and plays.playable(dest, layout.release):
         return plays.run(dest, game_args)
+    result, _ = build(args, layout, dest)
+    if result == 'ok' and args.play:
+        return plays.run(dest, game_args)
+    return EXIT[result]
+
+
+def build(args, layout, dest, also=None, env=None):
+    """One run of the steps on dest with the options in args: the command line's, or the updater's
+    (installer/update.py). also: a stream for the launcher's progress lines besides stdout. env: environment variables
+    set for the run only (None removes one). Returns (result, reporter): 'ok', 'failed' or 'cancelled', and the
+    reporter whose error_ids say why."""
     base = args.temp or layout.temp
     temp = temp_folder(base.resolve(), dest) if base else dest / TEMP_IN_DEST
     log = temp / 'logs' / time.strftime('install-%Y%m%d-%H%M%S.log')
-    rep = Reporter(log_path=log, lines=args.progress_lines)
+    rep = Reporter(log_path=log, lines=args.progress_lines, also=also)
     t0 = time.monotonic()
     try:
         state = statefile.load(dest)
     except statefile.StateError as e:
         rep.error(e.id, {'path': str(e.path)})
         rep.emit('end', result='failed', seconds=0)
-        return 1
+        return 'failed', rep
     if args.lang == 'auto':
         args.lang = auto_language(dest, state)
     # the player's files as given (a --game folder, not what it resolves to), for the next setup window to fill in
@@ -151,7 +207,7 @@ def main(argv=None):
         except InstallError as e:
             rep.error(e.id, e.params)
             rep.emit('end', result='failed', seconds=0)
-            return 1
+            return 'failed', rep
     ctx = Context(layout, dest, temp, rep, args, state=state, verify=args.verify)
     ctx.state['paths'] = paths   # saved with the first finished step
     steps = all_steps()
@@ -159,19 +215,24 @@ def main(argv=None):
              steps=[s.id for s in steps])
     # Off Windows the tools' own temp files (TMPDIR: compilers, Python's tempfile) go into the setup's temp folder too,
     # so a run writes nothing outside the install folder and the temp folder; the game Play starts gets the old value
-    tmpdir = os.environ.get('TMPDIR')
+    env = dict(env or {})
     if os.name != 'nt':
         (temp / 'tmp').mkdir(parents=True, exist_ok=True)
-        os.environ['TMPDIR'] = str(temp / 'tmp')
+        env['TMPDIR'] = str(temp / 'tmp')
+    saved = {name: os.environ.get(name) for name in env}
+    for name, value in env.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
     try:
         result = run_steps(steps, ctx)
     finally:
-        if os.name != 'nt':
-            os.environ.pop('TMPDIR', None)
-            if tmpdir is not None:
-                os.environ['TMPDIR'] = tmpdir
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
     rep.emit('end', result=result, seconds=round(time.monotonic() - t0, 1))
     rep.close()
-    if result == 'ok' and args.play:
-        return plays.run(dest, game_args)
-    return EXIT[result]
+    return result, rep

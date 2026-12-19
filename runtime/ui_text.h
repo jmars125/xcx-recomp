@@ -312,6 +312,16 @@ typedef enum {
     UI_UPD_IMPORTANT_NOTE,    // "%s fixes an important problem": %s the newest release since yours marked critical
     UI_UPD_HINT_SELECT, UI_UPD_HINT_CLOSE, UI_UPD_HINT_SCROLL,
     UI_UPD_GROUP, UI_UPD_CHECK, UI_UPD_CHECK_DESC, UI_UPD_DAILY, UI_UPD_LAUNCHER_NOTE,
+    // the update window's download and switch (runtime/update_get.c)
+    UI_UPD_GET, UI_UPD_GET_AGAIN,   // the Update button; after a failure
+    UI_UPD_DOWNLOADING,       // "Downloading: %.0f of %.0f MB"
+    UI_UPD_VERIFYING, UI_UPD_UNPACKING, UI_UPD_CANCEL,
+    UI_UPD_READY,             // "%s is ready: it installs when you quit."
+    UI_UPD_RESTART, UI_UPD_DROP, UI_UPD_SAVES_NOTE, UI_UPD_STOPPED,
+    UI_UPD_ERR_OFFLINE, UI_UPD_ERR_DOWNLOAD, UI_UPD_ERR_CHECKSUM,
+    UI_UPD_ERR_DISK,          // "%.1f GB" the room needed
+    UI_UPD_ERR_WRITE, UI_UPD_ERR_DAMAGED,
+    UI_UPD_LAST_FAILED, UI_UPD_LAST_NEEDS_FILES,   // "%s" the version the last update was for
     // The title screen's card: drawn in the game, so in the game's language (ui_text), every game language.
     UI_UPD_CARD_KIND,         // the kind label at the card's top right
     UI_UPD_CARD_TITLE,        // "XCX Recomp %s is out"

@@ -11,8 +11,7 @@
 
 #define UPD_REPO "jmars125/xcx-recomp"   // the project's GitHub repository: the release list and the release pages
 
-// The assets' url, size and digest are kept (and saved in the state file) for the download that comes next; nothing
-// reads them yet but the window's size line.
+// The assets' url, size and digest are kept (and saved in the state file) for the download (runtime/update_get.c).
 typedef struct UpdAsset {
     char name[128];          // e.g. XCX-Setup-0.2.1-windows.zip
     char url[512];           // browser_download_url (https)
@@ -66,3 +65,17 @@ int  upd_version_cmp(const char *a, const char *b); // numeric per dot part; "0.
 void upd_installed(char *out, size_t n);   // the installed version without its build suffix: "0.2.0+973c626" -> "0.2.0"
 bool upd_card_due(const char *tag);    // the title card for that release has not been shown yet (a newer tag is due again)
 void upd_card_shown(const char *tag);  // records it in state.json ("card_shown"); never under the launcher
+void upd_folder(char *out, size_t n);  // <game folder>/update (the state file's, the download's and Setup's folder)
+bool upd_launcher(void);               // RecompLauncher started the game (RECOMPLAUNCHER set): nothing of ours updates
+bool upd_check_off(void);              // the player set Check for updates to Off
+
+// What Setup's update helper last did, from the result.json it writes (installer/update.py): the action
+// ("apply-update"), whether it succeeded, the release it was taking the install to ("" when it stopped before it knew),
+// the message id of its error (installer/text/en.json, "update.*"; "" on success) and its exit code (-1 when missing).
+typedef struct {
+    char action[24], to[40], error[64];
+    bool ok;
+    int exit;
+} UpdHelperResult;
+// False when path holds no readable result.
+bool upd_helper_result(const char *path, UpdHelperResult *out);
