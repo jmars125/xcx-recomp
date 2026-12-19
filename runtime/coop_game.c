@@ -7,6 +7,7 @@
 
 #include "coop_addon.h"
 #include "coop_guest.h"
+#include "coop_players.h"
 #include "coop_provider.h"
 #include "coop_start.h"
 #include "coop_topic.h"
@@ -17,6 +18,7 @@ enum {
     REPEAT_MS = 250,                // a status, and a message without an answer, is sent again after this
     SETTLE_MS = 2000,               // the player has stood in the world this long
     START_MS = 30000,               // a start that is not up by then has failed
+    LEAVE_MS = 10000,               // a player that left has its party entry given back by then, whatever the game does
     END_MS = 10000,                 // an end that takes longer is reported, and a new room is left meanwhile
     INBOX_MAX = COOP_TP_BUDGET,     // messages of one station that the game has not taken yet
 };
@@ -67,6 +69,8 @@ static struct {
     uint64_t status_sent;
     uint32_t sequence;
     uint32_t seen[STATIONS + 1];            // the arrival of the member the game was shown at a station
+    uint64_t leaving[STATIONS + 1];         // since when that member's player is being taken out of the world
+    int players_gone;                       // an end has taken all of them out
     int topic_quiet, up;
     unsigned refused;                       // the last room that was left because of such an end
     int late;                               // an end that takes longer than END_MS was reported
@@ -113,7 +117,8 @@ static void answers(const char *owner_name) {
 
 int coop_game_register(const char *owner) {
     if (registered) return 1;
-    registered = coop_provider_register() && coop_topic_register() && coop_start_register();
+    registered = coop_provider_register() && coop_topic_register() && coop_start_register() &&
+                 coop_players_register();
     if (registered) answers(owner);
     return registered;
 }
@@ -213,15 +218,8 @@ static unsigned link_budget(void *context, unsigned station) {
 // ---- the world
 // The player's character, from the party's first entry; 0 while there is none.
 static uint64_t player_actor(void) {
-    uint8_t entry[0x18];
-    uint32_t handle, generation;
-    if (!coop_read(COOP_MAIN(0x1df58d0), entry, sizeof entry) || entry[0x15] != 1) return 0;
-    memcpy(&handle, entry + 0xc, sizeof handle);
-    if (!(handle & 0x7ffff)) return 0;
-    uint64_t row = COOP_MAIN(0x1dc1868) + (uint64_t)(handle >> 19 & 0xfff) * 0x18 + (handle >> 31 ? 0x1a028 : 0);
-    if (!coop_read(row + 0x20, &generation, sizeof generation) || generation != (handle & 0x7ffff)) return 0;
-    uint64_t actor = coop_u64(row, 0x10);
-    return coop_u8(actor, 0xb4) == 2 && coop_u32(actor, 0x130) == handle && coop_u64(actor, 0x1f0) ? actor : 0;
+    uint64_t party = COOP_MAIN(0x1df58d0), actor = coop_actor(coop_u32(party, 0xc));
+    return coop_u8(party, 0x15) == 1 && coop_u8(actor, 0xb4) == 2 && coop_u64(actor, 0x1f0) ? actor : 0;
 }
 
 // The player has stood in the open world for a while: not at the title, not in the Barracks, no change of scene.
@@ -268,7 +266,10 @@ static void begin(Cpu *c, uint64_t controller, uint64_t now) {
     g.up = 0;
     g.players = 0;
     g.value_sequence = g.value_open = 0;
+    g.players_gone = 0;
     memset(g.seen, 0, sizeof g.seen);
+    memset(g.leaving, 0, sizeof g.leaving);
+    coop_players_begin(controller, g.room.self);
     memset(g.value_had, 0, sizeof g.value_had);
     rt_log("coop: starting the game's play session as station %u (%s)", g.room.self, host ? "host" : "joining");
     if (!coop_start_begin(c, controller, host, g.provider)) {
@@ -281,11 +282,15 @@ static void begin(Cpu *c, uint64_t controller, uint64_t now) {
 }
 
 // Shows the game the members that have a session, and takes away those that left. A member that left and came back
-// between two updates has another arrival number, so it is taken away first.
-static void stations(Cpu *c) {
+// between two updates has another arrival number, so it is taken away first. Its player leaves the world before its
+// station leaves the session, which still holds the player's object then.
+static void stations(Cpu *c, uint64_t actor, uint64_t now) {
     for (unsigned s = 1; s <= STATIONS; s++) {
         uint32_t arrival = g.room.arrival[s];
         if (g.seen[s] && g.seen[s] != arrival) {
+            if (!g.leaving[s]) g.leaving[s] = now;
+            if (!coop_players_leave(c, s, actor, 1, now - g.leaving[s] > LEAVE_MS)) continue;
+            g.leaving[s] = 0;
             rt_log("coop: station %u leaves the play session", s);
             coop_provider_remove(c, g.provider, s);
             g.seen[s] = 0;
@@ -296,6 +301,7 @@ static void stations(Cpu *c) {
             coop_provider_add(c, g.provider, s)) {
             rt_log("coop: station %u enters the play session", s);
             g.seen[s] = arrival;
+            coop_players_join(s);
             if (g.value_sequence) g.value_open |= 1u << s, g.value_sent = 0;
         }
     }
@@ -397,7 +403,8 @@ static void run(Cpu *c, uint64_t now) {
     if ((g.flags & STATUS_SESSION) || (coop_provider_ready(g.provider) && coop_start_listening(g.room.self == HOST)))
         flags |= STATUS_SESSION;
     status_tell(flags, now);
-    stations(c);
+    uint64_t actor = world_up(now) ? player_actor() : 0;
+    stations(c, actor, now);
     receive(c);
     topic_send(c, now);
     unsigned shown = 1, players = coop_start_players();
@@ -409,17 +416,26 @@ static void run(Cpu *c, uint64_t now) {
         rt_log("coop: the game's play session: %s, %u of %u players in the game's list", g.up ? "up" : "starting",
                players, shown);
     }
+    if (g.up) coop_players_update(c, actor);
     if (!g.up && now - g.since > START_MS) {
         end("it was not up in time");
         coop_addon_give_up("the play session did not start");
     }
 }
 
-// The order of an end: the session messages first, while the game's subscriber is still there to finish what it has
-// queued; then the provider and the game's own close; then, once the game has let go, our objects. That can take until
-// the title, so everything the hooks need for this session stays until then.
+// The order of an end: the players leave the world first, while the session still holds their objects, and the party is
+// as it was; then the session messages, while the game's subscriber is still there to finish what it has queued; then
+// the provider and the game's own close; then, once the game has let go, our objects. That can take until the title, so
+// everything the hooks need for this session stays until then.
 static void finish(Cpu *c, uint64_t now) {
     int late = now - g.since > END_MS;
+    if (!g.players_gone) {
+        uint64_t actor = world_up(now) ? player_actor() : 0;
+        if (!coop_players_end(c, actor, coop_start_attached(), late)) return;
+        g.players_gone = 1;
+        g.since = now;          // the session has its own time to end
+        late = 0;
+    }
     if (!g.topic_quiet && (coop_topic_close(c) || late)) {
         g.topic_quiet = 1;
         coop_provider_close(g.provider);

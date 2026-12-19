@@ -5,8 +5,8 @@ members: the one it opens for an online mission, on a network backend of ours in
 game's session, packet builder, reliable channel and shared clock are the game's own code. This is the first piece of
 step 4b of jmars125/xcx-recomp#396.
 
-**What a room shares so far.** The session itself, with each member as a station in it. The other players do not appear
-in the world yet, and enemies, quests and time are each game's own. Without `coop_addon = 1` and a room, nothing here
+**What a room shares so far.** The session itself, with each member as a station in it, and the members' characters
+([players.md](players.md)). Enemies, quests and time are each game's own. Without `coop_addon = 1` and a room, nothing here
 runs.
 
 ## The parts
@@ -17,6 +17,7 @@ runs.
 | `runtime/coop_start.c` | starts and ends the session through the game's own functions |
 | `runtime/coop_provider.c` | the backend object the session talks to: stations, packets out and in, its state |
 | `runtime/coop_topic.c` | the service behind the session's messages |
+| `runtime/coop_players.c` | the members' characters in each other's world ([players.md](players.md)) |
 | `runtime/coop_guest.c` | reading the game's memory, calling its functions, objects the game shares ownership of |
 | `recomp/coop_hooks.py` | the sites in the game's code, checked against the 2.0.0 build |
 
@@ -37,7 +38,7 @@ is up.
 
 | What ends it | What follows |
 |---|---|
-| a member leaves or is lost | its station is removed; the session goes on for the others |
+| a member leaves or is lost | its player leaves the world and its station is removed; the session goes on for the others |
 | the room ends, or the player leaves it | the session is closed with the game's own close |
 | the player goes back to the title | this game leaves the room, with the toast of a room that ended |
 | the game does not build the session, or it is not up within 30 seconds | this game leaves the room, with the toast; the reason is in the log |
@@ -67,8 +68,10 @@ value as it is then.
 | 0x4df2a0 | the online service's configuration | an answer during our own start |
 | 0x3b5fbc | "is the network there?" | yes for our session |
 | 0x1017e50, 0x1017ce0, 0xbef940 | a messaging topic's allocator, subscribe and publish | answered for our topic |
+| 0x43ebbc | the step after a player's object was read | the player gets its party entry; left out until the entry is ready |
 | 0x44663c, 0x446664 | a station left: its character and Skell are looked up by party entry, to be removed | the lookup gets a number without an entry |
 | 0x446e78 | the session is over: a part of the world is told | left out when there is no world, after a return to the title |
+| 0x4568d0 | queues a record for the other games | left out for an online mission's own state |
 
 While the session is up, the game's session test (main+0x45e710) says yes everywhere, and some of its callers would
 then treat the open world as a mission. Seven get the answer "no" through the answer table ([coop.md](coop.md), "The
