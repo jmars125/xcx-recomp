@@ -130,6 +130,10 @@ TESTS = [
      "tools/collectopedia_pictures.py's BC7 encoder, DDS files and banner grading, on pictures made in the test"),
     (['tests/grass_bend_test.py', '-v'], BOTH, [],
      "the trail bent grass keeps, on paths made in the test, and that the grass shaders read it where it is written"),
+    (['tests/mod_events_test.py', '-v'], BOTH, [], "runtime/mod_events.c: mods' events, actions at the safe point, toasts"),
+    (['tests/game_watch_test.py', '-v'], BOTH, [], "runtime/game_watch.c: fast travel, wipe, zone move and New LA on a made-up "
+     'game memory'),
+    (['tests/game_field_test.py', '-v'], BOTH, [], "runtime/game_field.c: the field's HUD, the game's notice, enemy.defeated"),
     (['tests/deck_keys_test.py', '-v'], BOTH, [],
      "when the Steam Deck Desktop Layout tip is due: a Deck the game was not started on by Steam, once a run"),
     (['tests/update_check_test.py', '-v'], BOTH, [],

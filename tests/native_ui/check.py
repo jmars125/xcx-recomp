@@ -27,6 +27,7 @@ if a.sanitize: flags += ['-fsanitize=address,undefined', '-fno-omit-frame-pointe
 lua = ROOT / 'build/lua-src'
 core = [x for x in sorted(lua.glob('*.c')) if x.name not in ('lua.c', 'luac.c', 'linit.c') and (not x.name.endswith('lib.c') or x.name in ('lauxlib.c', 'lbaselib.c', 'lstrlib.c', 'ltablib.c', 'lmathlib.c'))]
 source = [ROOT / 'runtime' / n for n in ['mod_menu.c', 'mod_native_ui.c', 'mod_runtime.c', 'mod_page.c', 'mod_provider.c', 'mod_provider_platform.c', 'mod_package.c', 'mod_settings.c', 'sha256.c']]
+source.append(ROOT/'tests/mods/game_stub.c')  # the game side of the Lua host (runtime/mod_game.h)
 source.append(ROOT / 'tests/native_ui/addon_steps.c')  # online_addon_register and the add-on steps; the routing itself has its own test
 env = os.environ.copy(); env.update(ASAN_OPTIONS='detect_leaks=1:halt_on_error=1', UBSAN_OPTIONS='halt_on_error=1:print_stacktrace=1', NATIVE_TEST_EXE=str(out / ('host' + EXE)))
 io = ROOT / 'tests/mods/settings_io.c'

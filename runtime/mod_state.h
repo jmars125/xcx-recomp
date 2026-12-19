@@ -113,12 +113,25 @@ void mod_state_setting_source(ModSettingValue value);
 // at most 95 bytes, no quote, backslash or control character. Setting one for an owner that is off does nothing.
 int mod_state_value(const char *owner, const char *name, uint32_t *v);
 void mod_state_set_value(const char *owner, const char *name, uint32_t v);
+// A flag a mod's mod.json declares, by its owner and name (runtime/mod_events.c): its type (bits), 0 when the owner is
+// off or declares none such; and setting it, as the game's flag set would (1 when it is declared and on).
+uint32_t mod_state_flag_type(const char *owner, const char *name);
+int mod_state_set_flag(const char *owner, const char *name, uint32_t v);
+int mod_state_flag_value(const char *owner, const char *name, uint32_t *v);   // its value now; 1 when declared and on
+// The version a mod had when the save that loaded last was written (its section's "version"); 1 with it in out, 0 when
+// that save has no section of the mod's or none with a version (a New Game).
+int mod_state_saved_version(const char *owner, char *out, int cap);
 // Bumped each time the state is replaced (a slot loaded, another save or a New Game, mods switched): read the values
 // again. mod_state_current: 1 while the state is the one of the save the game holds (0 during a load and before it).
 uint32_t mod_state_loads(void);
 // Bumped each time the enabled mods change (each such change bumps mod_state_loads too), so a reader tells a change
 // of mods while the game runs from a load.
 uint32_t mod_state_switches(void);
+// mod_state_loads less the changes of mods: bumped by a slot loaded, another save or a New Game only. Game events,
+// mod actions and the Lua host's revive (runtime/mod_events.c, game_watch.c, mod_game.c) all go by this one.
+uint32_t mod_state_save_loads(void);
+// 1 when owner's values are read: an enabled mod with a mod.json, or a runtime owner.
+int mod_state_owner_on(const char *owner);
 int mod_state_current(void);
 
 // ---- Answered and heard flags (docs/mod-flag-answers.md)

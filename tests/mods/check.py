@@ -22,14 +22,14 @@ def main():
     def run(cmd): subprocess.run(list(map(str,cmd)),cwd=ROOT,env=env,check=True)
     common=[args.cc,*flags,'-I'+str(lua),'-I'+str(ROOT/'runtime')]
     provider=[ROOT/'runtime/mod_page.c',ROOT/'runtime/mod_menu.c',ROOT/'runtime/mod_native_ui.c',ROOT/'tests/online_addon_stub.c',ROOT/'runtime/mod_provider.c',ROOT/'runtime/mod_provider_platform.c',ROOT/'runtime/sha256.c']
-    run([*common,'-DXCX_MOD_TESTING',ROOT/'tests/mods/driver.c',ROOT/'runtime/mod_package.c',ROOT/'tests/mods/runtime_test.c',ROOT/'tests/mods/settings_test.c',ROOT/'tests/mods/settings_io.c',*provider,*core,'-lm','-o',build/('mod-test'+extension)])
+    run([*common,'-DXCX_MOD_TESTING',ROOT/'tests/mods/driver.c',ROOT/'runtime/mod_package.c',ROOT/'tests/mods/game_stub.c',ROOT/'tests/mods/runtime_test.c',ROOT/'tests/mods/settings_test.c',ROOT/'tests/mods/settings_io.c',*provider,*core,'-lm','-o',build/('mod-test'+extension)])
     env['MOD_TEST_EXE']=str(build/('mod-test'+extension))
-    run([*common,'-DXCX_MOD_TESTING',ROOT/'tests/mods/settings_driver.c',ROOT/'runtime/mod_package.c',ROOT/'tests/mods/runtime_test.c',ROOT/'tests/mods/settings_test.c',ROOT/'tests/mods/settings_io.c',*provider,*core,'-lm','-o',build/('mod-settings-test'+extension)])
+    run([*common,'-DXCX_MOD_TESTING',ROOT/'tests/mods/settings_driver.c',ROOT/'runtime/mod_package.c',ROOT/'tests/mods/game_stub.c',ROOT/'tests/mods/runtime_test.c',ROOT/'tests/mods/settings_test.c',ROOT/'tests/mods/settings_io.c',*provider,*core,'-lm','-o',build/('mod-settings-test'+extension)])
     env['MOD_SETTINGS_EXE']=str(build/('mod-settings-test'+extension))
     if sys.platform=='linux':
-        run([*common,'-DXCX_MOD_TESTING',ROOT/'tests/mods/lifecycle_driver.c',ROOT/'tests/mods/platform_stub.c',ROOT/'runtime/mods.c',ROOT/'runtime/mod_package.c',ROOT/'tests/mods/runtime_test.c',ROOT/'tests/mods/settings_test.c',ROOT/'tests/mods/settings_io.c',*provider,*core,'-lm','-pthread','-o',build/'mod-lifecycle-test'])
+        run([*common,'-DXCX_MOD_TESTING',ROOT/'tests/mods/lifecycle_driver.c',ROOT/'tests/mods/platform_stub.c',ROOT/'runtime/mods.c',ROOT/'runtime/mod_package.c',ROOT/'tests/mods/game_stub.c',ROOT/'tests/mods/runtime_test.c',ROOT/'tests/mods/settings_test.c',ROOT/'tests/mods/settings_io.c',*provider,*core,'-lm','-pthread','-o',build/'mod-lifecycle-test'])
         env['MOD_LIFECYCLE_EXE']=str(build/'mod-lifecycle-test')
-        run([*common,'-DXCX_MOD_TESTING',ROOT/'tests/mods/startup_driver.c',ROOT/'tests/mods/platform_stub.c',ROOT/'runtime/mods.c',ROOT/'runtime/mod_package.c',ROOT/'tests/mods/runtime_test.c',ROOT/'tests/mods/settings_test.c',ROOT/'tests/mods/settings_io.c',*provider,*core,'-lm','-pthread','-o',build/'mod-startup-test'])
+        run([*common,'-DXCX_MOD_TESTING',ROOT/'tests/mods/startup_driver.c',ROOT/'tests/mods/platform_stub.c',ROOT/'runtime/mods.c',ROOT/'runtime/mod_package.c',ROOT/'tests/mods/game_stub.c',ROOT/'tests/mods/runtime_test.c',ROOT/'tests/mods/settings_test.c',ROOT/'tests/mods/settings_io.c',*provider,*core,'-lm','-pthread','-o',build/'mod-startup-test'])
     run([sys.executable,'-B','-m','unittest','discover','-s','tests/mods','-p','test_*.py','-v'])
     all_lua=[p for p in sorted(lua.glob('*.c')) if p.name!='luac.c']
     run([*common,*all_lua,'-lm','-o',build/('lua-regressions'+extension)])

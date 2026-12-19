@@ -365,6 +365,17 @@ class ModState(unittest.TestCase):
         out = self.run_script(*self.load('gamedataa', 2000), f'get 1 {FLAG}')
         self.assertEqual(self.answers(out, 'get'), [['1', '8']])
 
+    def test_a_load_says_which_version_of_each_mod_wrote_the_save(self):
+        # save.loaded's saved_version: the mod's version in the save's section; nothing for a mod the save lacks or a
+        # New Game
+        self.run_script(f'set 1 {FLAG} 7', *self.save())
+        self.assertEqual(self.state()['mods']['isle']['version'], '2')
+        out = self.run_script(*self.load(), 'saved isle', 'saved reef', 'saved nobody')
+        self.assertEqual(self.answers(out, 'saved'), [['1', '2'], ['1' if 'reef' in self.state()['mods'] else '0',
+                                                                    self.state()['mods'].get('reef', {}).get('version', '-')], ['0', '-']])
+        out = self.run_script(*self.load(), 'title', 'time 0', 'present 10', 'world', 'present 200', 'saved isle')
+        self.assertEqual(self.answers(out, 'saved'), [['0', '-']])
+
     def test_a_big_file_reads_back(self):
         # big enough that growing the read buffer by one byte moves it (a pointer taken before that went stale once)
         sets = [f'set 1 {FLAG + 100 + i} {i + 1}' for i in range(3000)]

@@ -2,7 +2,7 @@
 
 ## Versions and capabilities
 
-The package manifest requires `api=1`, `language=lua55-basic-v1` and a three-component numeric package version. Settings schema 1 and optional action declarations use the existing Lua API 1. Menu registration has its own explicit version 1 and location `online`. Native lifecycle ABI 1.0 and command/status ABI 2.0 are distinct exact-version C interfaces; neither silently falls back. Provider manifest schema 2 requires the generic host-service and actual game version when you select that schema. Schema 1 does not carry those compatibility fields. Source-only packages have no native ABI/build requirement.
+The package manifest requires `api=1` or `api=2` (game events and actions, [lua-mods.md](../lua-mods.md)), `language=lua55-basic-v1` and a three-component numeric package version. Settings schema 1 and optional action declarations use the existing Lua API 1. Menu registration has its own explicit version 1 and location `online`. Native lifecycle ABI 1.0 and command/status ABI 2.0 are distinct exact-version C interfaces; neither silently falls back. Provider manifest schema 2 requires the generic host-service and actual game version when you select that schema. Schema 1 does not carry those compatibility fields. Source-only packages have no native ABI/build requirement.
 
 | Capability | Status in this candidate | Boundary |
 | --- | --- | --- |

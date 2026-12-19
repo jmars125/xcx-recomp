@@ -23,7 +23,7 @@ static const char *install(const ModNativeUi *r){
     registered=*r;registered.epoch=epoch;
     return NULL;
 }
-static int healthy(const ModNativeUi *r){ModSnapshot s;mod_ui_snapshot(&s);for(int i=0;i<s.count;++i)if(!strcmp(r->owner,s.mods[i].id)&&s.mods[i].status==MOD_LOADED)return 1;return 0;}
+static int healthy(const ModNativeUi *r){return mod_ui_loaded(r->owner,NULL);}
 int mod_native_ui_confirm_text(unsigned option,const char *text){
     if(option>=MOD_NATIVE_ACTIONS)return 0;
     lock();ModNativeUi r=registered;int ok=supported>0&&r.epoch==epoch;

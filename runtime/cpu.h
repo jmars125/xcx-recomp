@@ -64,6 +64,10 @@ int rt_battle_spoils_step(Cpu *c);             // battle_spoils.c: the spoils wi
 int rt_battle_spoils_open(Cpu *c);
 int rt_battle_spoils_busy(Cpu *c);
 int rt_battle_spoils_hud(Cpu *c);
+void rt_watch_family(Cpu *c);                // game_watch.c: the game counts a defeat for the enemy's family (x0)
+void rt_field_defeat(Cpu *c);                 // game_field.c: the game reported a defeated enemy (w1 = its row)
+void rt_watch_jump(Cpu *c);                  // game_watch.c: the game asks for a map jump (x0 = the request)
+void rt_field_notice(Cpu *c);                 // game_field.c: the game's own notice window updates (x0)
 void rt_battle_music_pick(Cpu *c);             // battle_music.c: before the game picks the music layer to play
 void rt_battle_music_lock(Cpu *c, int start);  // battle_music.c: before a battle lock starts or ends
 void rt_file_cancel_check(uint64_t holder);   // file_cancel.c: a file holder may only cancel its own read

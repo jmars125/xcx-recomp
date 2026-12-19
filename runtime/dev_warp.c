@@ -46,6 +46,7 @@
 
 #include "battle_actors.h"
 #include "dev_warp.h"
+#include "mod_events.h"
 #include "host.h"
 #include "platform/platform.h"
 #include "test_hooks.h"
@@ -200,9 +201,10 @@ static int warp_position(Cpu *c, uint32_t z, const float to[3], int any_zone, fl
 }
 
 // Entry hook of the game's frame update. Everything the game's functions may change is put back for the update.
-// The dev grant (dev_grant.c, a test hook) runs its calls from here too.
+// The dev grant (dev_grant.c, a test hook) and the mods' actions (mod_events.c) run their calls from here too.
 void rt_dev_warp_frame(Cpu *c) {
     if (TEST_HOOKS_ON()) dev_grant_frame(c);
+    mod_actions_frame(c);   // what mods asked for (mod_events.c): here, before the game's updates, is its safe point
     int g = __atomic_load_n(&go, __ATOMIC_ACQUIRE), want = GO_REQUEST;
     if (!(g & GO_SETTING) &&
         !(g == GO_REQUEST && __atomic_compare_exchange_n(&go, &want, GO_BUSY, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)))

@@ -277,6 +277,8 @@
  "mods.skip_move_failed": "\"{folder}\" in the mods folder could not be moved to the layout the game reads: {detail}",
  "mods.bad_id": "\"{id}\" is not a usable mod name: rename the archive to start with a letter.",
  "mods.not_installed": "{id} is not installed.",
+ "mods.lua_limit": "{mod} stays off: only {max} Lua mods can be on at once. Turn one off first.",
+ "mods.lua_over_limit": "Only {max} Lua mods run at once, and more are turned on: {mods} stay off until others are turned off.",
  "mods.not_in_library": "{id} is not in the mod library.",
  "mods.failed": "The change failed: {detail}",
  "mods.busy_close": "Wait for the change to finish before closing the window.",

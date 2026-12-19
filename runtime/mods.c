@@ -1,6 +1,7 @@
 // Ordinary-game lifecycle adapter. Lua executes only on this dedicated host thread.
 #include "mods.h"
 #include "mod_internal.h"
+#include "mod_game.h"
 #include "mod_menu.h"
 #include "mod_native_ui.h"
 #include "platform/platform.h"
@@ -39,6 +40,9 @@ static void worker(void *unused) {
     mod_runtime_stop(runtime);
 }
 static void wake_worker(void) {plat_mutex_lock(&lock);plat_cond_broadcast(&condition);plat_mutex_unlock(&lock);}
+// From the game's threads (mod_game.c): a wake that never waits. When the lock is busy the worker is awake or about to
+// look again within its idle wait.
+static void wake_worker_try(void) {if(plat_mutex_trylock(&lock)){plat_cond_broadcast(&condition);plat_mutex_unlock(&lock);}}
 void rt_mods_start(void) {
     if (started) return;
     started=1;
@@ -63,7 +67,7 @@ void rt_mods_start(void) {
         if (!slash || (size_t)(slash-root)+6>=sizeof root) return;
         strcpy(slash+1,"mods");
     }
-    mod_menu_reset();mod_native_ui_reset();mod_native_ui_set_wake(wake_worker);
+    mod_menu_reset();mod_native_ui_reset();mod_native_ui_set_wake(wake_worker);mod_game_set_wake(wake_worker_try);
     extern int rt_native_ui_capable(void);mod_native_ui_support(rt_native_ui_capable());
     extern int rt_mod_menu_capable(void);mod_menu_support(rt_mod_menu_capable());
     plan=mod_packages_read(root,log_message);
@@ -77,7 +81,7 @@ void rt_mods_start(void) {
     plat_mutex_unlock(&lock);
 }
 void rt_mods_shutdown(void) {
-    mod_menu_support(0);mod_menu_invalidate();mod_native_ui_support(0);mod_native_ui_invalidate();mod_native_ui_set_wake(NULL);
+    mod_menu_support(0);mod_menu_invalidate();mod_native_ui_support(0);mod_native_ui_invalidate();mod_native_ui_set_wake(NULL);mod_game_set_wake(NULL);
     plat_mutex_lock(&lock);
     mod_ui_shutdown();
     atomic_store_explicit(&stopping,1,memory_order_release); plat_cond_broadcast(&condition);

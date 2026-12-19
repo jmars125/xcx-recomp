@@ -1,0 +1,121 @@
+// runtime/game_watch.c on its own, for tests/game_watch_test.py: the events it tells, the family of a defeat, and the
+// watch standing still while nobody listens. No game files: the game's memory
+// is a buffer laid out at the offsets the watch reads.
+#include <stdio.h>
+#include <stdlib.h>
+#include "../runtime/game_watch.c"
+
+static int fails, listened, world = 1;
+static uint32_t loads, zone;
+static float pos[3];
+static int here = 1;
+uint32_t mod_state_save_loads(void) { return loads; }
+int rt_world_loaded(void) { return world; }
+static uint64_t now_ns;
+uint64_t kern_now_ns(void) { return now_ns; }
+uint32_t dev_warp_zone(void) { return zone; }
+int dev_warp_player_pos(float p[3]) {
+    if (here) memcpy(p, pos, sizeof pos);
+    return here;
+}
+static uint8_t *mem;   // the module's image, up to the wipe state's pointer
+static uint8_t gdata[0x92000], wipe[0x20];
+static RtLoaded mod;
+const RtLoaded *ldr_module(int i) { return i ? NULL : &mod; }
+int mod_events_listened(uint32_t kind) { (void)kind; return listened; }
+
+// What was told, in order, with the event's first two values.
+static char told[512];
+static void note(char who, uint32_t kind, const uint32_t *a) {
+    char s[48];
+    snprintf(s, sizeof s, "%c%u:%u,%u ", who, kind, a ? a[0] : 0, a ? a[1] : 0);
+    strncat(told, s, sizeof told - strlen(told) - 1);
+}
+void mod_event_fire(uint32_t kind, const uint32_t *a, int n) { note('M', kind, n ? a : NULL); }
+
+#define WANT(cond, ...) do { if (!(cond)) fails++, printf("FAIL line %d: ", __LINE__), printf(__VA_ARGS__), puts(""); } while (0)
+#define TOLD(s) do { WANT(!strcmp(told, s), "told \"%s\", wanted \"%s\"", told, s); told[0] = 0; } while (0)
+
+static void set_stats(uint32_t fast_travels, uint32_t wiped) {
+    memcpy(gdata + GW_STATS + (GW_FAST_TRAVEL - 512) * 4, &fast_travels, 4);
+    memcpy(wipe + 0x10, &wiped, 4);
+}
+// A present: time moves on by a frame
+static void present(void) { now_ns += 16666667ull, game_watch_update(); }
+static void map_jump(void) { Cpu c = {0}; rt_watch_jump(&c); }
+
+int main(void) {
+    mem = calloc(1, GW_WIPE_STATE + 8);
+    if (!mem) return 2;
+    mod.base = (uint64_t)(uintptr_t)mem;
+    const uint64_t gd = (uint64_t)(uintptr_t)gdata, ws = (uint64_t)(uintptr_t)wipe;
+    memcpy(mem + GW_DATA, &gd, 8), memcpy(mem + GW_WIPE_STATE, &ws, 8);
+    zone = 1501;
+
+    // nobody listens: nothing is read or told, and a map jump is not even noted
+    set_stats(3, 0), present();
+    set_stats(4, GW_WIPE_BIT), present();
+    map_jump();
+    WANT(!game_watch_running() && !game_watch_jumping(), "running with nobody listening");
+    zone = 1601, present();
+    TOLD("");
+
+    // a mod listens: the first values are taken in, then a rise, a wipe turning on (once), and nothing more
+    listened = 1, zone = 1501;
+    present();
+    TOLD("");
+    set_stats(5, 0), present();
+    TOLD("M4:0,0 ");
+    set_stats(5, GW_WIPE_BIT), present(), present();
+    TOLD("M5:0,0 ");
+    set_stats(5, 0), present();
+    TOLD("");
+
+    // a map jump that lands in another zone: zone.moved with where it landed and where it started
+    map_jump(), present();
+    WANT(game_watch_jumping(), "the jump was not noted");
+    zone = 0, here = 0, present();             // the load
+    zone = 1601, here = 1, present();
+    TOLD("M6:1601,1501 ");
+    WANT(!game_watch_jumping(), "the jump is still under way");
+    // one that lands where it started is no move; a border walked later is not taken for it
+    map_jump(), present(), zone = 0, here = 0, present(), zone = 1601, here = 1, present();
+    for (int i = 0; i < 70; i++) present();    // settled
+    zone = 1701, present();
+    TOLD("");
+    // one from before a save load is dropped
+    map_jump(), present(), loads++, zone = 0, here = 0, present(), zone = 1501, here = 1, present();
+    TOLD("");
+
+    // coming into New LA from the field, and not between its districts or on the way out
+    zone = 1501, present(), zone = 1001, present();
+    TOLD("M7:1001,1501 ");
+    zone = 1101, present(), zone = 1501, present(), zone = 0, present(), zone = 1401, present();
+    TOLD("M7:1401,1501 ");
+
+    // the family the game counted, taken once
+    {
+        static uint8_t enemy[0x4000];
+        const uint16_t fam = 610;
+        memcpy(enemy + GW_FAMILY_AT, &fam, 2);
+        Cpu c = {0};
+        c.x[0] = (uint64_t)(uintptr_t)enemy;
+        rt_watch_family(&c);
+        WANT(game_watch_family_take() == 610 && game_watch_family_take() == 0, "the family");
+        c.x[0] = 0, rt_watch_family(&c);
+        WANT(game_watch_family_take() == 0, "a family without an enemy");
+    }
+
+    // nobody listens again: travels made then are not told once a listener is back; the title stops it too
+    listened = 0, present();
+    set_stats(9, 0), present();
+    listened = 1, present();
+    TOLD("");
+    world = 0, map_jump(), present(), world = 1;
+    zone = 1601, present();
+    TOLD("");
+
+    printf("%s: %d failure(s)\n", fails ? "FAIL" : "ok", fails);
+    free(mem);
+    return fails != 0;
+}

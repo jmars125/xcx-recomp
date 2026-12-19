@@ -496,6 +496,10 @@ int main(int argc, char **argv) {
             mod_state_owner(a);
         } else if (!strcmp(cmd, "vset") && sscanf(line, "%*s %127s %127s %lu", a, b, &u1) == 3) {
             mod_state_set_value(a, b, (uint32_t)u1);
+        } else if (!strcmp(cmd, "saved") && sscanf(line, "%*s %127s", a) == 1) {   // save.loaded's saved_version
+            char v[32] = "-";
+            int ok = mod_state_saved_version(a, v, sizeof v);
+            printf("saved %d %s\n", ok, ok ? v : "-");
         } else if (!strcmp(cmd, "vget") && sscanf(line, "%*s %127s %127s", a, b) == 2) {
             uint32_t v = 0;
             int ok = mod_state_value(a, b, &v);

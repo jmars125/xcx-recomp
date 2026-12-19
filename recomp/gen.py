@@ -57,6 +57,7 @@ import appendage  # noqa: E402
 import save_pages  # noqa: E402
 import battle_results  # noqa: E402
 import battle_spoils  # noqa: E402
+import field  # noqa: E402
 import battle_music  # noqa: E402
 import dev_warp  # noqa: E402
 import grass_empty  # noqa: E402
@@ -270,6 +271,7 @@ class Emitter:
         self.mod = mod
         self.battle_results = battle_results.verified(mod)
         self.battle_spoils = battle_spoils.verified(mod)
+        self.field = field.verified(mod)
         self.battle_music = battle_music.verified(mod)
         self.appendage = appendage.verified(mod)
         self.save_pages = save_pages.verified(mod)
@@ -514,6 +516,8 @@ class Emitter:
                 raise ValueError(f'Battle results: hook site {entry:#x} is in a function with an unresolved jump')
             if self.battle_spoils and battle_spoils.entry(mod, entry):
                 raise ValueError(f'Battle spoils: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.field and field.entry(mod, entry):
+                raise ValueError(f'field hooks: hook site {entry:#x} is in a function with an unresolved jump')
             if self.battle_music and battle_music.entry(mod, entry):
                 raise ValueError(f'Battle music: hook site {entry:#x} is in a function with an unresolved jump')
             if self.file_cancel and file_cancel.entry(mod, entry):
@@ -556,6 +560,8 @@ class Emitter:
             if self.battle_results and (hook := battle_results.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.battle_spoils and (hook := battle_spoils.entry(mod, entry)):
+                out.append('    ' + hook)
+            if self.field and (hook := field.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.battle_music and (hook := battle_music.entry(mod, entry)):
                 out.append('    ' + hook)

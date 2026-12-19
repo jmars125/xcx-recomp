@@ -19,6 +19,7 @@ static pthread_mutex_t mutex=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t condition=PTHREAD_COND_INITIALIZER;
 void plat_mutex_lock(PlatMutex *m) { (void)m; pthread_mutex_lock(&mutex); }
 void plat_mutex_unlock(PlatMutex *m) { (void)m; pthread_mutex_unlock(&mutex); }
+int plat_mutex_trylock(PlatMutex *m) { (void)m; return !pthread_mutex_trylock(&mutex); }
 void plat_cond_wait(PlatCond *c,PlatMutex *m) { (void)c; (void)m; pthread_cond_wait(&condition,&mutex); }
 void plat_cond_broadcast(PlatCond *c) { (void)c; pthread_cond_broadcast(&condition); }
 void plat_sleep_ms(uint32_t ms) { struct timespec t={ms/1000,(long)(ms%1000)*1000000}; nanosleep(&t,NULL); }

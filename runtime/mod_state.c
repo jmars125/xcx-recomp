@@ -1246,7 +1246,13 @@ static void drop_raw(int i) {
 }
 
 // Drops the stored values older than generation g, and the kept sections.
+// The version each mod's section of the save that loaded last was written by (mod_state_saved_version), under lock.
+enum { SAVED_VERSIONS = 64 };
+static struct { char owner[64], version[32]; } saved_versions[SAVED_VERSIONS];
+static int nsaved_versions;
+
 static void clear_state(uint32_t g) {
+    nsaved_versions = 0;
     int n = 0;
     for (int i = 0; i < nvals; i++)
         if (vals[i].gen >= g) vals[n++] = vals[i];
@@ -2096,7 +2102,14 @@ static void read_section(J *j, const char *owner) {
     while (!j->bad && jmember(j, &first, &fk, &fkn)) {
         if (jeq(fk, fkn, "flags") || jeq(fk, fkn, "rewards")) read_values(j, owner, 0);
         else if (jeq(fk, fkn, "values")) read_values(j, owner, 1);
-        else jskip(j);   // version, and parts a newer runtime added: rebuilt per mod
+        else if (jeq(fk, fkn, "version")) {   // the mod's version when it was saved: save.loaded's saved_version
+            const char *s; int n;
+            if (!jstr(j, &s, &n)) { j->bad = 1; return; }
+            int had = 0;   // a section read again (a mod switched back on) is the same save's
+            for (int i = 0; i < nsaved_versions && !had; i++) had = !strcmp(saved_versions[i].owner, owner);
+            if (!had && n && nsaved_versions < SAVED_VERSIONS && jcopy(saved_versions[nsaved_versions].version, sizeof saved_versions[0].version, s, n))
+                snprintf(saved_versions[nsaved_versions].owner, sizeof saved_versions[0].owner, "%s", owner), nsaved_versions++;
+        } else jskip(j);   // parts a newer runtime added: rebuilt per mod
     }
 }
 
@@ -3001,6 +3014,77 @@ void mod_state_set_value(const char *owner, const char *name, uint32_t v) {
     plat_mutex_unlock(&lock);
 }
 
+// The answer of a declared flag by owner and name ("" none), the lock held (mod_state_flag_value, ..._set_flag).
+static void answer_of(const char *owner, const char *name, char answer[MOD_ID_ANSWER], int *say) {
+    answer[0] = 0;
+    *say = 0;
+    for (int i = 0; i < ndecls; i++)
+        if (decls[i].kind == K_FLAG && !strcmp(decls[i].owner, owner) && !strcmp(decls[i].name, name)) {
+            answer_of_decl(&decls[i], answer, say);
+            return;
+        }
+}
+
+// A flag a mod's mod.json declares, by its owner and name there (runtime/mod_events.c, a mod's flag action): its type
+// (the game's flag type, its bits) or 0 when the owner is off or declares no such flag.
+int mod_state_owner_on(const char *owner) {
+    if (!owner || !enabled()) return 0;
+    plat_mutex_lock(&lock);
+    init_once();
+    const int on = owner_on(owner);
+    plat_mutex_unlock(&lock);
+    return on;
+}
+
+uint32_t mod_state_flag_type(const char *owner, const char *name) {
+    if (!owner || !name || !enabled()) return 0;
+    uint32_t type = 0;
+    plat_mutex_lock(&lock);
+    init_once();
+    for (int i = 0; i < ndecls && !type; i++)
+        if (decls[i].kind == K_FLAG && !strcmp(decls[i].owner, owner) && !strcmp(decls[i].name, name) && owner_on(owner))
+            type = decls[i].type;
+    plat_mutex_unlock(&lock);
+    return type;
+}
+
+// Such a flag's value now (0 until set); 1 when it is declared and on.
+int mod_state_flag_value(const char *owner, const char *name, uint32_t *v) {
+    if (!mod_state_flag_type(owner, name)) return 0;
+    char answer[MOD_ID_ANSWER];
+    uint32_t got = 0;
+    int say, nobody;
+    plat_mutex_lock(&lock);
+    answer_of(owner, name, answer, &say);
+    plat_mutex_unlock(&lock);
+    if (flag_answer(owner, name, answer, &got, &nobody)) {
+        if (nobody && say) answer_said(owner, name, answer);
+    } else {
+        plat_mutex_lock(&lock);
+        const Value *e = val_of(owner, name, 0);
+        got = e ? e->value : 0;
+        plat_mutex_unlock(&lock);
+    }
+    if (v) *v = got;
+    return 1;
+}
+
+// Sets such a flag as the game's flag set would (mod_flag_set): kept in the mod state under its owner and name. 1 when
+// it is declared and on.
+int mod_state_set_flag(const char *owner, const char *name, uint32_t v) {
+    if (!mod_state_flag_type(owner, name)) return 0;
+    char answer[MOD_ID_ANSWER];
+    int say;
+    plat_mutex_lock(&lock);
+    answer_of(owner, name, answer, &say);
+    plat_mutex_unlock(&lock);
+    if (flag_hear(owner, name, answer, v)) return 1;
+    plat_mutex_lock(&lock);
+    val_set(owner, name, 0, v);
+    plat_mutex_unlock(&lock);
+    return 1;
+}
+
 uint32_t mod_state_loads(void) {
     plat_mutex_lock(&lock);
     uint32_t n = loads;
@@ -3011,6 +3095,22 @@ uint32_t mod_state_loads(void) {
 uint32_t mod_state_switches(void) {
     plat_mutex_lock(&lock);
     uint32_t n = switches;
+    plat_mutex_unlock(&lock);
+    return n;
+}
+
+int mod_state_saved_version(const char *owner, char *out, int cap) {
+    int found = 0;
+    plat_mutex_lock(&lock);
+    for (int i = 0; i < nsaved_versions && !found; i++)
+        if (!strcmp(saved_versions[i].owner, owner)) found = 1, snprintf(out, (size_t)cap, "%s", saved_versions[i].version);
+    plat_mutex_unlock(&lock);
+    return found;
+}
+
+uint32_t mod_state_save_loads(void) {
+    plat_mutex_lock(&lock);
+    uint32_t n = loads - switches;
     plat_mutex_unlock(&lock);
     return n;
 }

@@ -19,6 +19,7 @@ import avatar_beard  # noqa: E402
 import avatar_hair  # noqa: E402
 import battle_results  # noqa: E402
 import battle_spoils  # noqa: E402
+import field  # noqa: E402
 import battle_music  # noqa: E402
 import file_cancel  # noqa: E402
 import grass_empty  # noqa: E402
@@ -149,6 +150,10 @@ class HookSites(unittest.TestCase):
     def test_battle_spoils(self):
         self.check(battle_spoils)
         self.mismatch(battle_spoils)
+
+    def test_field(self):
+        self.check(field)
+        self.mismatch(field)
 
     def test_battle_music(self):
         self.check(battle_music)

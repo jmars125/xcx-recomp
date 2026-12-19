@@ -522,6 +522,7 @@ int rt_battle_spoils_available(void);                      // this game build ha
 int rt_battle_spoils_on(void);                             // Streamlined, on a build with the hooks
 // ---- battle music (battle_music.c): XCX_BATTLE_MUSIC
 void rt_battle_music_update(void);                         // every present
+void rt_field_update(void);                                // game_field.c: every present, the field's HUD state
 int rt_battle_music_available(void);                       // this game build has the hook (the 2.0.0 update)
 // ---- day length (day_length.c): XCX_DAY_LENGTH, the game clock's speed
 void rt_day_length_update(void);                           // every present

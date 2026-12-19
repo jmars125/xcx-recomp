@@ -61,12 +61,14 @@ extern "C" {
 #include "ui/menu.h"
 #include "ui_text.h"
 #include "shader_prepare.h"
+#include "mod_events.h"
 // host.h and vk.h pull in cpu.h, which is C only: the functions the menu needs from them, as declared there.
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void vk_queue_lock(void);
 void vk_queue_unlock(void);
 void res_sizes(unsigned out[2], unsigned scene[2]);
 double frame_step_limit_hz(void);
+void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]);
 const char *vk_upscale_mode(void);   // vk_upscale.c: the mode the upscaler last ran in ("DLAA", "Native AA", "Quality", ...); NULL while off
 const char *vk_upscale_started(void);   // vk_upscale.c: the temporal upscaler chosen at start ("dlss", "fsr4"), NULL none
 int rt_day_length_state(void);
@@ -4026,7 +4028,35 @@ static void plan_after_frame(bool open, const char **shot) {
     }
 }
 
-extern "C" void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]);   // gfx_present.c: where the picture sits
+// A mod's toast (mod_events.c, a mod's toast action): one line of the mod's own text on a notice card at the top left,
+// flush with the 16:9 picture's left edge, slanted right end, a teal strip, sliding in and fading out over MOD_TOAST_MS.
+// The panel and its place are the reference notice look (panel (6, 12, 26) at 232, top 33 px per 720 lines). A toast
+// waits while the game's own notice is up, so cards never meet.
+static void mod_toast_draw(const MenuTarget *t) {
+    char text[MOD_ACT_TEXT];
+    uint64_t at;
+    if (!mod_toast_now(text, sizeof text, &at)) return;
+    const float total = MOD_TOAST_MS / 1000.0f, s = (float)(plat_now_ns() / 1000000 - at) / 1000.0f;
+    if (s < 0 || s > total) return;
+    int r[4];
+    gfx_fit_rect(16, 9, (int)t->width, (int)t->height, r);
+    const float X = (float)r[0], Y = (float)r[1], H = (float)r[3], u = H / 720.0f;
+    ImDrawList *dl = g_open.load(std::memory_order_relaxed) ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList();
+    ImFont *f = ImGui::GetFont();
+    const ImVec2 ts = f->CalcTextSizeA(16 * u, FLT_MAX, 0, text);
+    const float w = fmaxf(240 * u, 18 * u + ts.x + 16 * u);
+    const float slide = s < 0.25f ? 1 - s / 0.25f : 0, al = s > total - 0.5f ? (total - s) / 0.5f : 1.0f;
+    const float h = 36 * u, sl = 14 * u, x0 = X - slide * (w + sl), y0 = Y + 33 * u;
+    const ImVec2 q[4] = {{x0, y0}, {x0 + w + sl, y0}, {x0 + w, y0 + h}, {x0, y0 + h}};
+    dl->AddConvexPolyFilled(q, 4, IM_COL32(6, 12, 26, (int)(232 * al)));
+    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + 6 * u, y0 + h), IM_COL32(126, 219, 229, (int)(255 * al)));   // teal strip
+    dl->AddText(f, 16 * u, ImVec2(x0 + 18 * u, y0 + (h - ts.y) * 0.5f), IM_COL32(232, 246, 255, (int)(255 * al)), text);
+}
+static bool mod_toast_live(void) {
+    uint64_t at;
+    const uint64_t now_ms = plat_now_ns() / 1000000;
+    return mod_toast_now(NULL, 0, &at) && now_ms >= at && now_ms - at <= MOD_TOAST_MS;
+}
 
 static void perf_draw(const MenuTarget *t, float scale) {
     if (upd_ui_live()) {   // the title screen's update card, flush with the 16:9 picture's left edge
@@ -4197,7 +4227,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
             g_tab_request = 0;
             set_open(1);
             open = true;
-        } else if (!g_perf_mode && prep_pct < 0 && !notice && !deck_tip_active(open) && !spoils_panel_live() && !upd_ui_live() &&
+        } else if (!g_perf_mode && prep_pct < 0 && !notice && !deck_tip_active(open) && !spoils_panel_live() && !mod_toast_live() && !upd_ui_live() &&
                    !spoils_panel_font_old() &&   // the names' font is made as the world loads, not at the first fight
                    !(TEST_HOOKS_ON() && (plan_in_step() || rt_perf_step_status(NULL, 0)))) {
             // nothing to show (no overlay, no preparation progress, no test plan or perf stepper box): the overlay
@@ -4311,6 +4341,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
         ImGui::GetStyle() = g_base_scaled;
     }
     spoils_panel_draw((int)t->width, (int)t->height, open);
+    mod_toast_draw(t);
     perf_draw(t, scale);
     prep_draw(scale, prep_pct);
     notice_draw(scale, (float)t->width, prep_pct >= 0);

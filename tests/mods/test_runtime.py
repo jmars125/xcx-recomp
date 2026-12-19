@@ -47,7 +47,7 @@ class Production(unittest.TestCase):
         self.assertIn('beta initialized',self.run_host())
     def test_manifest_rejections_keep_unrelated(self):
         path=self.root/'alpha/mod.ini'; original=path.read_text()
-        for bad in [original.replace('api=1','api=2'),original.replace('version=0.1.0','version=bad'),original+'api=1\n',original.replace('id=alpha','id=wrong')]:
+        for bad in [original.replace('api=1','api=3'),original.replace('version=0.1.0','version=bad'),original+'api=1\n',original.replace('id=alpha','id=wrong')]:
             path.write_text(bad,encoding='utf-8'); out=self.run_host()
             self.assertIn('alpha:',out); self.assertIn('beta initialized',out)
     def test_missing_disabled_and_cyclic_dependencies(self):
@@ -84,9 +84,13 @@ class Production(unittest.TestCase):
         self.assertIn('not enough memory',out)
         self.assertIn('beta received host.started',out)
     def test_aggregate_and_log_bounds(self):
-        costly=script(event='local n=0; for i=1,6000 do n=n+i end')
+        costly=script(event="local n=0; for i=1,6000 do n=n+i end; host.log('started')")
         for id in ['alpha','costb','costc']: self.add(id,costly)
-        self.enable('alpha','costb','costc','beta'); out=self.run_host(); self.assertIn('aggregate dispatch budget exceeded',out)
+        self.enable('alpha','costb','costc','beta'); out=self.run_host()
+        # host.started: a mod starts only with a whole call's steps left in the batch's pool, so the costly ones each
+        # wait for a batch of their own; none is cut short or faulted
+        self.assertNotIn('missed',out); self.assertNotIn(' error',out)
+        for id in ['alpha','costb','costc']: self.assertIn(f'mods: {id} log event: started',out)
         self.assertIn('beta received host.started',out)
         self.enable('alpha','beta'); self.write('alpha',script(event="for i=1,1000 do host.log('bounded') end"))
         self.assertLessEqual(self.run_host().count('bounded'),16)
@@ -115,8 +119,20 @@ class Production(unittest.TestCase):
         p=subprocess.run([os.environ['MOD_LIFECYCLE_EXE'],str(self.root)],capture_output=True,text=True,timeout=5)
         self.assertEqual(p.returncode,0,p.stdout+p.stderr)
         self.assertNotIn('ready init',p.stdout)
+    def test_requires_past_the_32nd_mod(self):
+        # dependency sets are a bitset sized by MOD_LIMIT, no longer 32 bits: the first mod in the list requires one
+        # that requires the 7th and the 38th
+        ids=['d%02d'%i for i in range(40)]
+        for id in ids: self.add(id,script(),requires={'d39':'d38','d38':'d33,d02'}.get(id,''))
+        self.enable(*reversed(ids)); out=self.run_host()
+        for id in ids: self.assertIn(f'mods: {id} ready init',out)
+        self.assertLess(out.index('mods: d02 ready init'),out.index('mods: d38 ready init'))
+        self.assertLess(out.index('mods: d38 ready init'),out.index('mods: d39 ready init'))
     def test_id_limit_and_duplicates(self):
         self.enable('alpha','alpha','beta'); out=self.run_host(); self.assertIn('duplicate enabled ID',out); self.assertIn('beta initialized',out)
-        self.enable(*['id'+str(i) for i in range(17)]); self.assertIn('configuration rejected',self.run_host())
+        # past 64 the first 64 in the list run and the rest stay off, named in the log
+        self.enable('alpha',*['id'+str(i) for i in range(63)],'beta'); out=self.run_host()
+        self.assertIn('beta: not loaded: only 64 Lua mods can be on at once',out)
+        self.assertIn('alpha initialized',out); self.assertNotIn('beta initialized',out)
 
 if __name__=='__main__': unittest.main()

@@ -152,12 +152,47 @@ def kind_of(root, mid, record=None):
     folder = root / mid
     if (folder / 'romfs').is_dir():
         return 'romfs'
-    if (folder / 'mod.ini').is_file():
+    if (folder / 'mod.ini').is_file() or script_mod(folder):
         return 'lua'
     return None
 
 
+def script_mod(folder):
+    """A Lua mod described by its mod.json (runtime/mod_package.c, json_manifest): no mod.ini, and a mod.json whose
+    top-level "script" names a .lua file (runtime/mod_json.h). Its data and rules are a game-file mod's, so it switches
+    in both lists. runtime/mod_library.c, script_mod, is the same."""
+    if (folder / 'mod.ini').is_file():
+        return False
+    try:
+        if (folder / 'mod.json').stat().st_size > 65536:   # looked at before it is read
+            return False
+        data = (folder / 'mod.json').read_bytes()
+    except OSError:
+        return False
+    if len(data) > 65536 or b'\0' in data:
+        return False
+    try:
+        top = json.loads(data.decode('utf-8'))
+    except ValueError:   # not UTF-8 or not JSON: the Lua host refuses it too
+        return False
+    script = top.get('script') if isinstance(top, dict) else None
+    return isinstance(script, str) and len(script) >= 5 and script.endswith('.lua')
+
+
 LISTS = {'romfs': 'romfs-enabled.txt', 'lua': 'enabled.txt'}
+# The Lua mods the game runs at once (runtime/mod_settings.h, MOD_LIMIT): runtime/mod_package.c runs the first 64 in
+# enabled.txt and leaves the rest off. set_enabled refuses one more, as the game's Mods tab does
+# (runtime/mod_library.c, set_enabled_now), and installed() notes the ones a list edited by hand leaves off.
+LUA_ON_MAX = 64
+
+
+def lua_on(root):
+    """The Lua mods enabled.txt turns on, each once, in its order (the game counts them so)."""
+    out = []
+    for i in read_list(root / 'enabled.txt'):
+        if valid_id(i) and i not in out:
+            out.append(i)
+    return out
 
 
 # ---- mods put in mods/ by hand ---------------------------------------------------------------------------------------
@@ -286,8 +321,13 @@ def normalise(root):
         else:
             found = find_romfs(top)
             if not found:
-                if not has_cheats(top):   # a folder of cheats only is the Cheats tab's (runtime/cheats.c)
-                    notes.append(('mods.skip_no_romfs', {'folder': name}))
+                if has_cheats(top):   # a folder of cheats only is the Cheats tab's (runtime/cheats.c)
+                    continue
+                if script_mod(top):   # a Lua mod described by its mod.json: left where it is
+                    if not valid_id(name):
+                        notes.append(('mods.skip_lua_name', {'folder': name}))
+                    continue
+                notes.append(('mods.skip_no_romfs', {'folder': name}))
                 continue
             if len(found) > 1:
                 notes.append(('mods.skip_two_romfs', {'folder': name}))
@@ -528,6 +568,9 @@ def installed(dest, notes=None):
     found = normalise(root)
     if notes is not None:
         notes.extend(found)
+        lua = lua_on(root)
+        if len(lua) > LUA_ON_MAX:
+            notes.append(('mods.lua_over_limit', {'mods': ', '.join(lua[LUA_ON_MAX:]), 'max': LUA_ON_MAX}))
     record = load_record(root)
     on = {k: set(read_list(root / f)) for k, f in LISTS.items()}
     caps = read_capabilities(root, Path(dest) / GAME_EXE if (Path(dest) / GAME_EXE).is_file() else None)
@@ -1019,6 +1062,10 @@ def set_enabled(dest, mid, on):
     kind = kind_of(root, mid)
     if not kind or not (root / mid).is_dir():
         raise ModError('mods.not_installed', id=mid)
+    if on and (kind == 'lua' or script_mod(root / mid)):
+        lua = lua_on(root)
+        if mid not in lua and len(lua) >= LUA_ON_MAX:
+            raise ModError('mods.lua_limit', mod=mid, max=LUA_ON_MAX)
     path = root / LISTS[kind]
     # read once: the game's Mods tab writes the same list, and the later of two writers wins (each writes it whole)
     listed = read_list(path)
@@ -1027,6 +1074,15 @@ def set_enabled(dest, mid, on):
         write_list(path, ids)
     elif mid not in listed:   # a game-file mod goes last, a Lua mod first; one already on keeps its place
         write_list(path, ids + [mid] if kind == 'romfs' else [mid] + ids)
+    if script_mod(root / mid):   # its script (enabled.txt) and its data and rules (romfs-enabled.txt) switch together
+        other = 'lua' if kind == 'romfs' else 'romfs'
+        path = root / LISTS[other]
+        listed = read_list(path)
+        ids = [i for i in listed if i != mid]
+        if not on:
+            write_list(path, ids)
+        elif mid not in listed:
+            write_list(path, ids + [mid] if other == 'romfs' else [mid] + ids)
 
 
 def remove(dest, mid):

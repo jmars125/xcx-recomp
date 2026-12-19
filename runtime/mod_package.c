@@ -3,6 +3,7 @@
 #endif
 // Read and validate all source snapshots before Lua executes any package.
 #include "mod_internal.h"
+#include "mod_json.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -87,15 +88,16 @@ static int manifest(ModPackage *m,char *s,size_t size) {
             char *value=strchr(line,'='); if (!value) return 0; *value++=0;
             unsigned field=0;
             if (!strcmp(line,"id")) { field=1; if (strcmp(value,m->id)) return 0; }
-            else if (!strcmp(line,"api")) { field=2; if (strcmp(value,"1")) {strcpy(m->diagnostic,"Incompatible API: this host requires api=1.");return 0;} }
+            else if (!strcmp(line,"api")) { field=2; if (strcmp(value,"1") && strcmp(value,"2")) {strcpy(m->diagnostic,"Incompatible API: this host offers api=1 and api=2.");return 0;} m->api=value[0]-'0'; }
             else if (!strcmp(line,"language")) { field=4; if (strcmp(value,"lua55-basic-v1")) {strcpy(m->diagnostic,"Incompatible language: requires lua55-basic-v1.");return 0;} }
             else if (!strcmp(line,"version")) { field=8; if (!version(value)) {strcpy(m->diagnostic,"Invalid package version; expected three numeric components.");return 0;} strcpy(m->version,value); }
             else if (!strcmp(line,"name")) { field=32; if (!*value || strlen(value)>96) return 0; strcpy(m->name,value); }
+            else if (!strcmp(line,"coop")) { field=64; if (strcmp(value,"shared") && strcmp(value,"local")) {strcpy(m->diagnostic,"Invalid coop; expected shared or local.");return 0;} m->local=value[0]=='l'; }
             else if (!strcmp(line,"requires")) {
                 field=16;
                 while (*value) {
                     char *comma=strchr(value,','); if (comma) *comma=0;
-                    if (!identifier(value) || m->require_count==MOD_LIMIT) return 0;
+                    if (!identifier(value) || m->require_count==MOD_REQUIRES_MAX) return 0;
                     for (int j=0;j<m->require_count;++j) if (!strcmp(m->requires[j],value)) return 0;
                     strcpy(m->requires[m->require_count++],value);
                     if (!comma) break;
@@ -109,9 +111,29 @@ static int manifest(ModPackage *m,char *s,size_t size) {
     }
     return (fields&15)==15;
 }
+// A package without mod.ini: its mod.json (the data mods' file, docs/mod-state.md) may name its script
+// ("script": "main.lua", a file name of lower case letters, digits, '_' and '-' ending in .lua) with "version" (x.y.z;
+// a bare number N reads as N.0.0), "name", "api" (1 or 2, default 2) and "coop" ("shared", the default, or "local"). Its "id", when there, must be the folder's.
+// Only these top-level members are read. Escaped characters in strings are stepped over (so a card's "Kill \"Chain\""
+// placed before "script" loses nothing); a value read here that holds one is not read, and the key sought never has
+// one. 1 with the script's file name in script.
+static int json_manifest(ModPackage *m,const char *s,size_t size,char *script,size_t cap) {
+    const char *end=s+size,*v;size_t n;int str;
+    if((v=json_value(s,end,"id",&str,&n))&&(!str||n!=strlen(m->id)||memcmp(v,m->id,n)))return 0;
+    if(!(v=json_value(s,end,"script",&str,&n))||!str||n<5||n>=cap||memcmp(v+n-4,".lua",4))return 0;
+    for(size_t i=0;i<n-4;++i)if(!((v[i]>='a'&&v[i]<='z')||(v[i]>='0'&&v[i]<='9')||v[i]=='_'||v[i]=='-'))return 0;
+    memcpy(script,v,n);script[n]=0;
+    m->api=2;if((v=json_value(s,end,"api",&str,&n))){if(str||n!=1||(v[0]!='1'&&v[0]!='2'))return 0;m->api=v[0]-'0';}
+    snprintf(m->version,sizeof m->version,"0.0.0");
+    if((v=json_value(s,end,"version",&str,&n))&&str&&n&&n<24){char t[32];memcpy(t,v,n);t[n]=0;
+        if(version(t))snprintf(m->version,sizeof m->version,"%s",t);else{int digits=1;for(size_t i=0;i<n;++i)digits&=t[i]>='0'&&t[i]<='9';if(digits&&n<10)snprintf(m->version,sizeof m->version,"%s.0.0",t);}}
+    if((v=json_value(s,end,"name",&str,&n))&&str&&n&&n<=96){memcpy(m->name,v,n);m->name[n]=0;}
+    if((v=json_value(s,end,"coop",&str,&n))){if(!str||!((n==6&&!memcmp(v,"shared",6))||(n==5&&!memcmp(v,"local",5)))){strcpy(m->diagnostic,"Invalid \"coop\" in mod.json; expected \"shared\" or \"local\".");return 0;}m->local=n==5;}
+    return 1;
+}
 ModPlan *mod_packages_read(const char *root,ModLog log) {
     size_t length=0;
-    char *enabled=snapshot(root,NULL,"enabled.txt",2048,&length);
+    char *enabled=snapshot(root,NULL,"enabled.txt",MOD_LIST_BYTES,&length);
     if (!enabled) { if (length) {diagnostic(log,"enabled.txt","unsafe, unreadable or oversized configuration; no packages loaded");return NULL;} enabled=calloc(1,1);length=0;if(!enabled)return NULL; }
     if (memchr(enabled,0,length)) { diagnostic(log,"enabled.txt","embedded NUL; no packages loaded"); free(enabled); return NULL; }
     ModPlan *plan=calloc(1,sizeof *plan); if (!plan) { free(enabled); return NULL; }
@@ -126,7 +148,10 @@ ModPlan *mod_packages_read(const char *root,ModLog log) {
                 int found=-1;
                 for (int i=0;i<plan->count;++i) if (!strcmp(plan->mods[i].id,line)) found=i;
                 if (found>=0) { plan->mods[found].rejected=1; diagnostic(log,line,"duplicate enabled ID rejected"); }
-                else if (plan->count==MOD_LIMIT) { diagnostic(log,"enabled.txt","more than 16 IDs; configuration rejected"); free(enabled); mod_packages_free(plan); return NULL; }
+                // Past MOD_LIMIT: the first MOD_LIMIT in the list run, the rest stay off. The Mods tab (mod_library.c,
+                // lua_over_limit) and XCX Setup (installer/mods.py, set_enabled) refuse to turn on one more, and the
+                // tab names any a hand-edited list leaves off.
+                else if (plan->count==MOD_LIMIT) {char t[96];snprintf(t,sizeof t,"not loaded: only %d Lua mods can be on at once, and enabled.txt lists more",MOD_LIMIT);diagnostic(log,line,t);}
                 else strcpy(plan->mods[plan->count++].id,line);
             }
         }
@@ -134,7 +159,7 @@ ModPlan *mod_packages_read(const char *root,ModLog log) {
     }
     free(enabled);
     // Optional bounded inventory: absent IDs are displayed as disabled, never executed.
-    char *catalog=snapshot(root,NULL,"catalog.txt",2048,&length);
+    char *catalog=snapshot(root,NULL,"catalog.txt",MOD_LIST_BYTES,&length);
     if (catalog && !memchr(catalog,0,length)) {
         for (char *line=catalog;line;) {
             char *next=strchr(line,'\n'); if(next)*next++=0;
@@ -152,8 +177,13 @@ ModPlan *mod_packages_read(const char *root,ModLog log) {
     for (int i=0;i<plan->count;++i) for (int j=i+1;j<plan->count;++j) if (strcmp(plan->mods[i].id,plan->mods[j].id)>0) { ModPackage temp=plan->mods[i]; plan->mods[i]=plan->mods[j]; plan->mods[j]=temp; }
     for (int i=0;i<plan->count;++i) {
         ModPackage *m=&plan->mods[i]; if (m->rejected) continue;
-        char *text=snapshot(root,m->id,"mod.ini",4096,&length);
-        if (!text || !manifest(m,text,length)) { m->rejected=1; if(!m->diagnostic[0])strcpy(m->diagnostic,"invalid manifest/API/language/version");diagnostic(log,m->id,m->diagnostic); }
+        char *text=snapshot(root,m->id,"mod.ini",4096,&length),script[64]="main.lua";
+        if (!text && !length) { // no mod.ini: a mod.json that names a script
+            text=snapshot(root,m->id,"mod.json",65536,&length);
+            m->json=1;
+            if (!text || memchr(text,0,length) || !json_manifest(m,text,length,script,sizeof script)) { m->rejected=1; if(!m->diagnostic[0])strcpy(m->diagnostic,"no mod.ini, and no mod.json naming a .lua script with a valid id/api/version");diagnostic(log,m->id,m->diagnostic); }
+        } else if (!text || !manifest(m,text,length)) { m->rejected=1; if(!m->diagnostic[0])strcpy(m->diagnostic,"invalid manifest/API/language/version");diagnostic(log,m->id,m->diagnostic); }
+        if (!m->api) m->api=1;
         free(text);
         if (m->rejected || !m->enabled) {
             ModView view={0};strcpy(view.id,m->id);snprintf(view.name,sizeof view.name,"%s",m->name[0]?m->name:m->id);strcpy(view.version,m->version);
@@ -161,7 +191,7 @@ ModPlan *mod_packages_read(const char *root,ModLog log) {
             snprintf(view.diagnostic,sizeof view.diagnostic,"%s",m->enabled?"Manifest/API/language/version rejected":"Not enabled; restart after editing enabled.txt.");mod_ui_publish(&view);
             m->rejected=1;continue;
         }
-        m->source=snapshot(root,m->id,"main.lua",MOD_SOURCE_LIMIT,&m->source_size);
+        m->source=snapshot(root,m->id,script,MOD_SOURCE_LIMIT,&m->source_size);
         if (!m->source || (m->source_size && (unsigned char)m->source[0]==27)) { m->rejected=1; strcpy(m->diagnostic,"missing/unsafe/oversized source or bytecode");diagnostic(log,m->id,m->diagnostic); }
     }
     for (int pass=0;pass<plan->count;++pass) for (int i=0;i<plan->count;++i) {
@@ -170,13 +200,13 @@ ModPlan *mod_packages_read(const char *root,ModLog log) {
             int found=-1;
             for (int j=0;j<plan->count;++j) if (!strcmp(m->requires[d],plan->mods[j].id) && !plan->mods[j].rejected) found=j;
             if (found<0) { m->rejected=1; strcpy(m->diagnostic,"required package absent/disabled/rejected");diagnostic(log,m->id,m->diagnostic); break; }
-            m->dependencies|=1u<<found;
+            mod_set_add(&m->dependencies,found);
         }
     }
     // Preserve original indexes for dependency masks; core uses this topological order.
-    unsigned ready=0;
-    for (int pass=0;pass<plan->count;++pass) for (int i=0;i<plan->count;++i) if (!plan->mods[i].rejected && (plan->mods[i].dependencies&ready)==plan->mods[i].dependencies) ready|=1u<<i;
-    for (int i=0;i<plan->count;++i) if (!plan->mods[i].rejected && !(ready&(1u<<i))) { plan->mods[i].rejected=1; strcpy(plan->mods[i].diagnostic,"dependency cycle or blocked by cycle");diagnostic(log,plan->mods[i].id,plan->mods[i].diagnostic); }
+    ModSet ready={0};int any=0;
+    for (int pass=0;pass<plan->count;++pass) for (int i=0;i<plan->count;++i) if (!plan->mods[i].rejected && mod_set_within(&plan->mods[i].dependencies,&ready)) {mod_set_add(&ready,i);any=1;}
+    for (int i=0;i<plan->count;++i) if (!plan->mods[i].rejected && !mod_set_has(&ready,i)) { plan->mods[i].rejected=1; strcpy(plan->mods[i].diagnostic,"dependency cycle or blocked by cycle");diagnostic(log,plan->mods[i].id,plan->mods[i].diagnostic); }
     for(int i=0;i<plan->count;++i) {
         ModPackage *m=&plan->mods[i];ModView view={0};strcpy(view.id,m->id);snprintf(view.name,sizeof view.name,"%s",m->name[0]?m->name:m->id);strcpy(view.version,m->version);
         view.status=!m->enabled?MOD_DISABLED:m->rejected?MOD_INCOMPATIBLE:MOD_STARTING;
@@ -184,7 +214,7 @@ ModPlan *mod_packages_read(const char *root,ModLog log) {
         if(view.status==MOD_INCOMPATIBLE) snprintf(view.diagnostic,sizeof view.diagnostic,"%s",m->diagnostic[0]?m->diagnostic:"Package rejected; see log.");
         mod_ui_publish(&view);
     }
-    if (!ready) { mod_packages_free(plan); return NULL; }
+    if (!any) { mod_packages_free(plan); return NULL; }
     return plan;
 }
 void mod_packages_free(ModPlan *plan) { if (plan) { for (int i=0;i<plan->count;++i) free(plan->mods[i].source); free(plan); } }

@@ -228,6 +228,8 @@ static void library_row(const ModLibRow &r,int i,int &index,char *picked,size_t 
         if(red)ImGui::TextColored(ImVec4(1.0f,0.55f,0.5f,1),"%s",needs);else ImGui::TextDisabled("%s",needs);
         ImGui::PopTextWrapPos();
         if(state==UI_MODS_STATE_UPDATE)ImGui::TextDisabled("%s",menu_text(state));
+    }else if(r.over_limit){   // on, but past the MOD_LIMIT Lua mods the game runs: the tab's red, as a mod left out
+        ImGui::PushTextWrapPos(0);ImGui::TextColored(ImVec4(1.0f,0.55f,0.5f,1),"%s",menu_text(UI_MODS_STATE_LUA_LIMIT));ImGui::PopTextWrapPos();
     }else{
         ImGui::TextDisabled("%s",menu_text(state));
     }
@@ -791,7 +793,7 @@ void mods_page(float scale,float bottom,bool focus_first) {
     mods_widget_count=0;mods_retry_visible=false;mods_button_count=0;prio_count=0;memset(prio_off_shown,0,sizeof prio_off_shown);lib_row_count=0;lib_group_count=0;lib_wrapped=0;lib_status_count=0;lib_pane_status[0]=0;lua_page_status[0]=0;
 #endif
     mod_ui_interaction(1);
-    static ModSnapshot snapshot;mod_ui_snapshot(&snapshot);lua_snapshot=&snapshot;
+    static ModSnapshot snapshot;mod_ui_snapshot_since(&snapshot);lua_snapshot=&snapshot;
     static char selected[65];
     if(requested_owner[0]){for(int i=0;i<snapshot.count;++i)if(!strcmp(snapshot.mods[i].id,requested_owner)&&!strcmp(snapshot.mods[i].page_id,requested_page))snprintf(selected,sizeof selected,"%s",requested_owner);requested_owner[0]=0;}
     // Down from the menu's tabs (above this page, in the menu's own window) goes to the library's picked row, as a tab
@@ -835,14 +837,18 @@ void mods_page(float scale,float bottom,bool focus_first) {
             for(int i=0;i<snapshot.count;++i) {
                 const ModView &mod=snapshot.mods[i];ImGui::PushID(mod.id);
                 if(ImGui::Selectable(mod.name[0]?mod.name:mod.id,i==index)) {
-                    if(index!=i){mod_ui_interaction(0);mod_ui_interaction(1);mod_ui_snapshot(&snapshot);}
+                    if(index!=i){mod_ui_interaction(0);mod_ui_interaction(1);mod_ui_snapshot_since(&snapshot);}
                     index=i;snprintf(selected,sizeof selected,"%s",mod.id);
                 }
                 if(focus_first && i==index)focus_here();   // the tab's first focus, as the other tabs' first row
 #ifdef XCX_MOD_UI_TESTING
                 mods_row_low[i]=ImGui::GetItemRectMin();mods_row_high[i]=ImGui::GetItemRectMax();
 #endif
-                ImGui::TextDisabled("%s",status_name(mod.status));ImGui::Spacing();ImGui::PopID();
+                // a running mod with a note (it missed events for the shared step budget, or crowded others out:
+                // mod_runtime.c, budget_cut) stands out in the list; the note itself shows when it is selected
+                if(mod.status==MOD_LOADED&&mod.diagnostic[0])ImGui::TextColored(ImVec4(1.0f,0.82f,0.1f,1),"%s",status_name(mod.status));
+                else ImGui::TextDisabled("%s",status_name(mod.status));
+                ImGui::Spacing();ImGui::PopID();
             }
             ImGui::TableNextColumn();const ModView &mod=snapshot.mods[index];ImGui::PushID(mod.id);
             ImGui::TextUnformatted(mod.name[0]?mod.name:mod.id);ImGui::TextDisabled("%s  %s",mod.id,mod.version);

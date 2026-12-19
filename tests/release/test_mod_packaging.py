@@ -18,7 +18,7 @@ class ModPackaging(unittest.TestCase):
             out = Path(tmp)
             release.build_sources(out)
             for name in ['licenses/lua-LICENSE.txt', 'docs/mods/README.md',
-                         'docs/mods/02-first-mod.md', 'docs/lua-mods.md',
+                         'docs/mods/02-first-mod.md', 'docs/lua-mods.md', 'docs/mod-logic.md',
                          'docs/native-providers.md', 'docs/provider-actions.md',
                          'examples/mods/hello/main.lua', 'examples/mods/hello/mod.ini']:
                 self.assertEqual((out / name).read_bytes(), (ROOT / ('deps/lua/LICENSE.txt' if name.startswith('licenses/') else name)).read_bytes())
