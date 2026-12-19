@@ -2493,7 +2493,7 @@ static void menu_close_keys(bool popup_was_open) {
     bool was_modal = g_modal || binds_modal() || popup_was_open || popup_open_last || upd_ui_window_up();
     popup_open_last = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
     if (g_tab != TAB_ADVANCED) g_modal = false;
-    if (!was_modal) upd_ui_keys(ImGui::GetIO().WantTextInput);   // Y or U: the update window, while a release is out
+    if (!was_modal) upd_ui_keys(ImGui::GetIO().WantTextInput);   // Y or U: the update window, or the check's status
     if (!was_modal && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)))
         set_open(0);
 }
@@ -2506,10 +2506,7 @@ static void layout_menu_classic(uint32_t w, uint32_t h, float scale) {
     ImGui::TextColored(ImVec4(0.35f, 0.86f, 0.96f, 1), "%s", menu_text(UI_MENU_TITLE));
     char version[96];   // right-aligned on the title line
     menu_version(version, sizeof version);
-    if (!upd_ui_plate_classic(version, g_pad_last)) {   // a newer release out (or RecompLauncher): the update plate
-        ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - ImGui::CalcTextSize(version).x);
-        ImGui::TextDisabled("%s", version);
-    }
+    upd_ui_plate_classic(version, g_pad_last);   // the version text, or the update plate (ui/update_ui.cpp)
 
     bool popup_was_open=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId);
     int order[TAB_COUNT];
@@ -2572,15 +2569,11 @@ static float menu_frame(float scale) {
     for (int i = 0; i < 3; i++)   // the small ring marks the game's window headers carry after the title
         dl->AddCircle(ImVec2(a.x + tw + roundf((14 + 13 * i) * scale), a.y + th * 0.5f), 3.5f * scale,
                       IM_COL32(126, 219, 229, 115), 12, 1.0f);
-    ImFont *font = ImGui::GetFont();
     float fs = ImGui::GetFontSize() * 0.78f;
     char version[96];   // right-aligned on the title line
     menu_version(version, sizeof version);
-    // a newer release out (or RecompLauncher): the update plate, at the version text's size (ui/update_ui.cpp)
-    if (upd_ui_plate_game(version, b.x - roundf(22 * scale), a.y + th * 0.5f, fs, scale, g_pad_last)) return th;
-    float vw = font->CalcTextSizeA(fs, FLT_MAX, 0, version).x;
-    dl->AddText(font, fs, ImVec2(b.x - roundf(22 * scale) - vw, roundf(a.y + (th - fs) * 0.5f)), IM_COL32(159, 176, 191, 255),
-                version);
+    // the version text, or the update plate, at the version text's size (ui/update_ui.cpp)
+    upd_ui_plate_game(version, b.x - roundf(22 * scale), a.y + th * 0.5f, fs, scale, g_pad_last);
     return th;
 }
 

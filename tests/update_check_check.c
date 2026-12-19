@@ -1,7 +1,7 @@
 // runtime/update_check.c on its own, for tests/update_check_test.py: the JSON reader, version compare, release
 // filtering, skip, the critical marker, digests, the launcher refusal, due logic and the state file, against a
 // release list we wrote by hand (tests/update_check/feed.json, shaped like the GitHub API's). argv[1] is that folder,
-// argv[2] an empty scratch folder standing in for the game folder's update/. mod_fetch is a stub that copies the feed;
+// argv[2] an empty scratch folder standing in for the game folder's update/. mod_fetch_answer is a stub that copies the feed;
 // the other release lists the checks need are written into the scratch folder as they go.
 // Prints "FAIL file:line: expr" per failed check and "ok <n> checks" at the end; exit 1 on any failure.
 #include <stdarg.h>
@@ -49,14 +49,24 @@ unsigned cfg_version(void) { return cfg_ver; }
 void rt_log(const char *fmt, ...) { (void)fmt; }
 void rt_mods_shutdown(void) {}
 
+// The stub plays GitHub: fetch_status answers (200 with the canned file), fetch_left is X-RateLimit-Remaining;
+// fetch_fail: no answer at all, fetch_local: a failure on this computer, fetch_broken: a 200 that broke off.
 static char fetch_src[1100], fetch_url[600];
 static int fetch_calls;
-static int fetch_fail;
-const char *mod_fetch(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx) {
+static int fetch_fail, fetch_local, fetch_broken;
+static int fetch_status = 200, fetch_left = -1;
+const char *mod_fetch_answer(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx,
+                             FetchAnswer *ans) {
     (void)max; (void)progress; (void)ctx;
     fetch_calls++;
     snprintf(fetch_url, sizeof fetch_url, "%s", url);
-    if (fetch_fail) return "the download failed";
+    *ans = (FetchAnswer){0, -1, false};
+    if (fetch_local) { ans->local = true; return "the download could not be saved: its folder cannot be written"; }
+    if (fetch_fail) return "the server could not be reached; check the internet connection";
+    ans->ratelimit_left = fetch_left;
+    ans->status = fetch_status;
+    if (fetch_status != 200) return fetch_status == 404 ? "the file is no longer at its link" : "the server refused the download";
+    if (fetch_broken) return "the download broke off";
     uint64_t n; uint8_t *d = plat_file_read(fetch_src, &n);
     if (!d) return "no canned file";
     plat_file_write(path, d, n);
@@ -101,7 +111,8 @@ static void new_session(void) {
     plat_mutex_lock(&g_mu);
     list_free(&g_rel);
     g_inited = g_checking = g_failed = g_loaded = g_loading = false;
-    g_checked_at = g_fail_at = 0;
+    g_checked_at = g_fail_at = g_attempt_at = g_saved_attempt = 0;
+    g_fail_kind = UPD_FAIL_NONE;
     g_error[0] = g_skipped[0] = g_card[0] = 0;
     upd_installed_override = NULL;
     g_gen++;
@@ -223,6 +234,213 @@ static void test_filtering_and_fields(const char *dir) {
     list_free(&l);
 }
 
+// The check thread is done (checking is false), without waiting for any writer thread: a failure's state file must
+// already be on disk then.
+static void wait_checking(void) {
+    for (int i = 0; i < 500 && upd_status().checking; i++) plat_sleep_ms(10);
+}
+static bool file_has_now(const char *path, const char *needle) {
+    uint8_t *d = read_all(path);
+    bool has = d && strstr((char *)d, needle);
+    free(d);
+    return has;
+}
+
+static bool file_has(const char *path, const char *needle) {
+    wait_writer();
+    uint8_t *d = read_all(path);
+    bool has = d && strstr((char *)d, needle);
+    free(d);
+    return has;
+}
+
+// The last check's outcome in the snapshot and the state file, the one-minute limit on Check now (an hour after
+// GitHub's limit), a skipped release in the snapshot, and the test feed's stand-in answers.
+static void test_outcomes(const char *feed, const char *scratch) {
+    char real_state[1100], test_state[1100];
+    path_of(real_state, sizeof real_state, "state.json");
+    path_of(test_state, sizeof test_state, "state-test.json");
+    wait_writer();
+    plat_file_delete(real_state);
+    plat_file_delete(test_state);
+    set_feed(NULL);
+    fetch_fail = fetch_local = fetch_broken = 0;
+    fetch_status = 200;
+    fetch_left = -1;
+    snprintf(fetch_src, sizeof fetch_src, "%s", feed);
+
+    // A good check: the outcome and its start are saved.
+    new_session();
+    fake_now += 2 * 86400;
+    int c0 = fetch_calls;
+    upd_title_screen(); wait_done();
+    UpdStatus st = upd_status();
+    CHECK(fetch_calls == c0 + 1 && st.state == UPD_AVAILABLE && !st.failed);
+    CHECK(st.fail == UPD_FAIL_NONE && st.attempt_at == fake_now);
+    CHECK(file_has(real_state, "\"last_result\":\"ok\""));
+    char la[64];
+    snprintf(la, sizeof la, "\"last_attempt\":%lld", (long long)fake_now);
+    CHECK(file_has(real_state, la));
+
+    // Check now: at most once a minute after the last check started; the snapshot carries the time.
+    int c1 = fetch_calls;
+    CHECK(!upd_check_now() && fetch_calls == c1);             // the check above just ran
+    CHECK(upd_check_now_wait() == UPD_CHECK_NOW_GAP && upd_status().check_now_at == fake_now + UPD_CHECK_NOW_GAP);
+    fake_now += 59;
+    CHECK(upd_check_now_wait() == 1 && !upd_check_now());
+    fake_now += 1;
+    CHECK(upd_check_now_wait() == 0 && upd_check_now());
+    wait_done();
+    CHECK(fetch_calls == c1 + 1);
+    // a title screen's check counts too
+    fake_now += 86400 + 1;
+    upd_title_screen(); wait_done();
+    CHECK(fetch_calls == c1 + 2 && !upd_check_now());
+    // a clock set back: the minute is not stretched
+    fake_now -= 3600;
+    CHECK(upd_check_now_wait() == 0);
+    fake_now += 3600;
+    // off: no check, whatever the minute says
+    snprintf(cfg_check, sizeof cfg_check, "off");
+    cfg_ver++;
+    fake_now += UPD_CHECK_NOW_GAP;
+    CHECK(!upd_check_now() && fetch_calls == c1 + 2 && upd_status().state == UPD_OFF);
+    cfg_check[0] = 0;
+    cfg_ver++;
+
+    // Each failure says why; the known list still decides the state; the outcome is saved and read back.
+    struct { int fail, local, broken, status, left; UpdFail kind; const char *name; } cases[] = {
+        {1, 0, 0, 200, -1, UPD_FAIL_OFFLINE, "offline"},
+        {0, 1, 0, 200, -1, UPD_FAIL_LOCAL, "local"},
+        {0, 0, 1, 200, -1, UPD_FAIL_BAD_LIST, "bad_list"},     // an answer that broke off
+        {0, 0, 0, 403, 0, UPD_FAIL_RATE_LIMIT, "rate_limited"},
+        {0, 0, 0, 429, -1, UPD_FAIL_RATE_LIMIT, "rate_limited"},
+        {0, 0, 0, 403, 12, UPD_FAIL_GITHUB, "github"},         // a 403 with requests left is no rate limit
+        {0, 0, 0, 500, -1, UPD_FAIL_GITHUB, "github"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        fetch_fail = cases[i].fail;
+        fetch_local = cases[i].local;
+        fetch_broken = cases[i].broken;
+        fetch_status = cases[i].status;
+        fetch_left = cases[i].left;
+        fake_now += UPD_RETRY;                                // past any hold the case before left
+        CHECK(upd_check_now()); wait_checking();
+        char want[64];
+        snprintf(want, sizeof want, "\"last_result\":\"%s\"", cases[i].name);
+        CHECK(file_has_now(real_state, want));               // written by the check thread before it was done
+        wait_done();
+        st = upd_status();
+        CHECK(st.failed && st.fail == cases[i].kind && st.state == UPD_AVAILABLE && st.error[0]);
+        // Check now waits the minute, or the hour after GitHub's limit
+        bool rate = cases[i].kind == UPD_FAIL_RATE_LIMIT;
+        CHECK(upd_check_now_wait() == (rate ? UPD_RETRY : UPD_CHECK_NOW_GAP));
+        fake_now += UPD_CHECK_NOW_GAP;
+        CHECK(rate ? upd_check_now_wait() == UPD_RETRY - UPD_CHECK_NOW_GAP && !upd_check_now() : upd_check_now_wait() == 0);
+        wait_done();
+        fake_now -= UPD_CHECK_NOW_GAP;
+        int64_t attempt = fake_now;
+        new_session();
+        st = upd_status();
+        CHECK(st.failed && st.fail == cases[i].kind && st.attempt_at == attempt && st.error[0]);
+        if (rate) CHECK(upd_check_now_wait() == UPD_RETRY);  // the hour holds across a restart too
+        fake_now += UPD_CHECK_NOW_GAP;
+    }
+    // after GitHub's limit the next start waits the hour; after other failures it checks at once
+    fetch_fail = fetch_local = fetch_broken = 0;
+    fetch_status = 200;
+    fetch_left = -1;
+    fake_now += 86400;                                        // due again
+    c1 = fetch_calls;
+    upd_title_screen(); wait_done();                          // the saved failure is "github": checks
+    CHECK(fetch_calls == c1 + 1 && !upd_status().failed);
+    CHECK(file_has(real_state, "\"last_result\":\"ok\"") && file_has(real_state, "\"last_error\":\"\""));
+    fetch_status = 403;
+    fetch_left = 0;
+    fake_now += 86400;
+    upd_title_screen(); wait_done();
+    CHECK(upd_status().fail == UPD_FAIL_RATE_LIMIT);
+    new_session();
+    fetch_status = 200;
+    fetch_left = -1;
+    c1 = fetch_calls;
+    fake_now += 600;
+    upd_title_screen(); wait_done();
+    CHECK(fetch_calls == c1 && upd_status().fail == UPD_FAIL_RATE_LIMIT);   // GitHub's limit holds back
+    fake_now += 3600;
+    upd_title_screen(); wait_done();
+    CHECK(fetch_calls == c1 + 1 && !upd_status().failed);
+
+    // A saved failure without a start time (an edited file) is not shown; an older state file without the outcome keys
+    // reads as no failure and no attempt.
+    {
+        char t[512];
+        snprintf(t, sizeof t, "{\"last_check\":0,\"last_attempt\":0,\"last_result\":\"offline\",\"releases\":[]}");
+        write_text(real_state, t);
+        new_session();
+        st = upd_status();
+        CHECK(!st.failed && st.attempt_at == 0 && st.state == UPD_IDLE);
+        snprintf(t, sizeof t, "{\"last_check\":%lld,\"skipped\":\"\",\"card_shown\":\"\",\"releases\":[]}", (long long)fake_now);
+        write_text(real_state, t);
+        new_session();
+        st = upd_status();
+        CHECK(!st.failed && st.attempt_at == 0 && st.fail == UPD_FAIL_NONE && st.state == UPD_CURRENT);
+    }
+
+    // A newer release the player skipped: up to date, with that release named.
+    new_session();
+    fake_now += 86400;
+    upd_title_screen(); wait_done();
+    CHECK(upd_status().state == UPD_AVAILABLE && upd_status().skipped[0] == 0);
+    upd_skip("v0.3.0");
+    st = upd_status();
+    CHECK(st.state == UPD_CURRENT && !strcmp(st.skipped, "0.3.0"));
+    // with nothing newer (or a version without a number) no release is called skipped, whatever was skipped once
+    upd_installed_override = "0.3.0";
+    plat_mutex_lock(&g_mu); g_gen++; plat_mutex_unlock(&g_mu);
+    st = upd_status();
+    CHECK(st.state == UPD_CURRENT && st.skipped[0] == 0);
+    upd_installed_override = "unknown";
+    plat_mutex_lock(&g_mu); g_gen++; plat_mutex_unlock(&g_mu);
+    CHECK(upd_status().skipped[0] == 0);
+    upd_installed_override = NULL;
+    plat_mutex_lock(&g_mu); g_gen++; plat_mutex_unlock(&g_mu);
+    wait_writer();
+    plat_file_delete(real_state);
+
+    // The test feed's stand-in answers (a local file): offline and the limit fail as GitHub would, through the same rule.
+    {
+        set_feed(feed);
+        new_session();
+        fake_now += UPD_CHECK_NOW_GAP;
+        upd_title_screen(); wait_done();
+        CHECK(upd_status().state == UPD_AVAILABLE);
+        setenv("XCX_UPDATE_FEED_ANSWER", "offline", 1);
+        fake_now += UPD_CHECK_NOW_GAP;
+        upd_title_screen(); wait_done();
+        CHECK(upd_status().fail == UPD_FAIL_OFFLINE);
+        setenv("XCX_UPDATE_FEED_ANSWER", "429", 1);
+        fake_now += UPD_CHECK_NOW_GAP;
+        upd_title_screen(); wait_done();
+        CHECK(upd_status().fail == UPD_FAIL_RATE_LIMIT);
+        setenv("XCX_UPDATE_FEED_ANSWER", "403", 1);
+        fake_now += UPD_CHECK_NOW_GAP;
+        upd_title_screen(); wait_done();
+        CHECK(upd_status().fail == UPD_FAIL_RATE_LIMIT);
+        setenv("XCX_UPDATE_FEED_ANSWER", "502", 1);
+        fake_now += UPD_CHECK_NOW_GAP;
+        upd_title_screen(); wait_done();
+        CHECK(upd_status().fail == UPD_FAIL_GITHUB);
+        setenv("XCX_UPDATE_FEED_ANSWER", "200", 1);           // the file is read, as a good answer brings it
+        fake_now += UPD_CHECK_NOW_GAP;
+        upd_title_screen(); wait_done();
+        CHECK(!upd_status().failed && upd_status().state == UPD_AVAILABLE);
+        unsetenv("XCX_UPDATE_FEED_ANSWER");
+        set_feed(NULL);
+        (void)scratch;
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) { printf("usage: update_check_check <feed folder> <scratch folder>\n"); return 2; }
     char feed[1100]; snprintf(feed, sizeof feed, "%s/feed.json", argv[1]);
@@ -288,6 +506,7 @@ int main(int argc, char **argv) {
     fake_now += 3600 * 2;
     upd_title_screen(); wait_done();
     CHECK(fetch_calls == 2);                                  // over a day
+    fake_now += UPD_CHECK_NOW_GAP;                            // Check now waits a minute after the last check
     upd_check_now(); wait_done();
     CHECK(fetch_calls == 3);                                  // asked: checks even though not due
 
@@ -381,7 +600,7 @@ int main(int argc, char **argv) {
     int c0 = fetch_calls;
     upd_title_screen(); wait_done();
     st = upd_status();
-    CHECK(st.failed && st.error[0] && fetch_calls == c0 + 1);
+    CHECK(st.failed && st.error[0] && fetch_calls == c0 + 1 && st.fail == UPD_FAIL_OFFLINE);
     CHECK(st.state == UPD_AVAILABLE && st.count == 2);        // the known list still shows (offline plate)
     upd_title_screen(); wait_done();
     CHECK(fetch_calls == c0 + 1);
@@ -394,8 +613,9 @@ int main(int argc, char **argv) {
     char junk[1100]; snprintf(junk, sizeof junk, "%s/junk.json", argv[2]);
     plat_file_write(junk, "{\"not\":\"a list\"}", 16);
     set_feed(junk);
+    fake_now += UPD_CHECK_NOW_GAP;
     upd_check_now(); wait_done();
-    CHECK(upd_status().failed);
+    CHECK(upd_status().failed && upd_status().fail == UPD_FAIL_BAD_LIST);
     set_feed(NULL);
     {
         char p[1100]; path_of(p, sizeof p, "state.json");
@@ -596,6 +816,8 @@ int main(int argc, char **argv) {
         j_free(r);
         free(big.p);
     }
+
+    test_outcomes(feed, argv[2]);
 
     if (fails) { printf("%d of %d checks failed\n", fails, checks); return 1; }
     printf("ok %d checks\n", checks);

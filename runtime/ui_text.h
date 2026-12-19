@@ -308,6 +308,19 @@ typedef enum {
     UI_UPD_IMPORTANT_NOTE,    // "%s fixes an important problem": %s the newest release since yours marked critical
     UI_UPD_HINT_SELECT, UI_UPD_HINT_CLOSE, UI_UPD_HINT_SCROLL,
     UI_UPD_GROUP, UI_UPD_CHECK, UI_UPD_CHECK_DESC, UI_UPD_DAILY, UI_UPD_LAUNCHER_NOTE,
+    // The status window (nothing newer): its title, the status lines, the failure reasons, Check now, "5 min ago"
+    UI_UPD_ST_TITLE,
+    UI_UPD_ST_CURRENT,        // "Up to date · checked %s": %s is a UI_UPD_AGO_* text
+    UI_UPD_ST_CHECKING, UI_UPD_ST_NEVER,
+    UI_UPD_ST_FAILED,         // "The last check failed (%s)": %s when (UI_UPD_AGO_*)
+    UI_UPD_ST_LAST_GOOD,      // "Last successful check: %s"
+    UI_UPD_ST_SKIPPED,        // "You skipped %s": the newer release's version, under "Up to date"
+    UI_UPD_ST_OFF,
+    UI_UPD_ST_OFF_HINT,       // "Turn it on in the %s tab: %s.": the Game tab's name, then the row's (UI_UPD_CHECK)
+    UI_UPD_WHY_OFFLINE, UI_UPD_WHY_GITHUB, UI_UPD_WHY_RATE, UI_UPD_WHY_LIST, UI_UPD_WHY_LOCAL,
+    UI_UPD_CHECK_NOW,
+    UI_UPD_CHECK_NOW_WAIT,    // "Check now (%d s)": the seconds until it can be pressed again
+    UI_UPD_AGO_NOW, UI_UPD_AGO_MIN, UI_UPD_AGO_HOURS, UI_UPD_AGO_DAY, UI_UPD_AGO_DAYS,   // %d: minutes, hours, days
     // The title screen's card: drawn in the game, so in the game's language (ui_text), every game language.
     UI_UPD_CARD_KIND,         // the kind label at the card's top right
     UI_UPD_CARD_TITLE,        // "XCX Recomp %s is out"

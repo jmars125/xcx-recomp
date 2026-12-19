@@ -25,18 +25,20 @@ bool upd_ui_live(void);
 void upd_ui_card(ImDrawList *dl, float X, float Y, float H, bool pad);
 
 // The title strip's plate, in the Game look: right-aligned to right, centered on cy, text of size fs (today's version
-// text's), scale the menu's; pad: the last input was a pad (the Y cap, else U). False when there is no plate (nothing
-// newer, the check off, not checked yet): the caller draws its version text as before.
-bool upd_ui_plate_game(const char *version, float right, float cy, float fs, float scale, bool pad);
+// text's), scale the menu's; pad: the last input was a pad (the Y cap, else U). With nothing newer (or the check off) it
+// draws the version text as the menu always had it, which a click turns into the status window.
+void upd_ui_plate_game(const char *version, float right, float cy, float fs, float scale, bool pad);
 // The same in the Classic look, on the title line, right-aligned in the window.
-bool upd_ui_plate_classic(const char *version, bool pad);
+void upd_ui_plate_classic(const char *version, bool pad);
 // "See 0.2.1" for the footer's hints (the Game look's hint line) while a newer release is out; false otherwise.
 bool upd_ui_see(char *out, size_t n);
-// Y (or U while no text field has the keyboard) opens the window while a newer release is out. The menu calls it only
-// while nothing else (a prompt, a popup, a list) has the input.
+// Y (or U while no text field has the keyboard) opens the update window while a newer release is out, else the status
+// window (how the check stands, with Check now). The menu calls it only while nothing else (a prompt, a popup, a list)
+// has the input.
 void upd_ui_keys(bool typing);
 
-// The update window over F1, in the menu's style (look::on). Up from the plate or the card until B, Esc or a choice.
+// The update window (or the status window) over F1, in the menu's style (look::on). Up from the plate or the card until
+// B, Esc or a choice.
 bool upd_ui_window_up(void);
 void upd_ui_window(const char *version, uint32_t w, uint32_t h, float scale, bool pad);
 bool upd_ui_launcher(void);       // RecompLauncher started the game: the Game tab's row is greyed (its rules)
