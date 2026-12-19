@@ -399,11 +399,13 @@ site xcx60 main 2b9608 1100f008 @page:x8 bd404d01 1100f008 1e220100 1e211800 1e2
 site xcx60 main 2b969c 11000508 @page:x10 bd404d41 11000508 1e220100 1e211800 1e200008
 # Model dynamics (#262: weapons on the back, and other swinging parts, bounced fast above 30 fps). The dynamics solver
 # main+0x26e280 advances a model's swinging parts by the time it is handed in s0. Two callers hand it a 30 fps frame:
-# an actor component's update (main+0x1afb68, from the virtual main+0x18da60) passes its step, one per frame, times
-# 1/30 s (main+0x1affb4), and a model's update (main+0x114ff4) steps each of its up to ten dynamics by a fixed 1/30 s
-# whenever its step is not 0 (main+0x1155f8). Each 1/30 is the patch page's +0x78 instead, 1 / the frame rate shown
+# an actor component's update (main+0x1afb68, from the virtual main+0x18da60) saves its per-frame step s0 into s8 at
+# main+0x1afba8 and uses s8 for both the [x20+0x2124] dynamics fade-in/fade-out weight (+0.2/-0.5 per frame) and the
+# s8 * 1/30 s solver step (main+0x1affc8), so scale s8 by page[+0x4c] once at main+0x1afba8 (x9 and s1 are dead; x8
+# is live for cbnz at 1afbac). A model's update (main+0x114ff4) steps each of its up to ten dynamics by a fixed 1/30 s
+# whenever its step is not 0 (main+0x1155f8); each 1/30 is the patch page's +0x78 instead, 1 / the frame rate shown
 # (1/30 s in a 30 fps cutscene, where +0x40 is 1/60 s with two vsyncs a frame). x8 only builds the constant at each.
-site xcx60 main 1affb8 72a7a108 @page:x8 b9407908
+site xcx60 main 1afba8 1e204008 @page:x9 bd404d21 1e210808
 site xcx60 main 115600 72a7a108 @page:x8 b9407908
 site xcx60 main 11562c 72a7a108 @page:x8 b9407908
 site xcx60 main 115658 72a7a108 @page:x8 b9407908
@@ -472,6 +474,69 @@ site xcx60 main 1a0f9c 1e20294c @page:x9 bd404d21 1e210800 1e20294c
 # patch page's +0x40 (the measured frame time) times the interval (60 / s0) instead, as the menus' frame step (#63):
 # 2/60 s in 30 fps cutscenes, as on the console. x9 is unused in the function and s1 is not read again.
 site xcx60 main 138a90 1e201828 @page:x9 bd404128 52a84e09 1e270121 1e210908 1e201908
+# Model dynamics 1D particle-chain integrator (main+0x26ff10): gravity is dt-scaled by #262, but wind impulse
+# (main+0x270114), Loop 2 position integration (main+0x270168, main+0x27018c), Loop 3 constraint stiffness
+# (main+0x2702a8), and Loop 4 velocity damping (main+0x27033c) applied fixed per-frame gains, over-damping and
+# stiffening hair and coat chains above 30 fps. Scale wind, integration, and stiffness by scale = min(30.0 * s8, 1.0)
+# (matching 30 fps even on main+0x1aff94's dt = 1.0 call) and approximate per-frame damping d^scale as
+# d + (1 - d) * (1 - scale) via fmadd (bit-exact d at scale = 1.0). The scratch registers used at each site (s2-s3 at
+# 270114/270168/27018c, s5-s6 at 2702a8, s3-s4 at 27033c) are dead there.
+site xcx60 main 270114 4f809020 1e27d002 1e280842 1e2e1003 1e237842 1e220800 4f809020
+site xcx60 main 270168 4e21d400 1e27d002 1e280842 1e2e1003 1e237842 4f821020
+site xcx60 main 27018c 4e21d400 1e27d002 1e280842 1e2e1003 1e237842 4f821020
+site xcx60 main 2702a8 1e220821 1e27d005 1e2808a5 1e2e1006 1e2678a5 1e250842 1e220821
+site xcx60 main 27033c 4f829000 1e27d003 1e280863 1e2e1004 1e247863 1e233883 1e223884 1f030882 4f829000
+# Model dynamics 2D cloth / multi-bone-chain solver (main+0x2669a0): scale bind-pose pull-back
+# (main+0x266c18), hardcoded 0.5 velocity damping (main+0x266cf8: first-order approximation 1 - 0.5 * scale of
+# 0.5^scale, exact at scale = 1.0), velocity damping (main+0x266ddc), and coupled 0.2f cutoff (main+0x266e34) by
+# scale = min(30.0 * s9, s8 = 1.0) so cloth chains do not Zeno-stall at high fps. v5 and v6 are unused throughout
+# the function.
+site xcx60 main 266c18 4f809022 1e27d005 1e2908a5 1e2878a5 1e250800 4f809022
+site xcx60 main 266cf8 4f0167e2 1e27d005 1e2908a5 1e2878a5 1e2c1006 1f06a0a5 4e0404a2
+site xcx60 main 266ddc 4f819043 1e27d005 1e2908a5 1e2878a5 1e250821 4f819043
+site xcx60 main 266e34 1e270121 1e270121 1e27d005 1e2908a5 1e2878a5 1e250821
+# Character foot-IK EMAs and slip decay (main+0xa4b970): scale ground-height EMA (+0xa4 at main+0xa4c218), horizontal
+# slip decay (+0xf0 at main+0xa4c308), and blend-weight EMA (+0xa0 at main+0xa4c518) by page[+0x4c], clamped to 1.0
+# (s25) for sub-30 lag spikes while preserving >= 1.0 instant-snap defaults branchlessly via fcmge/bif. x8 and scratch
+# FP registers are dead at each site.
+site xcx60 main a4c218 1e2208a2 1e2208a2 @page:x8 bd404d06 1e260846 7e39e447 1e3978c6 2ee71cc2
+site xcx60 main a4c308 1e243b24 @page:x8 bd404d00 1e200880 7e39e485 1e397800 2ee51c04 1e243b24
+site xcx60 main a4c518 bd40cec3 bd40cec3 @page:x8 bd404d04 1e240864 7e39e465 1e397884 2ee51c83
+# Procedural bone-chain smoother (main+0x2447a0): computes w = 30 * dt * d and blends old * w + target * (1 - w), which
+# collapses smoothing as fps rises. Approximate d^(30 * dt) via branchless IEEE-754 log-linear interpolation (clamped
+# to [0, 1]; piecewise-linear per octave) so d = 0 instant snaps and small-d (0.1..0.3) smoothing rates stay close to
+# 30 fps across high fps. x8, x9, s5, and s6 are dead caller-saved scratch registers at both sites.
+site xcx60 main 2447dc 1e200840 1e2703e5 1e2e1006 1e256842 1e267842 1e260048 1e2600c9 4b090108 1e220105 1e2008a0
+site xcx60 main 2447f4 1e220800 1e220800 1e380008 1e2e1006 1e2600c9 0b090108 131f7d09 0a290108 1e270100 1e267800
+# Shared ground and Skell turn-lean / banking EMA helper (main+0x20cdd0, 16 callers in character/Skell movement): blends
+# target * (1 - alpha) + cur * alpha each frame with no frame time, snapping 4x fast at 120 fps. Scale the target
+# weight (1 - alpha) by page[+0x4c] (clamped to 1.0) while preserving (1 - alpha) >= 1.0 as an instant 1-frame snap,
+# and update alpha as alpha + ((1 - alpha) - w) so scale = 1.0 is bit-exact for all alpha. x9, s5, and s6 are
+# caller-saved and unused in main+0x20cdd0.
+site xcx60 main 20cdf0 1e223863 1e223863 @page:x9 bd404d25 1e2e1006 1e250865 1e2678a5 7e26e466 2ea61c65 1e253866 1e262842 1e2040a3
+# Actor ground/ledge contact classifier (main+0x246c30, shared by on-foot and Skell movement): at entry it stores the
+# actor's single-frame displacement length(cur_pos - prev_pos) at [sp, #8] (meters moved this frame, i.e. speed * dt)
+# and compares it against two fixed meter thresholds:
+#   - main+0x246d28 (0x3a83126f = 0.001 m): when grounded last frame (prev_state == 2), keeps contact state = 2 (stored
+#     at [x19, #0x18]) if frame_disp <= 0.001 m, skipping the airborne transition for tiny motion.
+#   - main+0x246f58 (0x3c23d70a = 0.01 m): when airborne (state == 3), dt > 0, and descending (vy < 0 at [[x19+8]+8]+0x124),
+#     runs the mid-frame ground-snap raycast main+0x247a60(this, 0.5f, dt, cos_slope) only if frame_disp > 0.01 m.
+# Because frame_disp = speed * dt shrinks as 1 / fps, both checks turned into fps-dependent speed thresholds (0.030 m/s
+# and 0.30 m/s at 30 fps rising to 0.144 m/s and 1.44 m/s at 144 fps). Above ~70 fps, slow jump-apex or ledge crossings
+# fell under 0.01 m/frame, skipped main+0x247a60, and dropped into prolonged freefall (main+0x23f9f4) instead of landing.
+# Replace `fmov s0, w8` at each site with `fmov s0, w8; adrp x8, page; ldr s2, [x8, #0x4c]; fmul s0, s0, s2` to scale
+# both meter thresholds by page[+0x4c] (30 / fps, frame_rate.c xcx_rate_store; exact 1.0f at 30 fps and in cutscenes),
+# keeping the effective speed thresholds constant in m/s at all frame rates and bit-exact at 30 fps. Registers: at
+# main+0x246d28, x8 is rewritten on fall-through (main+0x246d34) and branch (main+0x246d3c) and s2 is dead after the
+# call at main+0x246d04 and unused by main+0x246d48 (main+0x13dc514); at main+0x246f58, x8 is reloaded on fall-through
+# (main+0x246f64) and dead before main+0x246f98 (main+0x20bdac), and s2 is dead after main+0x246f28/246f38, overwritten
+# at main+0x246f84 on fall-through, and unused by main+0x20bdac on branch; NZCV is untouched before the fcmp at each site.
+site xcx60 main 246d28 1e270100 1e270100 @page:x8 bd404d02 1e220800
+site xcx60 main 246f58 1e270100 1e270100 @page:x8 bd404d02 1e220800
+# Broken-part / entity slot-6 gravity and state dispatcher (main+0x1c6e60, main+0x1c8408): multiply s0 by page[+0x78]
+# (1 / fps shown) instead of dividing by the global 30.0 float. x9 is caller-saved and dead at both sites.
+site xcx60 main 1c6e88 1e211800 @page:x9 bd407921 1e210800
+site xcx60 main 1c8434 1e211800 @page:x9 bd407921 1e210800
 
 # Grass distance (runtime/grass.c, XCX_GRASS_DISTANCE). runtime/grass.c writes three floats to the patch page: +0x100
 # the scale, +0x104 the fine window (30 m x scale; 30 m with Far grass Lighter) and +0x108 the minimum range (30 m x
