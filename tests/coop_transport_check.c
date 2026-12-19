@@ -29,6 +29,21 @@ static int failures, checks;
         }                                                                                                             \
     } while (0)
 
+// A crash names the step that ran and where it happened, as offsets in the check's executable that
+// tests/coop_transport_test.py turns into functions and lines when it finds a symbolizer.
+static const char *step = "start";
+static void crashed(const PlatCrash *c) {
+    printf("CRASH in %s: %s (0x%08x)", step, c->what, c->code);
+    if (c->access >= 0) printf(", %s at 0x%llx", c->access == 1 ? "write" : c->access == 8 ? "execute" : "read",
+                               (unsigned long long)c->addr);
+    printf("\n  at %s+0x%llx\n", c->module ? (*c->module ? c->module : "?") : "exe", (unsigned long long)c->offset);
+    for (int i = 0; i < c->nframes; i++)
+        printf("  from %s+0x%llx\n", c->frame_module[i] ? (*c->frame_module[i] ? c->frame_module[i] : "?") : "exe",
+               (unsigned long long)c->frame_offset[i]);
+    fflush(stdout);
+    plat_exit(3);
+}
+
 enum { GAMES = 4, LOG = 8192, WAIT = 15000 };
 
 typedef struct {
@@ -860,9 +875,12 @@ static void relay_pump(void) {
     for (int i = 0; i < RELAYS; i++) {
         Relay *r = &relays[i];
         if (!r->near) continue;
+        // plat_udp_recv reports a datagram longer than the buffer as one byte more than it: none is relayed, as
+        // `held` and `kept` hold a datagram of COOP_TP_DATAGRAM at most.
         for (int n; (n = plat_udp_recv(r->near, &from, in, sizeof in, 0)) > 0;)
-            r->joiner = from, relay_one(r, 1, in, (size_t)n);
-        for (int n; (n = plat_udp_recv(r->far, &from, in, sizeof in, 0)) > 0;) relay_one(r, 0, in, (size_t)n);
+            if (n <= (int)sizeof in) r->joiner = from, relay_one(r, 1, in, (size_t)n);
+        for (int n; (n = plat_udp_recv(r->far, &from, in, sizeof in, 0)) > 0;)
+            if (n <= (int)sizeof in) relay_one(r, 0, in, (size_t)n);
     }
 }
 
@@ -1133,11 +1151,14 @@ static int three_joined(void) {
 }
 
 // As a player does: a join that got no answer is begun again. So is one told FULL, which is what the hub answers while
-// the try before it, from the same address, still has its seat.
+// the try before it, from the same address, still has its seat, and one told NOT_SEATED, which a lossy way gets when
+// its link did not come up within the hub's seat time.
 static int three_or_again(void) {
     for (int i = 0; i < 2; i++) {
         const Seen *end = last(&games[1 + i], COOP_TP_ENDED);
-        if (!end || (end->reason != COOP_TP_NO_ANSWER && end->reason != COOP_TP_FULL)) continue;
+        if (!end || (end->reason != COOP_TP_NO_ANSWER && end->reason != COOP_TP_FULL &&
+                     end->reason != COOP_HUB_NOT_SEATED))
+            continue;
         coop_tp_close(games[1 + i].tp);
         games[1 + i].n = 0, again[i]++;
         games[1 + i].tp = join_through(i, secret);
@@ -1311,22 +1332,25 @@ int main(int argc, char **argv) {
     int dtls = argc > 1 && !strcmp(argv[1], "dtls");
     if (dtls) backend = COOP_TP_DTLS;
     if (argc > 2) dice_state += (uint32_t)atoi(argv[2]) * 7919u;
-    test_room();
-    if (!failures) test_messages();
-    if (!failures) test_budget();
-    if (!failures && !dtls) test_hub_checks();
-    if (!failures && dtls) game_leaves();
-    if (!failures) test_loading_game();
-    if (!failures) test_overflow();
-    if (!failures) test_end();
-    if (!failures && !dtls) test_fake_hub();
-    if (!failures && dtls) test_every_network();
-    if (!failures && dtls) test_addresses();
-    if (!failures && dtls) test_secret();
-    if (!failures && dtls) test_liar();
-    if (!failures && dtls) test_on_the_way();
-    if (!failures && dtls) test_bad_network();
-    if (!failures && dtls) test_cut();
+    plat_crash_hook(crashed);
+#define RUN(when, test) if (!failures && (when)) step = #test, test()
+    RUN(1, test_room);
+    RUN(1, test_messages);
+    RUN(1, test_budget);
+    RUN(!dtls, test_hub_checks);
+    RUN(dtls, game_leaves);
+    RUN(1, test_loading_game);
+    RUN(1, test_overflow);
+    RUN(1, test_end);
+    RUN(!dtls, test_fake_hub);
+    RUN(dtls, test_every_network);
+    RUN(dtls, test_addresses);
+    RUN(dtls, test_secret);
+    RUN(dtls, test_liar);
+    RUN(dtls, test_on_the_way);
+    RUN(dtls, test_bad_network);
+    RUN(dtls, test_cut);
+    step = "closing";
     plat_udp_close(fake.socket);
     for (int i = 0; i < GAMES + 2; i++) coop_tp_close(games[i].tp);
     printf("coop_transport_check %s: %d checks, %d failures\n", dtls ? "dtls" : "loopback", checks, failures);
