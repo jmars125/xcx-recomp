@@ -84,6 +84,13 @@ int rt_coop_start_over(Cpu *c);         // and its end at the title
 int rt_coop_topic_allocator(Cpu *c);    // coop_topic.c, its messages
 int rt_coop_topic_subscribe(Cpu *c);
 int rt_coop_topic_publish(Cpu *c);
+int rt_coop_player_read(Cpu *c);        // coop_players.c, the players in the world
+int rt_coop_record_queue(Cpu *c);
+void rt_coop_player_dressed(Cpu *c);
+void rt_coop_save(Cpu *c);
+int rt_coop_member_free(Cpu *c);
+void rt_coop_map_travel(Cpu *c);       // main+0x128bc0: a fast travel, noted when the map asks for it (coop_world.c)
+void rt_coop_lift(Cpu *c);             // main+0x38fdc8: a lift platform's update (coop_lift.c)
 void rt_tutorials_tables(void);                // tutorials.c: our tips in the game's tip tables
 int rt_tutorial_mark(Cpu *c, uint32_t bits, int set);
 int rt_session_test(Cpu *c);            // session_answers.c: 1 = answered the game's session test (x0) for its caller
