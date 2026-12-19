@@ -1,25 +1,35 @@
 // runtime/avatar_hair.c and runtime/creator_ui.c on a made-up creator UI object, grid, category list, skeletons and hair
-// models (tests/avatar_hair_check.py). Guest addresses are host addresses, so every game object is a host buffer.
-// With the argument "off" (XCX_HAIR_FIT=0 set by the caller) only the fit's off switch is checked.
+// models, and the fit in the field on a made-up game data object and model controllers (tests/avatar_hair_check.py).
+// Guest addresses are host addresses, so every game object is a host buffer; the game data pointer is mapped at its real
+// address. With the argument "off" (XCX_HAIR_FIT=0 set by the caller) only the fit's off switch is checked.
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#endif
 
 #include "avatar_beard.h"
 #include "avatar_hair.h"
 #include "cfg.h"
 #include "creator_ui.h"
+#include "flag_store.h"
 #include "host.h"
+#include "player_model.h"
+#include "plat_mutex_check.h"
 #include "platform/platform.h"
+#include "test_hooks.h"
 
 static uint64_t ticks;
 uint64_t frame_step_ticks(void) { return ticks; }
 static int logs, kept_logs;   // every line, and the "skeleton kept" ones (one per skeleton the pose hook keeps)
 void rt_log(const char *fmt, ...) { logs++, kept_logs += strstr(fmt, "skeleton kept") != NULL; }
 const char *cfg_get(const char *name) { return getenv(name); }
-void plat_mutex_lock(PlatMutex *m) { (void)m; }
-void plat_mutex_unlock(PlatMutex *m) { (void)m; }
+int g_test_hooks;
+int test_key_set(const char *name) { (void)name; return 0; }
 static int ui_page_gone;   // the page of the UI object's state word is given back (the creator closed)
 // runtime/creator_ui.c hands each update to runtime/avatar_beard.c too (tests/avatar_beard_check.c covers it).
 void avatar_beard_tick(uint64_t ui) { (void)ui; }
@@ -35,6 +45,30 @@ int plat_mem_state(uint64_t addr, uint64_t limit, uint64_t *end) {
     *end = limit;
     // the state word's page, not the object's first: ui is only 16-byte aligned, so the word may lie on the next page
     return ui_page_gone && addr == ((A(ui) + CREATOR_UI_STATE) & ~0xfffull) ? PLAT_MEM_FREE : PLAT_PROT_RW;
+}
+
+// runtime/memory.c reads a mapped page of the alias region; a controller in gone[] stands for one whose pages are not.
+static uint64_t gone;
+int mem_alias_read(uint64_t a, void *out, size_t n) {
+    if (gone && a >= gone && a < gone + 0x1000) return 0;
+    memcpy(out, (const void *)(uintptr_t)a, n);
+    return 1;
+}
+// runtime/player_model.c: the answer for each controller, by address; every other one is not the player's.
+static struct { uint64_t ctl; int answer; } answers[8];
+static int questions;
+int player_model_is_players(uint64_t ctl) {
+    questions++;
+    for (int i = 0; i < 8; i++)
+        if (answers[i].ctl == ctl) return answers[i].answer;
+    return PLAYER_MODEL_NO;
+}
+static void answer(uint64_t ctl, int a) {
+    for (int i = 0; i < 8; i++)
+        if (answers[i].ctl == ctl || !answers[i].ctl) {
+            answers[i].ctl = ctl, answers[i].answer = a;
+            return;
+        }
 }
 
 static void put16(uint8_t *at, uint16_t v) { memcpy(at, &v, 2); }
@@ -397,6 +431,196 @@ static void check_fit(void) {
     for (size_t i = 0; i < sizeof bufs / sizeof *bufs; i++) free(bufs[i]);
 }
 
+// ---- the field: the player's record in the game data object, and model controllers that hold skins
+
+#define MAIN_BASE 0x7000000000ull
+// AddressSanitizer keeps the game data pointer's address (in its shadow gap) for itself: built with it, the field's checks
+// are left out, and a build without it runs them (tests/avatar_hair_check.py).
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define NO_FIELD 1
+#endif
+#endif
+#ifndef NO_FIELD
+#define NO_FIELD 0
+#endif
+static uint8_t *gd;   // the game data object; its pointer sits at main + GAME_DATA
+static void map_game_data(void) {
+    uint64_t at = (MAIN_BASE + GAME_DATA) & ~0xffffull;
+#ifdef _WIN32
+    void *p = VirtualAlloc((void *)(uintptr_t)at, 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    void *p = mmap((void *)(uintptr_t)at, 0x10000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (p == MAP_FAILED) p = NULL;
+#endif
+    if (p != (void *)(uintptr_t)at) {
+        printf("fatal cannot map the game data pointer's address\n");
+        exit(2);
+    }
+    gd = calloc(1, 0x200);
+    put64((uint8_t *)(uintptr_t)(MAIN_BASE + GAME_DATA), A(gd));
+}
+// The player's record: base face and hairstyle as rows of RSC_PcList (face 58 male, 65 female; hair 100 male, 232 female).
+static void record(uint16_t face, uint16_t hair) {
+    put16(gd + 0xf8 + 0x44, face), put16(gd + 0xf8 + 0x46, hair);
+    ticks += 30;   // the field reads the record at most once every 30 ticks
+}
+// A model controller with flags (0xc a male avatar, 0x14 a female one, 0x4 another model) whose part k holds the skin in
+// its slot j (the slot's unit at the slot's first word, the skin at the unit's +0x3e0).
+typedef struct { uint8_t *ctl, *part, *units; } Ctl;
+static Ctl make_ctl(uint32_t flags) {
+    Ctl c = {calloc(1, 0x300), calloc(1, 0xb0 + 0x180 * 64), calloc(64, 0x3e8)};
+    put32(c.ctl + 0x2bc, flags);
+    for (int k = 0; k < 7; k++) put64(c.ctl + 0x190 + 0x10 * k, A(c.part));
+    return c;
+}
+static void hold(Ctl *c, int j, uint8_t *skin) {
+    put64(c->part + 0xb0 + 0x180 * j, A(c->units + 0x3e8 * j));
+    put64(c->units + 0x3e8 * j + 0x3e0, A(skin));
+}
+static void loop(Ctl *c) { avatar_hair_field_ctl(A(c->ctl)); }
+static void free_ctl(Ctl *c) { free(c->ctl), free(c->part), free(c->units); }
+// A skin of gender g's hair at the given place (so skins can sit side by side), with its own bone table.
+static uint8_t *place_skin(uint8_t *at, int g, uint8_t **table) {
+    uint8_t *tmp = make_skin(g, 0, table);
+    memcpy(at, tmp, 0x200);
+    free(tmp);
+    return at;
+}
+
+static void check_field(void) {
+    if (NO_FIELD) {
+        printf("the field's checks left out: built with AddressSanitizer\n");
+        return;
+    }
+    map_game_data();
+    uint8_t *rig[2] = {make_rig(0), make_rig(1)};
+    pose(rig[0]);
+    pose(rig[1]);
+    ticks += CREATOR_UI_LIVE_TICKS + 1;
+    CHECK(creator_ui() == 0, "the creator is still up");
+    // one block of skin objects, 0x300 apart as the game allocates a model's skins
+    uint8_t *block = calloc(1, 0x4000), *far_block = calloc(1, 0x4000), *ftbl, *ftbl2, *mtbl, *otbl, *ctbl, *ctbl2;
+    uint8_t *fhair = place_skin(block, 1, &ftbl), *fhair2 = place_skin(block + 0x300, 1, &ftbl2);
+    uint8_t *mhair = place_skin(block + 0x600, 0, &mtbl), *other = place_skin(far_block, 1, &otbl);
+    uint8_t *copy_hair = place_skin(far_block + 0x2000, 1, &ctbl);
+    memcpy(ctbl, ftbl, 0x2000);   // the copy's hair: the same file as the player's
+    uint8_t *copy_other = place_skin(far_block + 0x3000, 1, &ctbl2);
+    float z = -0.11f;   // another file: the tail bone's bind is 1 cm further back
+    memcpy(ctbl2 + 0xb8 * 3 + 0x38 + 4 * 14, &z, 4);
+    Ctl player = make_ctl(0xc), hired = make_ctl(0xc), copy = make_ctl(0xc), npc = make_ctl(0x4);
+    hold(&player, 41, fhair);   // the hair was met 41 entries past a part
+    hold(&hired, 0, other);
+    answer(A(player.ctl), PLAYER_MODEL_YES);
+    answer(A(hired.ctl), PLAYER_MODEL_NO);
+    answer(A(copy.ctl), PLAYER_MODEL_UNKNOWN);
+    double hm = head_y[0];
+    float m[16];
+
+    // a male hairstyle on the male face: no question, nothing fitted
+    record(58, 100);
+    loop(&player), loop(&hired), loop(&npc);
+    CHECK(questions == 0, "own-gender hairstyle: %d questions", questions);
+    CHECK(unchanged(fhair, elem(ftbl, 1)), "own-gender hairstyle: a hair was fitted");
+
+    // a female hairstyle on the male face: the male avatars are asked, another model is not
+    record(58, 232);
+    loop(&player), loop(&hired), loop(&npc);
+    CHECK(questions == 2, "female hairstyle: %d questions, not the two male avatars", questions);
+    // the mesh next to the player's held hair, before that hair was met: not known yet
+    CHECK(unchanged(fhair2, elem(ftbl2, 1)), "the second mesh fitted before the first was found");
+    ibind(fhair, elem(ftbl, 1), m);   // the held mesh: male binds and the tune, as in the creator
+    CHECK(is_scale_shift(m, 1, 0, -(hm + 0.15), -0.08), "field front bone: %f %f %f", m[12], m[13], m[14]);
+    ibind(fhair, elem(ftbl, 0), m);
+    CHECK(is_scale_shift(m, 1.06, 0, -1.06 * hm, -0.028), "field cap bone: %f %f %f %f", m[0], m[12], m[13], m[14]);
+    CHECK(unchanged(fhair2, elem(ftbl2, 1)), "the second mesh was asked again at once");
+    ticks += 30;   // a hair skin no controller held is asked again 30 ticks later
+    CHECK(!unchanged(fhair2, elem(ftbl2, 1)), "the second mesh, next to the first, not fitted");
+    CHECK(unchanged(mhair, elem(mtbl, 1)), "a male hair next to the player's was fitted");
+    CHECK(unchanged(other, elem(otbl, 1)), "the hired avatar's hair was fitted");
+
+    // a hair the game puts in the player's slot seconds after it is first drawn (after a map jump) is still found; one put
+    // there after the asking stopped (7200 ticks) is not
+    uint8_t *slow_block = calloc(1, 0x8000), *stbl, *stbl2;
+    uint8_t *slow = place_skin(slow_block, 1, &stbl), *slow2 = place_skin(slow_block + 0x4000, 1, &stbl2);
+    CHECK(unchanged(slow, elem(stbl, 1)) && unchanged(slow2, elem(stbl2, 1)), "hairs in no slot were fitted");
+    ticks += 1000;
+    hold(&player, 7, slow);
+    CHECK(!unchanged(slow, elem(stbl, 1)), "a hair put in the player's slot 1000 ticks late not fitted");
+    ticks += 7200;
+    hold(&player, 8, slow2);
+    CHECK(unchanged(slow2, elem(stbl2, 1)), "a hair put in the player's slot after the asking stopped was fitted");
+    put64(player.part + 0xb0 + 0x180 * 7, 0), put64(player.part + 0xb0 + 0x180 * 8, 0);
+
+    // a cutscene's copy (not known): its hair stays unfitted, whether it is the player's file or another, and the palette
+    // builder does not ask about it
+    loop(&copy);
+    int q = questions;
+    hold(&copy, 0, copy_hair);
+    CHECK(unchanged(copy_hair, elem(ctbl, 1)), "the copy's hair of the player's file was fitted");
+    hold(&copy, 0, copy_other);
+    CHECK(unchanged(copy_other, elem(ctbl2, 1)), "the copy's hair of another file was fitted");
+    CHECK(questions == q, "the copy was asked about by the palette builder (%d questions)", questions - q);
+    // the copy's loop asks again and the answer is now yes (its holder record is written): its hair is fitted
+    answer(A(copy.ctl), PLAYER_MODEL_YES);
+    ticks += 30;
+    loop(&copy);
+    ticks += 30;
+    CHECK(!unchanged(copy_other, elem(ctbl2, 1)), "the copy known as the player's: its hair not fitted");
+
+    // a controller whose pages are gone (freed) is passed over: a hair in its slot, far from the anchors, is not fitted
+    uint8_t *ltbl, *lone = place_skin(far_block + 0x1000, 1, &ltbl);
+    gone = A(player.ctl);
+    hold(&player, 5, lone);
+    CHECK(unchanged(lone, elem(ltbl, 1)), "a gone controller's skin was fitted");
+    gone = 0;
+    put64(player.part + 0xb0 + 0x180 * 5, 0);
+    // the game builds another model at the player's controller's address: dropped from the kept ones, and its anchors with
+    // it, so a hair the game puts where the player's hair was is not taken for the player's
+    put32(player.ctl + 0x2bc, 0x4);
+    loop(&player);
+    uint8_t *ntbl, *next_to = place_skin(block + 0xc00, 1, &ntbl);
+    CHECK(unchanged(next_to, elem(ntbl, 1)), "a hair next to a dropped controller's was fitted");
+    CHECK(unchanged(fhair2, elem(ftbl2, 1)), "the dropped controller's second mesh is still fitted");
+    put32(player.ctl + 0x2bc, 0xc);
+    loop(&player);
+
+    // the creator up: its own fit runs, the field's does not
+    creator_ui_seen(A(ui));
+    show(0, 30);
+    CHECK(unchanged(fhair, elem(ftbl, 1)), "creator up with its own hairstyle: the field's hair was fitted");
+    ticks += CREATOR_UI_LIVE_TICKS + 1;
+    CHECK(creator_ui() == 0, "the creator is still up");
+    CHECK(!unchanged(fhair, elem(ftbl, 1)), "the creator closed: the field's fit did not come back");
+
+    // the record's hairstyle back to a male one: nothing is fitted and the kept controllers are forgotten
+    record(58, 100);
+    loop(&player);
+    CHECK(unchanged(fhair, elem(ftbl, 1)), "own-gender hairstyle again: the hair is still fitted");
+    q = questions;
+    record(58, 232);
+    CHECK(unchanged(fhair, elem(ftbl, 1)), "female hairstyle again: fitted before a loop asked");
+    loop(&player);
+    CHECK(questions == q + 1 && !unchanged(fhair, elem(ftbl, 1)), "female hairstyle again: not asked or not fitted");
+    // a female face wearing a male hairstyle: the female avatars are asked, the male ones not
+    q = questions;
+    record(65, 100);
+    loop(&player);
+    CHECK(questions == q, "male hairstyle on a female face: a male avatar was asked");
+    // no game data (the title screen): no question
+    put64((uint8_t *)(uintptr_t)(MAIN_BASE + GAME_DATA), 0);
+    ticks += 30;
+    q = questions;
+    loop(&player);
+    CHECK(questions == q, "no game data: a question");
+    put64((uint8_t *)(uintptr_t)(MAIN_BASE + GAME_DATA), A(gd));
+
+    Ctl ctls[] = {player, hired, copy, npc};
+    for (size_t i = 0; i < sizeof ctls / sizeof *ctls; i++) free_ctl(&ctls[i]);
+    void *bufs[] = {rig[0], rig[1], block, far_block, ftbl, ftbl2, mtbl, otbl, ctbl, ctbl2, ltbl, ntbl, slow_block, stbl, stbl2};
+    for (size_t i = 0; i < sizeof bufs / sizeof *bufs; i++) free(bufs[i]);
+}
+
 int main(int argc, char **argv) {
     put64(ui + CREATOR_UI_GRID, A(grid));
     put64(ui + CREATOR_UI_CATS, A(cats));
@@ -407,6 +631,15 @@ int main(int argc, char **argv) {
         pose(rig);
         show(0, 100);
         for (int k = 0; k < 4; k++) CHECK(unchanged(hair, elem(tbl, k)), "fit off: bone %d changed", k);
+        // the field: no question about any model
+        ticks += CREATOR_UI_LIVE_TICKS + 1;
+        if (!NO_FIELD) map_game_data(), record(58, 232);   // the fit is off: the record is not even read
+        Ctl player = make_ctl(0xc);
+        hold(&player, 0, hair);
+        answer(A(player.ctl), PLAYER_MODEL_YES);
+        loop(&player);
+        CHECK(questions == 0 && unchanged(hair, elem(tbl, 1)), "fit off: the field asked or fitted");
+        free_ctl(&player);
         free(rig), free(tbl), free(hair);
         printf("%s: %d failures\n", failures ? "FAIL" : "ok", failures);
         return failures != 0;
@@ -499,6 +732,7 @@ int main(int argc, char **argv) {
     ticks += 100;
     creator_ui_seen(A(ui));
     check_fit();
+    check_field();
 
     printf("%s: %d failures\n", failures ? "FAIL" : "ok", failures);
     return failures != 0;

@@ -97,6 +97,9 @@ int player_model_is_players(uint64_t c) {
         if (answers[i].ctl && (uint64_t)(uintptr_t)answers[i].ctl == c) return answers[i].answer;
     return PLAYER_MODEL_UNKNOWN;
 }
+// runtime/avatar_hair.c learns the player's models from the facial-hair loop (tests/avatar_hair_check.c covers it)
+static uint64_t hair_field_ctl;
+void avatar_hair_field_ctl(uint64_t ctl) { hair_field_ctl = ctl; }
 PlayerModelCounts player_model_counts(void) {
     PlayerModelCounts c;
     memset(&c, 0, sizeof c);
@@ -450,6 +453,7 @@ static void check_main(void) {
     CHECK(comp(C_EYE) == UNSET, "creator: a component that is not facial hair was set");
     CHECK(set_comp(ctl, C_UA, 1.0f) == 0.0f, "creator: the game's own Mustache was left on");
     v = set_comp(other_ctl, C_UA, 0.75f);
+    CHECK(hair_field_ctl == addr(other_ctl), "the facial-hair loop did not pass its controller on to the hair fit");
     CHECK(v == 0.75f && comp(C_UA) == UNSET && comp(C_DA) == UNSET, "another model: the game's own were set");
     static const int numbered[] = {C_U1, C_U2, C_U3, C_U4, C_D1, C_D2, C_D8};
     for (size_t i = 0; i < sizeof numbered / sizeof *numbered; i++)

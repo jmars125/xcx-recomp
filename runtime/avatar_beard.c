@@ -15,6 +15,7 @@
 // Every other model keeps the game's own components and has the numbered ones off: they start at 1 and the game never
 // sets them. Without the mod there are no numbered components and every hook leaves the game's values alone.
 #include "avatar_beard.h"
+#include "avatar_hair.h"
 #include "creator_ui.h"
 #include "flag_store.h"
 #include "host.h"
@@ -599,6 +600,7 @@ void avatar_beard_ctl(Cpu *c) {
     cur_ctl = c->x[0];
     asked_ctl = 0;
     if (verbose()) calls.loops++;
+    avatar_hair_field_ctl(cur_ctl);   // the hair fit in the field learns the player's models from the same loop
 }
 
 // Every time the game sets one of the head's facial-hair components, the head's whole list is set: on the creator's
