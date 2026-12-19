@@ -746,4 +746,7 @@ static const char *const text_ko[UI_TEXT_COUNT] = {
     [UI_UPD_CARD_TITLE] = "XCX Recomp %s 출시",
     [UI_UPD_CARD_PRESS] = "%s을(를) 눌러 새 소식 보기",
     [UI_UPD_CARD_IMPORTANT] = "중요한 수정",
+    [UI_UPD_CARD_READY] = "XCX Recomp %s 준비 완료",
+    [UI_UPD_CARD_READY_LINE] = "종료할 때 몇 초 만에 전환됩니다",
+    [UI_UPD_CARD_READY_PRESS] = "%s 키로 지금 업데이트",
 };

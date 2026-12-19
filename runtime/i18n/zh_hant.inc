@@ -746,4 +746,7 @@ static const char *const text_zh_hant[UI_TEXT_COUNT] = {
     [UI_UPD_CARD_TITLE] = "XCX Recomp %s 已發布",
     [UI_UPD_CARD_PRESS] = "按 %s 查看更新內容",
     [UI_UPD_CARD_IMPORTANT] = "重要修正",
+    [UI_UPD_CARD_READY] = "XCX Recomp %s 已就緒",
+    [UI_UPD_CARD_READY_LINE] = "結束遊戲時數秒內切換",
+    [UI_UPD_CARD_READY_PRESS] = "按 %s 立即更新",
 };

@@ -941,11 +941,27 @@ def commit_available():
         return None
 
 
-def worker_budget():
+def free_physical():
+    """Physical memory free now (Windows: ullAvailPhys; MemAvailable elsewhere), or None when the system gives none.
+    Below commit_available() on Windows, which counts the free page file too."""
+    if os.name == 'nt':
+        import ctypes.wintypes as wt
+
+        class MemStatus(ctypes.Structure):
+            _fields_ = [('dwLength', wt.DWORD), ('dwMemoryLoad', wt.DWORD)] + \
+                       [(n, ctypes.c_ulonglong) for n in ('total', 'avail', 'tpf', 'apf', 'tv', 'av', 'aev')]
+        s = MemStatus()
+        s.dwLength = ctypes.sizeof(s)
+        return s.avail if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)) else None
+    return commit_available()
+
+
+def worker_budget(free=False):
     """Workers for a run without --jobs: one per core, at most as many as WORKER_MEM each fits MEMORY_SHARE of
-    commit_available(). Many cores and modest memory ran the workers out of memory (#197)."""
+    commit_available() (free: of free_physical(), for Setup's build beside a running game). Many cores and modest
+    memory ran the workers out of memory (#197)."""
     cpus = os.cpu_count() or 4
-    avail = commit_available()
+    avail = free_physical() if free else commit_available()
     if avail is None:
         return cpus
     return max(1, min(cpus, int(avail * MEMORY_SHARE) // WORKER_MEM))
@@ -1082,6 +1098,11 @@ def main():
     ap.add_argument('--modules', default='main,subsdk0,sdk')
     ap.add_argument('--jobs', type=int, default=0,
                     help='worker processes (default: one per core, as many as fit the memory; worker_budget())')
+    ap.add_argument('--max-jobs', type=int, default=0,
+                    help='at most this many workers, below the default (Setup\'s build beside the game)')
+    ap.add_argument('--free-memory', action='store_true',
+                    help='size the default workers by the physical memory free now, not what the system can still '
+                         'commit (Setup\'s build beside the game)')
     ap.add_argument('--limit', type=int, default=0, help='emit only the first N functions of each module')
     ap.add_argument('--chunk-fns', type=int, default=3000, help='functions per chunk at most')
     ap.add_argument('--chunk-bytes', type=int, default=3000000, help='estimated bytes of C per chunk')
@@ -1208,7 +1229,7 @@ def main():
         print(f'emit cache: {len(tasks) - len(todo)}/{len(tasks)} chunks unchanged, emitting {len(todo)}',
               file=sys.stderr, flush=True)
         tasks = todo
-    jobs = max(1, min(args.jobs or worker_budget(), len(tasks)))
+    jobs = max(1, min(args.jobs or min(worker_budget(args.free_memory), args.max_jobs or len(tasks)), len(tasks)))
     if tasks:
         print(f'{jobs} worker{"s" * (jobs > 1)}', file=sys.stderr, flush=True)
     count = [0]

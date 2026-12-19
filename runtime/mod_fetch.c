@@ -29,7 +29,8 @@ static wchar_t *widen(const char *s) {
     return w;
 }
 
-static const char *fetch_os(const char *url, PlatFile *out, uint64_t max, FetchProgress progress, void *ctx) {
+static const char *fetch_os(const char *url, PlatFile *out, uint64_t max, FetchProgress progress, void *ctx,
+                            const volatile int *stop, int *unreachable) {
     const char *err = "the download failed";
     wchar_t *wurl = widen(url);
     HINTERNET session = NULL, connect = NULL, request = NULL;
@@ -57,6 +58,7 @@ static const char *fetch_os(const char *url, PlatFile *out, uint64_t max, FetchP
     if (!request || !WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
         !WinHttpReceiveResponse(request, NULL)) {
         err = "the server could not be reached; check the internet connection";
+        if (unreachable) *unreachable = 1;
         goto done;
     }
     DWORD status = 0, len = sizeof status;
@@ -73,24 +75,28 @@ static const char *fetch_os(const char *url, PlatFile *out, uint64_t max, FetchP
                             WINHTTP_NO_HEADER_INDEX))
         total = _wcstoui64(clen, NULL, 10);
     if (total > max) {
-        err = "the file is larger than the library says";
+        err = MOD_FETCH_TOO_BIG;
         goto done;
     }
     static __thread char buf[1 << 16];
     uint64_t done_bytes = 0;
     for (;;) {
         DWORD got = 0;
+        if (stop && *stop) {
+            err = MOD_FETCH_STOPPED;
+            goto done;
+        }
         if (!WinHttpReadData(request, buf, sizeof buf, &got)) {
             err = "the download broke off";
             goto done;
         }
         if (!got) break;
         if (done_bytes + got > max) {
-            err = "the file is larger than the library says";
+            err = MOD_FETCH_TOO_BIG;
             goto done;
         }
         if (plat_file_pwrite(out, buf, got, done_bytes) != (int64_t)got) {
-            err = "the file could not be written to the disk";
+            err = MOD_FETCH_WRITE_FAILED;
             goto done;
         }
         done_bytes += got;
@@ -106,7 +112,8 @@ done:
 }
 #else
 // curl into the file at path (opened by the caller only to create it); the progress comes from the file's size.
-static const char *fetch_curl(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx) {
+static const char *fetch_curl(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx,
+                              const volatile int *stop, int *unreachable) {
     char maxs[32];
     snprintf(maxs, sizeof maxs, "%llu", (unsigned long long)max);
     char *argv[] = {"curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-filesize", maxs,
@@ -119,13 +126,20 @@ static const char *fetch_curl(const char *url, const char *path, uint64_t max, F
         pid_t r = waitpid(pid, &status, WNOHANG);
         if (r == pid) break;
         if (r < 0) return "the download failed";
+        if (stop && *stop) {   // the player stopped it: curl ends, and its part of the file goes with the caller's unlink
+            kill(pid, SIGTERM);
+            waitpid(pid, &status, 0);
+            return MOD_FETCH_STOPPED;
+        }
         struct stat st;
         if (progress && !stat(path, &st)) progress((uint64_t)st.st_size, 0, ctx);
         plat_sleep_ms(200);
     }
     if (!WIFEXITED(status) || WEXITSTATUS(status)) {
         int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-        return code == 63 ? "the file is larger than the library says"
+        if (unreachable && (code == 6 || code == 7 || code == 28)) *unreachable = 1;
+        return code == 63 ? MOD_FETCH_TOO_BIG
+             : code == 23 ? MOD_FETCH_WRITE_FAILED
              : code == 22 ? "the server refused the download"
              : code == 6 || code == 7 || code == 28 ? "the server could not be reached; check the internet connection"
              : "the download failed";
@@ -135,16 +149,22 @@ static const char *fetch_curl(const char *url, const char *path, uint64_t max, F
 #endif
 
 const char *mod_fetch(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx) {
+    return mod_fetch_ex(url, path, max, progress, ctx, NULL, NULL);
+}
+
+const char *mod_fetch_ex(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx,
+                         const volatile int *stop, int *unreachable) {
+    if (unreachable) *unreachable = 0;
     if (strncmp(url, "https://", 8)) return "the link is not https";
     int ferr = 0;
     PlatFile *out = plat_fs_create(path, &ferr);
-    if (!out) return "the download could not be saved in the mods folder";
+    if (!out) return MOD_FETCH_NOT_SAVED;
 #ifdef _WIN32
-    const char *err = fetch_os(url, out, max, progress, ctx);
+    const char *err = fetch_os(url, out, max, progress, ctx, stop, unreachable);
     plat_file_close(out);
 #else
     plat_file_close(out);
-    const char *err = fetch_curl(url, path, max, progress, ctx);
+    const char *err = fetch_curl(url, path, max, progress, ctx, stop, unreachable);
 #endif
     if (err) plat_fs_unlink(path);
     return err;

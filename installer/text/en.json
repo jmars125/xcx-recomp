@@ -337,5 +337,22 @@
  "layout.region_chart": "{count} of these are a region chart past the world map (zone/chart.json, zone/chart/): the game reads it while the world loads, and it applies at the next start.",
  "layout.file_patches": "{count} of these are file patches (.xpatch): the game puts each on its own copy of the file when it opens it.",
  "layout.mod_root": "Kept in the mod's own folder, where the game reads them: {files}.",
- "mods.overlap_note": "{name} and {others} are both on; one contains the other. That is fine: where both set the same value the game takes it once."
+ "mods.overlap_note": "{name} and {others} are both on; one contains the other. That is fine: where both set the same value the game takes it once.",
+ "update.launcher": "RecompLauncher keeps this game up to date: update it there.",
+ "update.game_running": "The game did not close, so the update did not start.",
+ "update.not_installed": "{path} holds no install made by XCX Setup (xcx-install.json). Run Setup there by hand.",
+ "update.backup_failed": "The saves could not be backed up ({path}: {detail}). Nothing was changed.",
+ "update.cancelled": "The update was cancelled.",
+ "update.stage_not_empty": "{path} cannot hold a staged build: choose an empty folder on the install disk, outside romfs/, exefs/, aoc/, mods/ and profile/.",
+ "update.stage_other_disk": "{path} is on another disk than the install folder: a staged build is swapped in by renaming, so it must be on the same disk.",
+ "update.stage_not_staged": "{path} holds no finished staged build for this install folder.",
+ "update.stage_stale": "The staged build was made for other game files than the install folder holds now. Stage it again.",
+ "update.swap_failed": "The new build could not be swapped in ({detail}). The build that was there is back in place.",
+ "update.no_previous": "There is no previous build to go back to.",
+ "update.busy": "Another update of this install folder is running. Wait for it to finish.",
+ "update.stage_no_links": "{path} is on a disk without folder links (FAT32 or exFAT), so a build cannot be staged there. The update can still be applied in place.",
+ "update.previous_stale": "The previous build was made for other game files than the install folder holds now, so it cannot be restored.",
+ "update.journal_unreadable": "An unfinished build swap ({path}) cannot be undone by itself. Run Setup on this folder by hand to rebuild the game, then delete {path}.",
+ "update.swap_stuck": "The new build could not be swapped in ({detail}), and the build that was there could not be put fully back. The next update finishes putting it back; until then, run Setup on this folder by hand to play.",
+ "update.swap_pending": "An earlier build swap of this folder was cut short. It is put back the next time the game closes for an update; a build cannot be staged until then."
 }

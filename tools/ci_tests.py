@@ -36,6 +36,8 @@ TESTS = [
      'Texture trim thresholds and headroom'),
     (['tests/spin_waits_test.py', '-v'], BOTH, [], 'tools/spin_waits.py on hand-assembled loops'),
     (['tests/installer_test.py', '-v'], BOTH, [], "the installer's bookkeeping with fake steps"),
+    (['tests/installer_update_test.py', '-v'], BOTH, [],
+     'updating from the game (installer/update.py) with fake steps: in place, staged, swap and rollback'),
     (['tests/installer_extracted_test.py', '-v'], BOTH, [], 'installer/extracted.py on synthetic files'),
     (['tests/fence_writeback_test.py', '-v'], BOTH, [], 'Fence writeback policy and render streak'),
     (['tests/installer_game_test.py', '-v'], BOTH, [], 'sorting game files by content, on synthetic NSPs'),
@@ -56,6 +58,8 @@ TESTS = [
     (['tests/worktree_test.py', '-v'], BOTH, [], "tools/worktree.py's links and the repository's .gitignore"),
     (['tests/target_lines_test.py', '-v'], BOTH, [], 'the fighter reader and the Target lines arcs on a fake game memory'),
     (['tests/build_game_rules_test.py', '-v'], BOTH, [], "tools/build_game.py's rules that take many files"),
+    (['tests/build_game_jobs_test.py', '-v'], BOTH, [],
+     "tools/build_game.py's parallel compiles from the processors and the installed or free memory"),
     (['tests/collect_sheets_test.py', '-v'], BOTH, [],
      "runtime/collect_sheets.c growing a picture sheet made in the test"),
     (['tests/tutorials_test.py', '-v'], BOTH, [],
@@ -140,6 +144,9 @@ TESTS = [
      "when the Steam Deck Desktop Layout tip is due: a Deck the game was not started on by Steam, once a run"),
     (['tests/update_check_test.py', '-v'], BOTH, [],
      'the in-game update check: release list, version order, skip, launcher refusal, state file'),
+    (['tests/update_get_test.py', '-v'], BOTH, [],
+     'the in-game update download: SHA-256 check, unpack (Windows), cancel, offline, no room, the helper at quit, a '
+     'failed install that must not run again'),
 ]
 
 # (test, the OSes it is left out on, why)

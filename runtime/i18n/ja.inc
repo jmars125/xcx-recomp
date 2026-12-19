@@ -746,4 +746,7 @@ static const char *const text_ja[UI_TEXT_COUNT] = {
     [UI_UPD_CARD_TITLE] = "XCX Recomp %s が公開されました",
     [UI_UPD_CARD_PRESS] = "%s で新しい内容を確認",
     [UI_UPD_CARD_IMPORTANT] = "重要な修正",
+    [UI_UPD_CARD_READY] = "XCX Recomp %s の準備ができました",
+    [UI_UPD_CARD_READY_LINE] = "終了時に数秒で切り替わります",
+    [UI_UPD_CARD_READY_PRESS] = "%s で今すぐアップデート",
 };

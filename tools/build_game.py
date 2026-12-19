@@ -768,17 +768,44 @@ def run_measured(cmd, env):
     return code, dt, info.PeakProcessMemoryUsed, info.PeakJobMemoryUsed
 
 
+class MemStatus(ctypes.Structure):
+    """GlobalMemoryStatusEx's MEMORYSTATUSEX (Windows)."""
+    _fields_ = [('dwLength', wt.DWORD), ('dwMemoryLoad', wt.DWORD)] + \
+               [(n, ctypes.c_ulonglong) for n in ('total', 'avail', 'tpf', 'apf', 'tv', 'av', 'aev')]
+
+
+def mem_status():
+    """The system's MemStatus, or None when it gives none (Windows only)."""
+    s = MemStatus()
+    s.dwLength = ctypes.sizeof(s)
+    return s if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)) else None
+
+
 def total_ram():
     if not WIN:
         return os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')
+    return mem_status().total
 
-    class MemStatus(ctypes.Structure):
-        _fields_ = [('dwLength', wt.DWORD), ('dwMemoryLoad', wt.DWORD)] + \
-                   [(n, ctypes.c_ulonglong) for n in ('total', 'avail', 'tpf', 'apf', 'tv', 'av', 'aev')]
-    s = MemStatus()
-    s.dwLength = ctypes.sizeof(s)
-    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s))
-    return s.total
+
+def free_ram():
+    """Physical memory free for new work now (Windows: ullAvailPhys; elsewhere MemAvailable), or None when the system
+    gives no reading. Setup's build beside a running game sizes its jobs from this, as the game holds much of the RAM."""
+    if not WIN:
+        try:
+            with open('/proc/meminfo') as f:
+                info = {k: int(v.split()[0]) << 10 for k, v in (line.split(':', 1) for line in f)}
+            return info['MemAvailable']
+        except (OSError, KeyError, ValueError):
+            return None
+    s = mem_status()
+    return s.avail if s else None
+
+
+def compile_jobs(cpus, ram, max_jobs=0):
+    """Parallel compiles: one per processor, as many as JOB_MEM each fits in 80 % of ram (capped at MEM_BUDGET), at
+    most max_jobs when it is set, and never fewer than one."""
+    budget = min(MEM_BUDGET, int(ram * 0.8))
+    return max(1, min(cpus, budget // JOB_MEM, max_jobs or cpus))
 
 
 def pe_sections(path):
@@ -831,6 +858,11 @@ def main():
     ap.add_argument('--out', type=Path, help='build directory (default build/<version>)')
     ap.add_argument('--modules', help='comma-separated subset of the layout modules (default all)')
     ap.add_argument('--jobs', type=int, help='parallel compiles (default: by memory budget and CPU count)')
+    ap.add_argument('--max-jobs', type=int, default=0,
+                    help='at most this many parallel compiles, below the default (Setup\'s build beside the game)')
+    ap.add_argument('--free-memory', action='store_true',
+                    help='size the default parallel compiles from the memory free now, not the installed RAM '
+                         '(Setup\'s build beside the game)')
     ap.add_argument('--compile-only', action='store_true', help='compile, do not link')
     ap.add_argument('--runtime', type=Path, help='runtime source directory (default runtime)')
     ap.add_argument('--full-build', action='store_true',
@@ -934,9 +966,9 @@ def main():
     linked = [m for m in names if m in wanted]
     mods = {m: chunk_files(gen, m) for m in linked}
 
-    cpus = os.cpu_count() or 1
-    budget = min(MEM_BUDGET, int(total_ram() * 0.8))
-    jobs = args.jobs or max(1, min(cpus, budget // JOB_MEM))
+    free = free_ram() if args.free_memory else None
+    ram = free if free is not None else total_ram()   # an unreadable free memory: the installed RAM
+    jobs = args.jobs or compile_jobs(os.cpu_count() or 1, ram, args.max_jobs)
     missing = [n for n in names if n not in hashes]
     if missing:
         sys.exit(f'{expected}: no exefs_sha256 for {missing}')

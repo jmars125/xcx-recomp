@@ -244,6 +244,7 @@ static void copy_str(char *dst, size_t cap, const char *src) {
     dst[n] = 0;
 }
 
+static bool test_feed_on(void);   // XCX_UPDATE_FEED is set (feed_override)
 static void rel_free(UpdRelease *r) { free(r->notes); free(r->assets); memset(r, 0, sizeof *r); }
 
 // The body holds <!-- xcx: critical --> (spaces inside the comment are free).
@@ -306,7 +307,9 @@ static bool rel_from_json(const JNode *j, UpdRelease *r) {
         for (int i = 0; i < as->n; i++) {
             const JNode *a = &as->kids[i];
             const char *name = j_str(a, "name"), *url = j_str(a, "browser_download_url");
-            if (!name || !url || strncmp(url, "https://", 8) || strlen(name) >= sizeof r->assets[0].name ||
+            // https only; a test feed (XCX_UPDATE_FEED) may also name local files as file:<path>, for the download's tests
+            if (!name || !url || (strncmp(url, "https://", 8) && !(!strncmp(url, "file:", 5) && test_feed_on())) ||
+                strlen(name) >= sizeof r->assets[0].name ||
                 strlen(url) >= sizeof r->assets[0].url) continue;
             UpdAsset *o = &r->assets[r->asset_count++];
             copy_str(o->name, sizeof o->name, name);
@@ -381,6 +384,10 @@ static bool setting_off(void) { return !strcasecmp(cfg_value("XCX_UPDATE_CHECK")
 // local file read instead of GitHub's list. While it is set every title screen checks, and the state lives in
 // state-test.json, so a test's list, skip and card never touch the player's state.json.
 static bool feed_override(char *out, size_t cap) { return plat_getenv("XCX_UPDATE_FEED", out, cap) > 0; }
+static bool test_feed_on(void) {
+    char feed[UPD_PATH_CAP];
+    return feed_override(feed, sizeof feed);
+}
 static const char *state_name(void) {
     char feed[UPD_PATH_CAP];
     return feed_override(feed, sizeof feed) ? "state-test.json" : "state.json";
@@ -394,6 +401,34 @@ static void set_dir(void) {
         if (s) { *s = 0; snprintf(g_dir, sizeof g_dir, "%s/update", exe); return; }
     }
     snprintf(g_dir, sizeof g_dir, "update");
+}
+
+void upd_folder(char *out, size_t n) {
+    plat_mutex_lock(&g_mu);
+    set_dir();
+    copy_str(out, n, g_dir);
+    plat_mutex_unlock(&g_mu);
+}
+bool upd_launcher(void) { return launcher(); }
+bool upd_check_off(void) { return setting_off(); }
+
+bool upd_helper_result(const char *path, UpdHelperResult *out) {
+    memset(out, 0, sizeof *out);
+    out->exit = -1;
+    uint64_t n = 0;
+    char *text = (char *)plat_file_read(path, &n);
+    if (!text) return false;
+    JNode *j = n < (1u << 20) ? j_parse(text, (size_t)n) : NULL;   // the helper writes a few hundred bytes
+    free(text);
+    if (!j) return false;
+    copy_str(out->action, sizeof out->action, j_str(j, "action"));
+    copy_str(out->to, sizeof out->to, j_str(j, "to"));
+    copy_str(out->error, sizeof out->error, j_str(j, "error"));
+    out->ok = j_bool(j, "ok");
+    const JNode *e = j_get(j, "exit");
+    if (e && e->type == J_NUM && e->num >= -1 && e->num < 256) out->exit = (int)e->num;
+    j_free(j);
+    return true;
 }
 
 static void path_of(char *out, size_t cap, const char *file) { snprintf(out, cap, "%s/%s", g_dir, file); }
