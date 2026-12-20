@@ -142,6 +142,8 @@ TESTS = [
      "when the Steam Deck Desktop Layout tip is due: a Deck the game was not started on by Steam, once a run"),
     (['tests/update_check_test.py', '-v'], BOTH, [],
      'the in-game update check: release list, version order, skip, launcher refusal, state file'),
+    (['tests/frame_rate_timers_test.py', '-v'], BOTH, [],
+     "runtime/frame_rate.c's shared host 30 Hz sim and render timers on the patch page"),
 ]
 
 # (test, the OSes it is left out on, why)

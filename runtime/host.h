@@ -511,6 +511,7 @@ int rt_ab(void);
 int rt_knob(const char *name, const char *def);
 int rt_knob_n(const char *name, int def);
 #define RT_KNOB_ON(mode) ((mode) == 2 ? rt_ab() : (mode))
+void frame_step_game_tick(void);                           // main simulation thread: advance the shared 30 Hz pulse at page[+0x90]
 void frame_step_present(uint64_t display_ns, int interval); // nvnQueuePresentTexture: the frame's display time and
                                                            // present interval (60 Hz ticks)
 // ---- Battle results (battle_results.c): XCX_BATTLE_RESULTS

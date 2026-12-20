@@ -204,6 +204,7 @@ static int warp_position(Cpu *c, uint32_t z, const float to[3], int any_zone, fl
 // Entry hook of the game's frame update. Everything the game's functions may change is put back for the update.
 // The dev grant (dev_grant.c, a test hook) and the mods' actions (mod_events.c) run their calls from here too.
 void rt_dev_warp_frame(Cpu *c) {
+    frame_step_game_tick();
     if (TEST_HOOKS_ON()) dev_grant_frame(c);
     mod_actions_frame(c);   // what mods asked for (mod_events.c): here, before the game's updates, is its safe point
     int g = __atomic_load_n(&go, __ATOMIC_ACQUIRE), want = GO_REQUEST;
