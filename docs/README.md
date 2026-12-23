@@ -66,6 +66,7 @@ Each page covers one group of settings in the F1 menu: what each option does and
 
 | Page | What it covers |
 |---|---|
+| [Tested systems](tested-systems.md) | what the game needs, the frame rates players get, and how to add yours |
 | [Installer](installer.md) | how XCX-Setup builds the game from your own copy |
 | [Controls](controls.md) | gamepad, keyboard and mouse, and which button confirms |
 | [Command line](command-line.md) | options for `xcx.exe` and XCX-Setup, for launchers and shortcuts |
