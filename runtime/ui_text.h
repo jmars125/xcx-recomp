@@ -304,7 +304,8 @@ typedef enum {
     // The co-op add-on's words on the game's squad screens (runtime/coop_addon.c), in the game's language: the failure
     // window's text, the two toasts, the details screen's label and its field's text for a copied passcode. Each must
     // fit the row it borrows in that language (runtime/message_text.h; tests/native_ui/message_text_test.c checks it).
-    UI_COOP_SQUAD_FULL, UI_COOP_REMOVED, UI_COOP_ENDED, UI_COOP_PLAYERS, UI_COOP_COPIED,
+    UI_COOP_SQUAD_FULL, UI_COOP_REMOVED, UI_COOP_ENDED, UI_COOP_PLAYERS, UI_COOP_COPIED, UI_COOP_RESTARTING,
+    UI_COOP_YOURS,
     UI_MENU_UI_FIT, UI_MENU_UI_FIT_DESC,
     // In-game updates (runtime/ui/update_ui.cpp). Menu text: the title strip's version plate, the update window, the
     // Game tab's row.

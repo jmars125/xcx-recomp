@@ -574,6 +574,22 @@ int main(void){
      assert(v==0?!strcmp(open_text,"31337"):!open_text[0]);assert(clip_calls==clips);
      hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);ext_on_now=0;fake_ret[3]=2; }
     mode_now=ONLINE_COOP; }
+  // The add-on gives the session that is up another passcode (a room made again): the in-squad screen shows that one, a long one on the clipboard. "" forgets
+  // it, a text that is no passcode changes nothing, and a create's own passcode afterwards takes its place.
+  { unsigned clips=clip_calls,opens;
+    #define CREATE_OPEN() (fake_ret[2]=1,assert(confirm_option_fake(0xb)&&state_hook(B+0x71631c)&&open_mode==ONLINE_ADDON_MODE_CREATED),fake_ret[2]=2,hook(2,B+0x78bab4,0,0,&r),ST8((uint64_t)view_page+0x94,0))
+    #define SQUAD_OPEN() (fake_ret[3]=1,ST8((uint64_t)view_page+0x94,0xe),dialog_answer=1,opens=details_opens,assert(state_hook(B+0x71631c)&&view_state()==0xf&&state_hook(B+0x71631c)&&view_state()==0&&details_opens==opens+1&&open_mode==ONLINE_ADDON_MODE_IN_SQUAD))
+    #define SQUAD_CLOSE() (hook(2,B+0x78bab4,0,0,&r),ST8((uint64_t)view_page+0x94,0),fake_ret[3]=2)
+    session_begins();CREATE_OPEN();
+    online_addon_session_passcode("4444");SQUAD_OPEN();assert(!strcmp(open_text,"4444")&&clip_calls==clips);SQUAD_CLOSE();
+    online_addon_session_passcode("not one!");online_addon_session_passcode(NULL);SQUAD_OPEN();assert(!strcmp(open_text,"4444"));SQUAD_CLOSE();
+    online_addon_session_passcode("D0000-11111-22222-33333-4");SQUAD_OPEN();assert(clip_calls==clips+1&&!strcmp(clip,"D0000-11111-22222-33333-4"));SQUAD_CLOSE();
+    online_addon_session_passcode("");SQUAD_OPEN();assert(!open_text[0]&&clip_calls==clips+1);SQUAD_CLOSE();
+    online_addon_session_passcode("5555");CREATE_OPEN();SQUAD_OPEN();assert(!strcmp(open_text,"31337"));SQUAD_CLOSE();
+    #undef CREATE_OPEN
+    #undef SQUAD_OPEN
+    #undef SQUAD_CLOSE
+    ext_on_now=0; }
   // The in-squad branch is the squad screen's decision (session_card), not an empty text: a join handed "" is an ordinary join unless the screen says in_squad.
   { extern int rt_native_ui_test_card_call(unsigned,const char *,unsigned,int);ModNativeDetails nd;
     session_begins();fake_ret[2]=1;assert(confirm_option_fake(0xb)&&state_hook(B+0x71631c)&&!strcmp(open_text,"31337"));fake_ret[2]=2;hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);

@@ -37,7 +37,7 @@ enum {
 
 // An adapter message (COOP_WIRE_STATE): domain, type, two bytes of 0, a sequence number, then its fields. All go to
 // one station, and each is repeated until it is answered or out of date.
-enum { HEADER = 8, DOMAIN_SESSION = 0, DOMAIN_WORLD = 1 };
+enum { HEADER = 8, DOMAIN_SESSION = 0, DOMAIN_WORLD = 1 };     // 2 is the add-on's own (coop_addon.c)
 enum {
     TYPE_STATUS = 1,        // u8: the flags below, as they are now; repeated for as long as the room is there
     TYPE_TOPIC = 2,         // three u8: the session messages' value (coop_topic.h); repeated until its answer

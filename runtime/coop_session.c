@@ -18,6 +18,7 @@ struct CoopSession {
     CoopOnMessage on_message;
     void *on_message_context;
     unsigned last_end, last_generation;
+    CoopSessionLast last;       // the last session that started, as it was when it ended
     uint64_t refused;
     int polling;                // inside the transport's poll: the transport must not be closed
     int freeing;                // inside coop_session_free: no session is started from the end it tells
@@ -92,6 +93,9 @@ static void remove_peer(CoopSession *s, unsigned id, unsigned reason) {
 static void finish(CoopSession *s, unsigned reason) {
     int started = active(s);
     s->now.ending = 1;          // a callback below that leaves again, or sends, finds nothing to do
+    if (started)                // before the members are taken out of the roster below
+        s->last = (CoopSessionLast){.self = (uint8_t)s->now.self, .creator = (uint8_t)s->now.creator,
+                                    .roster = (uint8_t)coop_roster_mask(s), .capacity = (uint8_t)s->now.capacity};
     for (unsigned id = 1; started && id <= COOP_MAX_PEERS; id++)
         if (seat(s, id) && id != s->now.self) remove_peer(s, id, reason);
     void *tp = s->now.tp;
@@ -244,4 +248,11 @@ unsigned coop_session_budget(const CoopSession *s, unsigned dst) {
 
 unsigned coop_session_last_end(const CoopSession *s) { return s->last_end; }
 unsigned coop_session_last_generation(const CoopSession *s) { return s->last_generation; }
+CoopSessionLast coop_session_last(const CoopSession *s) { return s->last; }
+
+unsigned coop_next_creator(unsigned roster, unsigned creator) {
+    for (unsigned id = 1; id <= COOP_MAX_PEERS; id++)
+        if (id != creator && roster >> (id - 1) & 1) return id;
+    return 0;
+}
 uint64_t coop_session_refused(const CoopSession *s) { return s->refused; }

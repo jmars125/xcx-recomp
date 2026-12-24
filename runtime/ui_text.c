@@ -187,6 +187,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_COOP_ENDED] = "The squad has ended.",
     [UI_COOP_PLAYERS] = "Players:",
     [UI_COOP_COPIED] = "Copied",
+    [UI_COOP_RESTARTING] = "The squad is restarting.",
+    [UI_COOP_YOURS] = "The squad is now yours.",
     [UI_CHEATS_GROUP_SPEED] = "Moves this many times as fast.",
     [UI_CHEATS_GROUP_HOVER] = "Hold ZL to stay at the current height; while holding it, B goes up and X goes down. "
                               "The 20 m values are the console cheats: each press moves 20 m. 0.5 m Steps is for "
@@ -1584,6 +1586,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_COOP_PLAYERS] = "玩家：",
     // the passcode field draws with the game's numeral font (ASCII and Latin-1 only): the English word stays
     [UI_COOP_COPIED] = "Copied",
+    [UI_COOP_RESTARTING] = "特遣队正在重新建立。",
+    [UI_COOP_YOURS] = "特遣队现在由你主持。",
     [UI_CHEATS_GROUP_SPEED] = "移动速度变为这个倍数。",
     [UI_CHEATS_GROUP_HOVER] = "按住 ZL 停留在当前高度；按住时，B 上升，X 下降。20 m 的选项是主机版金手指：每按一次移动 20 米。"
                               "0.5 m Steps 适合步行时的平台边缘、洞穴和室内：每按一次移动半米，按住 B 或 X 则持续缓慢移动。",

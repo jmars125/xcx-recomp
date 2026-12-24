@@ -144,7 +144,20 @@ static unsigned details_session; // the add-on's session seen while this screen 
 // it is dropped when that attempt ends: the details screen's Leave button, or the add-on told to leave when the wait is dropped or times out.
 static char session_code[ONLINE_ADDON_PASSCODE_MAX + 1];
 static unsigned session_code_gen;
-static const char *session_code_now(void) { return online_ext_on() && session_code_gen == online_ext_generation() ? session_code : ""; }
+// The add-on gave the session another passcode (a room made again): it takes the place of the one shown before.
+static unsigned session_codes_taken;
+static void session_code_take(void) {
+    char code[ONLINE_ADDON_PASSCODE_MAX + 1];
+    unsigned n = mod_native_ui_session_passcode(code, sizeof code);
+    if (n == session_codes_taken) return;
+    session_codes_taken = n;
+    snprintf(session_code, sizeof session_code, "%s", code);
+    session_code_gen = online_ext_generation();
+}
+static const char *session_code_now(void) {
+    session_code_take();
+    return online_ext_on() && session_code_gen == online_ext_generation() ? session_code : "";
+}
 static void session_code_forget(void) { session_code[0] = 0; }
 static int details_enabled(void) {
     const OnlineAddon *a = online_addon();
@@ -211,6 +224,7 @@ static void details_show(Cpu *c, uint64_t view, int create) {
     ModNativeDetails d;
     mod_native_ui_details(&d);
     details_field(&d);
+    session_code_take(); // one given before this screen's own passcode does not take its place later
     if (d.passcode[0]) {
         snprintf(session_code, sizeof session_code, "%s", d.passcode);
         session_code_gen = online_ext_generation() + !online_ext_on(); // this session's number, or the next one's

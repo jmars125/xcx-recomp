@@ -22,6 +22,8 @@ static const char *const text_ko[UI_TEXT_COUNT] = {
     [UI_COOP_PLAYERS] = "플레이어:",
     // the passcode field draws with the game's numeral font (ASCII and Latin-1 only): the English word stays
     [UI_COOP_COPIED] = "Copied",
+    [UI_COOP_RESTARTING] = "스쿼드를 다시 여는 중입니다.",
+    [UI_COOP_YOURS] = "이제 당신의 스쿼드입니다.",
     [UI_MODS_NEEDS] = "활성화했지만 불러오지 못했습니다. %s 필요",
     [UI_MODS_NEEDS_BAD] = "활성화했지만 불러오지 못했습니다. mod.json의 requires 항목에 이름 목록이 필요합니다.",
     [UI_MODS_NUMBERED] = "활성화했지만 불러오지 못했습니다. 추가 항목에 이름 대신 번호가 있습니다. %s",

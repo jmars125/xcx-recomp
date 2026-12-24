@@ -1,7 +1,7 @@
 """The co-op add-on's words on the game's squad screens, and the details screen's "in squad", fit the rows they borrow, in
 every language.
 
-runtime/coop_addon.c takes five texts from the text catalog (UI_COOP_* in runtime/ui_text.c and runtime/i18n/*.inc) and
+runtime/coop_addon.c takes its texts from the text catalog (UI_COOP_* in runtime/ui_text.c and runtime/i18n/*.inc) and
 the native UI adapter writes them into rows of the game's message tables, whose strings keep the byte length they have
 in the language the game runs in (runtime/message_text.h, MESSAGE_ROWS_INIT: one length and hash per row and language).
 A text longer than its row is not shown: the failure window falls back to the game's own message, a toast is dropped,
@@ -30,6 +30,7 @@ ARRAYS = {'text_en': 'en', 'text_zh_hans': 'zh-Hans', 'text_ja': 'ja', 'text_fr'
           'text_it': 'it', 'text_es': 'es', 'text_nl': 'nl', 'text_pt': 'pt', 'text_ko': 'ko', 'text_zh_hant': 'zh-Hant'}
 POOL, TOAST, LABEL = (0, 1, 2), 3, 4      # the rows' order in MESSAGE_ROWS_INIT
 FIELD_CHARS, FIELD_BYTES, LABEL_BYTES = 6, 24, 24   # host.h ONLINE_ADDON_FIELD_MAX, _FIELD_BYTES, _LABEL_BYTES
+FIELD_TOAST_BYTES = 96  # MOD_ACT_TEXT, mod_events.h
 
 
 def row_lengths():
@@ -72,7 +73,8 @@ class CoopAddonText(unittest.TestCase):
             t = texts[lang]
             with self.subTest(lang=lang):
                 self.assertEqual(sorted(t), ['UI_COOP_COPIED', 'UI_COOP_ENDED', 'UI_COOP_PLAYERS', 'UI_COOP_REMOVED',
-                                             'UI_COOP_SQUAD_FULL', 'UI_NATIVE_IN_SQUAD_LABEL'])
+                                             'UI_COOP_RESTARTING', 'UI_COOP_SQUAD_FULL', 'UI_COOP_YOURS',
+                                             'UI_NATIVE_IN_SQUAD_LABEL'])
                 for key, value in t.items():
                     value.decode('utf-8')
                     self.assertTrue(value and b'\n' not in value, (key, value))
@@ -80,6 +82,9 @@ class CoopAddonText(unittest.TestCase):
                 self.assertLessEqual(len(t['UI_COOP_SQUAD_FULL']), min(rows[k][folder] for k in POOL))
                 for key in ('UI_COOP_REMOVED', 'UI_COOP_ENDED'):
                     self.assertLessEqual(len(t[key]), rows[TOAST][folder], key)
+                # the toasts of a room made again are drawn on the field (mod_action_toast), with no row
+                for key in ('UI_COOP_RESTARTING', 'UI_COOP_YOURS', 'UI_COOP_ENDED'):
+                    self.assertLess(len(t[key]), FIELD_TOAST_BYTES, key)
                 for key in ('UI_COOP_PLAYERS', 'UI_NATIVE_IN_SQUAD_LABEL'):   # the timer's label, in the same row
                     self.assertLessEqual(len(t[key]), min(rows[LABEL][folder], LABEL_BYTES), key)
                 copied = t['UI_COOP_COPIED']

@@ -497,7 +497,16 @@ static void test_creator_leaves(void) {
               "game %d: idle, nothing kept", i);
         CHECK(coop_session_last_end(s) == (i ? COOP_HUB_CLOSED : COOP_HUB_LEFT), "game %d: why", i);
         CHECK(coop_session_last_generation(s) == 0x4000, "game %d: the generation that ended", i);
+        // what the game that makes the room again needs: who was there, though they are told as left before the end
+        CoopSessionLast last = coop_session_last(s);
+        CHECK(last.self == i + 1 && last.creator == 1 && last.roster == 15 && last.capacity == 4,
+              "game %d: the room that ended: peer %u, creator %u, members %#x, %u seats", i, last.self, last.creator,
+              last.roster, last.capacity);
     }
+    // the lowest peer id left creates the room again; every member works it out alike
+    CHECK(coop_next_creator(15, 1) == 2 && coop_next_creator(13, 1) == 3 && coop_next_creator(9, 1) == 4 &&
+              coop_next_creator(7, 2) == 1 && !coop_next_creator(1, 1) && !coop_next_creator(0, 1),
+          "the next in line");
     int n = game[1].n;
     poll_all();
     CHECK(game[1].n == n, "nothing more is told");

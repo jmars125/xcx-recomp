@@ -22,6 +22,8 @@ static const char *const text_ja[UI_TEXT_COUNT] = {
     [UI_COOP_PLAYERS] = "プレイヤー：",
     // the passcode field draws with the game's numeral font (ASCII and Latin-1 only): the English word stays
     [UI_COOP_COPIED] = "Copied",
+    [UI_COOP_RESTARTING] = "スコードを再開しています。",
+    [UI_COOP_YOURS] = "スコードはあなたが引き継ぎました。",
     [UI_MODS_NEEDS] = "有効ですが未読込です。%s が必要です。",
     [UI_MODS_NEEDS_BAD] = "有効ですが未読込です。mod.json の requires に名前のリストが必要です。",
     [UI_MODS_NUMBERED] = "有効ですが未読込です。追加項目に名前ではなく番号が使われています。%s",
