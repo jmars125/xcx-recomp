@@ -88,7 +88,8 @@ game's language like the menu's own texts, with the game's own word for a squad 
 says of the menu's translations). The label, the toasts and "The squad is full." are written into rows of the game's
 tables, which hold the text of the language the game runs in ([05-native-ui-hooks.md](../mods/05-native-ui-hooks.md),
 "The details screen"); `tests/coop_addon_text_test.py` checks that every language's text fits its rows. The two toasts
-of a room that starts again are the recomp's own toasts instead (`mod_action_toast`), which show in the field. "Copied" goes
+of a room that starts again are the recomp's own toasts instead (`mod_action_toast`), which show in the field; the
+overlay's font takes their glyphs for the game's language (`fonts_up` in `runtime/ui/menu.cpp`). "Copied" goes
 into the passcode field, whose numeral font has ASCII and Latin-1 only, so it stays English in Japanese, Korean and both
 Chinese scripts. A modified table is not touched: the details screen then shows the player count with no label beside
 it, a toast is not shown, and a full room gets the game's own message for a squad that was not found.

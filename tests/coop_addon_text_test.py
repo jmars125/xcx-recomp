@@ -94,6 +94,20 @@ class CoopAddonText(unittest.TestCase):
                 self.assertTrue(all(0x20 <= ord(ch) < 0x7f or 0xa0 <= ord(ch) <= 0xff for ch in copied.decode('utf-8')),
                                 copied)
 
+    def test_field_toasts_have_their_glyphs(self):
+        # The overlay's font holds CJK glyphs for the menu's language, and for the game's only the ids listed in
+        # runtime/ui/menu.cpp fonts_up: a toast in the game's language draws as question marks without that.
+        add_on = (ROOT / 'runtime' / 'coop_addon.c').read_text(encoding='utf-8')
+        toasts = set()
+        for call in re.findall(r'mod_action_toast\([^;]*;', add_on):
+            toasts.update(re.findall(r'UI_\w+', call))
+        self.assertIn('UI_COOP_RESTARTING', toasts)
+        menu = (ROOT / 'runtime' / 'ui' / 'menu.cpp').read_text(encoding='utf-8')
+        listed = menu[menu.index('static const UiTextId entry[] = {'):]
+        listed = listed[:listed.index('};')]
+        for key in sorted(toasts):
+            self.assertRegex(listed, rf'\b{key}\b')
+
     def test_english_is_ascii(self):
         for key, value in catalog()['en'].items():
             self.assertTrue(all(0x20 <= b < 0x7f for b in value), key)
