@@ -321,6 +321,25 @@ class WaitTest(unittest.TestCase):
         self.assertTrue(update.wait_pid(p.pid, 1))
 
 
+class FacialHairChoiceTest(Bed):
+    """--facial-hair is the folder's: an update and a later run that does not say keep it."""
+
+    def recorded(self):
+        return state.load(self.game)['facial_hair']
+
+    def test_kept_by_updates_and_runs_until_it_is_said(self):
+        self.assertFalse(self.recorded())
+        for release, argv, want in (('0.2.0', ['--facial-hair'], True), ('0.2.1', ['--apply-update'], True),
+                                    ('0.2.2', [], True), ('0.2.2', ['--no-facial-hair'], False),
+                                    ('0.2.3', ['--apply-update'], False)):
+            self.assertEqual(self.cli(release, *argv, '--dest', str(self.game)), 0, self.out)
+            self.assertEqual(self.recorded(), want, (release, argv))
+
+    def test_the_update_options_take_no_flag(self):
+        with self.assertRaises(SystemExit):
+            self.cli('0.2.1', '--apply-update', '--facial-hair', '--dest', str(self.game))
+
+
 class StageTest(Bed):
     def stage(self, release='0.2.1'):
         return self.cli(release, '--stage', str(self.game / 'update' / 'staged'), '--dest', str(self.game))

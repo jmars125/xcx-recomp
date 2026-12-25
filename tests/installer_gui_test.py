@@ -235,6 +235,15 @@ class FormTest(unittest.TestCase):
         cmd = form.command('py.exe')
         self.assertEqual(cmd, ['py.exe', '-m', 'installer', '--dest', str(out)])
 
+    def test_facial_hair_on_the_command_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'out'
+            self.assertNotIn('--facial-hair', Form(dest=str(out)).command('py.exe'))
+            self.assertIn('--facial-hair', Form(dest=str(out), facial_hair=True).command('py.exe'))
+            out.mkdir()
+            (out / statefile.NAME).write_text(json.dumps({'format': 1, 'steps': {}, 'facial_hair': True}))
+            self.assertIn('--no-facial-hair', Form(dest=str(out)).command('py.exe'), 'turned off for this folder')
+
     def test_shader_choice_on_the_command_line(self):   # now is the CLI's default, so it is left out
         out = self.dir / 'out'
         statefile.save(self._mkdir(out), statefile.empty('r0'))

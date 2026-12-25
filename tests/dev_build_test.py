@@ -187,8 +187,6 @@ class DevBuildTest(unittest.TestCase):
         source = (ROOT / 'tools' / 'dev_build.py').read_text(encoding='utf-8')
         self.assertIn("'--avatar-hair-hook', action='store_true'", source)
         self.assertIn('args.avatar_hair_hook)', source, 'main passes the option to lift')
-        self.assertNotIn('avatar-hair-hook', (ROOT / 'installer' / 'steps.py').read_text(encoding='utf-8'),
-                         'release builds leave the hooks out')
 
     def test_install(self):
         build = self.tmp / 'build'

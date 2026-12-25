@@ -220,7 +220,7 @@ class App:
         on_off = ((True, self.cat('ui.on')), (False, self.cat('ui.off')))
         self.lang_row.set(values=tuple((c, self.cat('lang.' + c)) for c in ini.PLAYABLE))
         self.shader_row.set(values=tuple((v, self.cat(f'ui.prepare_shaders_{v}')) for v in SHADER_CHOICES))
-        for r in (self.again_row, self.dlss_row, self.fsr4_row):
+        for r in (self.again_row, self.dlss_row, self.fsr4_row, self.hair_row):
             r.set(values=on_off)
         self.style_row.set(values=tuple((v, self.cat('ui.style_' + v)) for v in theme.STYLES))
 
@@ -348,7 +348,7 @@ class App:
             r.pack(fill='x', pady=gap)
 
         self.group(right, 'ui.options')
-        self.lang_touched = False
+        self.lang_touched = self.hair_touched = False
         rows = {}
         # Windows: AMD's DLLs hold FSR 3.1 too, for most cards. Linux: the row is FSR 4 alone, for AMD's
         ffx = 'ui.ffx' if layouts.ffx_windows() else 'ui.fsr4'
@@ -359,6 +359,8 @@ class App:
                 ('again', 'ui.prepare_again', 'ui.again_help', False, None),
                 ('dlss', 'ui.dlss', 'ui.dlss_help', True, None),
                 ('fsr4', ffx, ffx + '_help', True, None),
+                ('hair', 'ui.facial_hair', 'ui.facial_hair_help', False,
+                 lambda _k: setattr(self, 'hair_touched', True)),
                 ('style', 'ui.style', 'ui.style_help', self.look.style, self.pick_style)):
             r = rows[name] = ui.ChoiceRow(right, self.desk, command, help_id)
             r.key = key
@@ -366,6 +368,7 @@ class App:
             r.pack(fill='x', pady=gap)
         self.lang_row, self.shader_row, self.again_row = rows['lang'], rows['shader'], rows['again']
         self.dlss_row, self.fsr4_row, self.style_row = rows['dlss'], rows['fsr4'], rows['style']
+        self.hair_row = rows['hair']
         self.fill_choices()
         self.fill_shaders()
         # what Setup noticed about the folder or the game; else what it does
@@ -472,7 +475,8 @@ class App:
     def form(self):
         return Form(base=self.vars['base'].get(), update=self.vars['update'].get(), dlc=self.vars['dlc'].get(),
                     keys=self.vars['keys'].get(), lang=self.selected_lang(), dest=self.vars['dest'].get(),
-                    dlss=self.dlss_row.key, fsr4=self.fsr4_row.key, prepare_shaders=self.shader_row.key,
+                    dlss=self.dlss_row.key, fsr4=self.fsr4_row.key, facial_hair=self.hair_row.key,
+                    prepare_shaders=self.shader_row.key,
                     prepare_again=self.again_row.key)
 
     def refresh_form(self):
@@ -480,6 +484,8 @@ class App:
         state, game, nup = form.installed_state(), form.extracted_game(), form.nup_game()
         if state is not None and state.get('lang') in ini.PLAYABLE and not self.lang_touched:
             self.lang_row.set(key=state['lang'])
+        if not self.hair_touched:   # the folder's choice, so a rerun does not turn it off; a new folder starts off
+            self.hair_row.set(key=bool(state and state.get('facial_hair')))
         notes = [(id, text) for id, text, on in (('ui.earlier', 'ui.update_mode', state is not None),
                                                  ('ui.extracted', 'ui.extracted_game', game),
                                                  ('ui.nup', 'ui.nup_game', nup)) if on]

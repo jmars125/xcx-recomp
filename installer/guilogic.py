@@ -29,7 +29,7 @@ from .shaders import has_shaders  # noqa: F401  (the window's Rebuild box)
 
 TEXT = Path(__file__).resolve().parent / 'text'
 UI_LANGUAGES = ('en',)
-STEP_ORDER = ('check', 'extract', 'lift', 'compile', 'prepare', 'dlss', 'ffx', *(() if ffx_windows() else ('fsr3',)),
+STEP_ORDER = ('check', 'extract', 'lift', 'compile', 'facialhair', 'prepare', 'dlss', 'ffx', *(() if ffx_windows() else ('fsr3',)),
               'cleanup')   # until the run's own list arrives (steps.py all_steps)
 # message parameter -> catalog id prefix of the names that replace its raw values
 PARAM_NAMES = {'lang': 'lang.', 'known': 'lang.', 'step': 'step.', 'input': 'param.input.'}
@@ -123,6 +123,7 @@ class Form:
     dest: str = ''
     dlss: bool = False     # download nvngx_dlss.dll (installer/steps.py, Dlss)
     fsr4: bool = False     # the FidelityFX libraries, FSR 4 and on Windows 3.1 (installer/steps.py, Ffx)
+    facial_hair: bool = False   # the facial hair mod and hairstyles (installer/steps.py, FacialHair)
     prepare_shaders: str = 'now'   # now, background or off (installer/steps.py, Prepare); the window's default too
     prepare_again: bool = False           # --prepare-again (not with off)
 
@@ -202,6 +203,10 @@ class Form:
             cmd.append('--dlss')
         if self.fsr4:
             cmd.append('--fsr4')
+        if self.facial_hair:
+            cmd.append('--facial-hair')
+        elif (self.installed_state() or {}).get('facial_hair'):   # not said, the CLI keeps the folder's choice
+            cmd.append('--no-facial-hair')
         if self.prepare_shaders != 'now':   # the CLI's default, so a command line without it reads the same
             cmd += ['--prepare-shaders', self.prepare_shaders]
         if self.prepare_again and self.prepare_shaders != 'off':

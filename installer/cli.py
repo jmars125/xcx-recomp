@@ -1,5 +1,5 @@
 """Command line: python -m installer --base FILE --update FILE --keys FILE [--dlc FILE ...] --lang CODE --dest DIR
-                                     [--root DIR] [--temp DIR] [--verify] [--play [GAME ARGUMENTS...]]
+                                     [--root DIR] [--temp DIR] [--verify] [--facial-hair] [--play [GAME ARGUMENTS...]]
 
 --game PATH replaces --base, --update and --dlc: a game file or a folder holding them, sorted by content, or a .nup
 (the game with its update and add-on content in one unencrypted file, no --keys needed).
@@ -92,6 +92,10 @@ def main(argv=None):
                                                       'build fsr4up-vk from them, for fsr4')
     ap.add_argument('--fsr4-any-gpu', action='store_true', help='--fsr4 on Linux whatever the GPU (a test: the '
                                                               'FSR 4 library present on a GPU without FSR 4)')
+    ap.add_argument('--facial-hair', action=argparse.BooleanOptionalAction, default=None,
+                    help='mustache and beard styles for every male face and every hairstyle on every face of the '
+                         'character creator: builds the facial hair mod into mods/facial-hair and the game with its '
+                         'hooks (default: what the install folder was last set up with, else off)')
     ap.add_argument('--prepare-shaders', nargs='?', const='now', default='now',
                     choices=CHOICES,
                     help="the game's shaders: now (a minute or two; the default, as in the window), background (while "
@@ -132,7 +136,7 @@ def main(argv=None):
     if updating and (args.play or any(getattr(args, n) for n in ('game', 'base', 'update', 'dlc', 'keys'))):
         ap.error('the update options take no game files and no --play')
     # an update keeps the folder's language, shader choice and DLSS library (update.options): these would be ignored
-    given = [o for o in ('--lang', '--prepare-shaders', '--dlss-file')
+    given = [o for o in ('--lang', '--prepare-shaders', '--dlss-file', '--facial-hair', '--no-facial-hair')
              if any(a == o or a.startswith(o + '=') for a in argv)]
     if updating and given:
         ap.error(f'the update options keep the install folder\'s choices: no {", ".join(given)}')
@@ -235,8 +239,11 @@ def build(args, layout, dest, also=None, env=None):
             return 'failed', rep
         except OSError as e:   # a .nup's ExeFS is written here: a full disk
             return unexpected(rep, e)
+    if getattr(args, 'facial_hair', None) is None:   # not said: the folder keeps its choice (an update, a launcher)
+        args.facial_hair = bool((state or {}).get('facial_hair'))
     ctx = Context(layout, dest, temp, rep, args, state=state, verify=args.verify)
     ctx.state['paths'] = paths   # saved with the first finished step
+    ctx.state['facial_hair'] = args.facial_hair
     steps = all_steps()
     rep.emit('start', release=layout.release, mode=ctx.mode, dev=layout.dev, dest=str(dest), log=str(log),
              steps=[s.id for s in steps])

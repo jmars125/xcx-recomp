@@ -264,7 +264,18 @@ Setup's look is described in "The window's look" above.
 4. **Compile** the generated C, `modules.c`, `romfs.c`, `patches.c` and `ov_zstd.c` (they bake the per-install layout, RomFS
    hashes and the game version's patch page) and link
    them with the prebuilt runtime library into `xcx.exe` (`build_game.py --runtime-lib`; about 3 min on 24 cores).
-5. **Prepare** the shaders in the install folder. The translator goes next to `xcx.exe`; then one of the window's
+5. **Facial hair and hairstyles** (the window's row of that name, off by default, or `--facial-hair`; `steps.py`,
+   `FacialHair`). On, step 3 lifts with `gen.py --avatar-hair-hook`, which switches on everything behind that flag
+   ([character-creator.md](character-creator.md), [character-creator-beards.md](character-creator-beards.md)), and this
+   step runs `tools/beard_mod.py` on the install's own `romfs/` with the bundled Python: about a minute on a recent
+   desktop, about 5 MB, no download. The mod goes to `mods/facial-hair/` (its `library.ini` says `source = setup`) and
+   is added to `mods/romfs-enabled.txt` below the mods already listed, so a player's mod with the same head files wins.
+   A later run builds it again only when the tool changed, and keeps a mod the player turned off in the Mods tab off.
+   Off (the box, or `--no-facial-hair`), the game is lifted without the hooks and the folder this step made is removed;
+   a `mods/facial-hair` the setup did not make is never touched. The choice is kept in `xcx-install.json`
+   (`facial_hair`), so updates and runs that don't name it keep it; changing it lifts and compiles again. A failed
+   build warns, leaves the install complete and is tried again by the next run.
+6. **Prepare** the shaders in the install folder. The translator goes next to `xcx.exe`; then one of the window's
    three choices (`--prepare-shaders now|background|off`):
    - **now** (the default, in the window and on the command line, launchers included): `tools/prepare_shaders.py`
      writes the seed (every shader of the game's data archive and of the add-on content, about 15 s) and
@@ -295,13 +306,13 @@ Setup's look is described in "The window's look" above.
    `xcx.exe`. A relative folder is taken from the folder of `xcx.exe`, in the game too, so a game started from another
    folder uses the same cache. Rebuild while the game runs
    stops at Check with "close the game" (1.); a read-only folder says so instead.
-6. **DLSS** (the window's NVIDIA DLSS row, on by default, or `--dlss`; Windows with an NVIDIA RTX GPU): download
+7. **DLSS** (the window's NVIDIA DLSS row, on by default, or `--dlss`; Windows with an NVIDIA RTX GPU): download
    `nvngx_dlss.dll` from NVIDIA's own DLSS SDK repository (github.com/NVIDIA/DLSS, a pinned tag, NVIDIA RTX SDK
    license) into the install folder and check its size and SHA-256 (`steps.py`, `Dlss`). The release does not ship
    the library; NGX loads it from the folder of xcx.exe for `upscaler = dlss`. A DLSS library already in the folder (a
    newer one the player put there) is kept. Without an RTX GPU the step only logs and does nothing; a failed download
    warns, the game runs without DLSS, and the next run of the setup tries again.
-7. **FidelityFX** (the window's AMD row, on by default, or `--fsr4`; `steps.py`, `Ffx`): the library the game loads
+8. **FidelityFX** (the window's AMD row, on by default, or `--fsr4`; `steps.py`, `Ffx`): the library the game loads
    for `upscaler = fsr4`, and on Windows for `fsr3` too, into the install folder. The step fetches AMD's files as the
    DLSS step fetches NVIDIA's. On Windows (row "AMD FSR 4 and FSR 3") it runs on every GPU: the same DLL holds
    FSR 4, for AMD GPUs, and FSR 3.1, for most. On Linux (row "AMD FSR 4") the library
@@ -334,12 +345,12 @@ Setup's look is described in "The window's look" above.
    them where they are and fetches nothing. An install made by RecompLauncher cannot do this: the launcher always
    passes `--fsr4`, so deleted libraries come back at the next setup run it starts (on Linux only with an
    AMD GPU).
-8. **FSR 3.1** (Linux only; `steps.py`, `Fsr3`): copy the release's `libffx_fsr3_vk.so` (about 1 MB), which the game loads
+9. **FSR 3.1** (Linux only; `steps.py`, `Fsr3`): copy the release's `libffx_fsr3_vk.so` (about 1 MB), which the game loads
    for `upscaler = fsr3`, beside the game and AMD's licence into `licenses/`. No option, no download, on every GPU. As in
-   step 7, a library there that neither this release nor the last run put there is the player's and is kept, with a
+   step 8, a library there that neither this release nor the last run put there is the player's and is kept, with a
    warning, and a failed copy warns and is tried again on the next run. A deleted library comes back. Windows has no
-   such step (step 7's DLLs hold FSR 3.1), and a repository has no library to copy.
-9. **Clean up** the temp folder (generated C and objects, about 1.3 GB).
+   such step (step 8's DLLs hold FSR 3.1), and a repository has no library to copy.
+10. **Clean up** the temp folder (generated C and objects, about 1.3 GB).
 
 A canceled or failed setup resumes from the last finished step (`xcx-install.json`).
 
@@ -419,7 +430,7 @@ python -m installer --rollback --dest GAME [--wait-pid PID] [--relaunch]
   with a warning.
   `--stage` takes neither `--wait-pid` nor `--relaunch`, and only `--stage` takes `--watch-pid` and `--jobs`; under
   `--play` `--wait-pid` and `--relaunch` still go to the game. None of the four
-  takes `--lang`, `--prepare-shaders` or `--dlss-file`: an update keeps the folder's own choices.
+  takes `--lang`, `--prepare-shaders`, `--dlss-file` or `--(no-)facial-hair`: an update keeps the folder's own choices.
 - Exit codes: 0 done, 2 refused (RecompLauncher, the game still running, another helper running, a swap to undo
   first), 3 needs the game files (run Setup by hand), 4 failed (see `intact`), 5 canceled.
 
@@ -429,7 +440,7 @@ python -m installer --rollback --dest GAME [--wait-pid PID] [--relaunch]
 
 ```
 python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR [--root DIR] [--temp DIR] [--verify]
-                    [--play [GAME ARGUMENTS...]]
+                    [--facial-hair | --no-facial-hair] [--play [GAME ARGUMENTS...]]
 ```
 
 - On a folder with `xcx-install.json` only `--dest` is needed; the game files only when the extraction must run again.
@@ -437,7 +448,7 @@ python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR
   a folder holding the base game, the update and the add-on content in place of `--base`, `--update` and `--dlc`,
   and sorts the files by content (`installer/game_files.py`); `--lang auto` keeps the language already in `xcx.ini`;
   `--dlss-file PATH` copies a DLSS library, only NVIDIA's release the download takes (`DLSS_SHA256`), instead of
-  downloading one; `--fsr4` runs the FidelityFX step (step 7) as the window's row does, on by default there;
+  downloading one; `--fsr4` runs the FidelityFX step (step 8) as the window's row does, on by default there;
   `--progress-lines` prints `progress 0.4 Text` lines instead of JSON events. Empty values
   (`--dlc=`, `--update=`, a launcher's optional input left empty) count as not given.
 - `recomplauncher.json` lists `xcx-install.done` as `prepare.done`, so RecompLauncher takes a folder without it as not

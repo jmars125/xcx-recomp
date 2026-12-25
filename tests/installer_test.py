@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -1059,6 +1060,124 @@ class CliTest(unittest.TestCase):
         self.assertEqual([v for v in values if v not in row.group(1).split('|')], [])
         self.assertIn('fsr4', values)
         self.assertIn(upscaler['defaults']['display/upscaler'], values)
+
+
+class FacialHairTest(unittest.TestCase):
+    '''The facial hair option (--facial-hair): the mod step with a fake tools/beard_mod.py, and what it keys.'''
+
+    def setUp(self):
+        from installer import steps
+        self.steps = steps
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dest = Path(self._tmp.name) / 'game'
+        self.folder = self.dest / 'mods' / 'facial-hair'
+        self.enabled = self.dest / 'mods' / 'romfs-enabled.txt'
+        self.fail = False
+        self.built = 0
+        self.records = {}
+        self.warnings = []
+        p = mock.patch.object(steps, 'run_tool', self.tool)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def tool(self, ctx, step, script, args, parse=None, cwd=None):
+        out = Path(args[args.index('--out') + 1])
+        for head in self.steps.HAIR_HEADS:
+            for ext in ('wimdo', 'wismt'):
+                f = out / 'romfs' / 'chr' / 'fc' / f'{head}.{ext}'
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text(f'build {self.built}')
+            parse(f'{head}: added, 1 + 2 bytes')
+        (out / self.steps.HAIR_MANIFEST).write_text('xcx-facial-hair-styles 1\n')
+        self.built += 1
+        return (1 if self.fail else 0), Path('beard.log')
+
+    def run_step(self, on):
+        step = self.steps.FacialHair()
+        rep = Reporter(out=io.StringIO())
+        rep.warning = lambda id, **kw: self.warnings.append(id)
+        ctx = SimpleNamespace(dest=self.dest, options=SimpleNamespace(facial_hair=on), reporter=rep,
+                              keys={'extract': 'x'}, record=self.records.get,
+                              layout=SimpleNamespace(tools=ROOT / 'tools'))
+        fields = step.run(ctx)
+        self.records[step.id] = fields
+        self.current = step.current(ctx, fields)
+        self.idle = step.idle(ctx, fields)
+        return fields
+
+    def listed(self):
+        return self.enabled.read_text().split() if self.enabled.is_file() else []
+
+    def test_off_on_a_fresh_folder_does_nothing(self):
+        self.assertEqual(self.run_step(False), {})
+        self.assertEqual((self.built, self.current, self.idle, self.dest.exists()), (0, True, 'off', False))
+
+    def test_on_builds_and_turns_the_mod_on_after_the_players(self):
+        self.enabled.parent.mkdir(parents=True)
+        self.enabled.write_text('mine\n')
+        self.assertEqual(self.run_step(True), {'installed': True})
+        self.assertEqual(self.listed(), ['mine', 'facial-hair'])
+        self.assertTrue(self.current)
+        self.assertEqual(sorted(p.name for p in (self.dest / 'mods').iterdir()), ['facial-hair', 'romfs-enabled.txt'])
+
+    def test_a_rebuild_keeps_a_mod_the_player_turned_off_off_also_after_a_failure(self):
+        self.run_step(True)
+        self.enabled.write_text('')
+        self.fail = True
+        self.assertEqual(self.run_step(True), {'failed': True, 'installed': True})
+        self.assertFalse(self.current)
+        self.assertEqual((self.folder / 'romfs/chr/fc/fc111002.wimdo').read_text(), 'build 0', 'the old mod stays')
+        self.fail = False
+        self.run_step(True)
+        self.assertEqual((self.folder / 'romfs/chr/fc/fc111002.wimdo').read_text(), 'build 2')
+        self.assertEqual(self.listed(), [])
+
+    def test_a_failed_first_build_warns_and_leaves_nothing(self):
+        self.fail = True
+        self.assertEqual(self.run_step(True), {'failed': True, 'installed': False})
+        self.assertEqual((self.idle, self.warnings), ('failed', ['warn.facialhair_failed']))
+        self.assertEqual(list((self.dest / 'mods').iterdir()), [])
+
+    def test_off_removes_the_folder_the_setup_made(self):
+        self.enabled.parent.mkdir(parents=True)
+        self.enabled.write_text('mine\n')
+        self.run_step(True)
+        self.assertEqual(self.run_step(False), {})
+        self.assertEqual((self.folder.exists(), self.listed()), (False, ['mine']))
+
+    def test_a_players_own_folder_is_left_alone(self):
+        (self.folder / 'romfs').mkdir(parents=True)
+        self.assertEqual(self.run_step(True), {'skipped': 'own_mod'})
+        self.assertEqual(self.run_step(False), {})
+        self.assertEqual((self.built, self.folder.is_dir(), self.listed()), (0, True, []))
+
+    def test_the_lift_gets_the_hooks_only_with_the_option(self):
+        layout = SimpleNamespace(recomp=Path('no-recomp'), tools=Path('no-tools'))
+        temp = Path(self._tmp.name) / 'temp'
+        temp.mkdir()
+        for on in (False, True):
+            calls = []
+
+            def lift(ctx, step, script, args, parse=None, cwd=None):
+                calls.append(args)
+                (temp / 'gen').mkdir()
+                return 0, Path('lift.log')
+
+            ctx = SimpleNamespace(dest=self.dest, temp=temp, keys={'lift': 'k'}, layout=layout, state={'version': '2.0.0'},
+                                  options=SimpleNamespace(facial_hair=on), reporter=Reporter(out=io.StringIO()))
+            with mock.patch.object(self.steps, 'run_tool', lift):
+                self.steps.Lift().run(ctx)
+            self.assertEqual('--avatar-hair-hook' in calls[0], on)
+
+    def test_off_keeps_the_lift_key_and_on_changes_it(self):
+        layout = SimpleNamespace(recomp=Path('no-recomp'), tools=Path('no-tools'))
+        ctx = SimpleNamespace(dest=self.dest, keys={'extract': 'x'}, layout=layout, options=SimpleNamespace())
+        before = self.steps.Lift().key(ctx)
+        ctx.options.facial_hair = False
+        self.assertEqual(self.steps.Lift().key(ctx), before)
+        ctx.options.facial_hair = True
+        self.assertNotEqual(self.steps.Lift().key(ctx), before)
 
 
 class RecentTest(unittest.TestCase):

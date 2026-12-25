@@ -2,7 +2,7 @@
 
 `tools/beard_mod.py` builds a loose RomFS mod from your own game files. It rewrites the head models of the seven male creator faces so that every face carries the same list of mustache and beard styles: 4 mustaches and 8 beards. Without it, faces 0 to 2 have no (or only half) facial hair, and faces 3 to 6 have one shape of each.
 
-The mod only adds the styles to the models. Something has to switch them: each style is a component of the head that the game draws only while the component is on, and the numbered ones start on. Builds lifted with `gen.py --avatar-hair-hook` control them and give the creator's Mustache and Beard rows one item per style ([character-creator-beards.md](character-creator-beards.md)); release builds do not pass that flag. On a build lifted without `--avatar-hair-hook` the game reads its own heads instead of the mod's: the mod stays in the enabled list, its other files are served, and the log says why ([character-creator-beards.md](character-creator-beards.md), "A mod without the hooks").
+The mod only adds the styles to the models. Something has to switch them: each style is a component of the head that the game draws only while the component is on, and the numbered ones start on. Builds lifted with `gen.py --avatar-hair-hook` control them and give the creator's Mustache and Beard rows one item per style ([character-creator-beards.md](character-creator-beards.md)); Setup passes it, builds this mod and turns it on when the player turns on **Facial hair and hairstyles** ([installer.md](installer.md)); it is off by default. On a build lifted without `--avatar-hair-hook` the game reads its own heads instead of the mod's: the mod stays in the enabled list, its other files are served, and the log says why ([character-creator-beards.md](character-creator-beards.md), "A mod without the hooks").
 
 The tool never switches the mod on. It writes the mod folder and stops; the mod stays inactive until you add its name to `mods/romfs-enabled.txt` (see "Installing it").
 
@@ -26,7 +26,7 @@ The output holds parts of the game's models, so it stays on your machine. Don't 
 python tools/beard_mod.py --romfs build/extracted/<version>/romfs --out mods/beards
 ```
 
-`--out` is the mod folder. Each head file pair comes to about 650 KB, so the seven take about 4.5 MB, and building all seven takes one to two minutes (measured on an i7-12700K, one thread), mostly in the placement of borrowed shapes. A CPU without AVX2 can place a few vertices differently (up to a few millimetres), because numpy's maths library uses other code there. You'll see one line per head with the number of added draws, aliases, materials and textures.
+`--out` is the mod folder. Each head file pair comes to about 650 KB, so the seven take about 4.5 MB, and building all seven takes one to two minutes (measured on an i7-12700K, one thread), mostly in the placement of borrowed shapes. Another kind of CPU can place a few vertices differently (up to a few millimetres), because numpy's maths library picks its code by CPU. You'll see one line per head with the number of added draws, aliases, materials and textures.
 
 To build only some heads, or fewer styles, while you're trying things:
 

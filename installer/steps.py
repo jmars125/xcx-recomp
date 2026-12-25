@@ -1,4 +1,4 @@
-"""The ten setup steps of docs/installer.md: check, extract, dlc, lift, compile, prepare, dlss, ffx, fsr3, cleanup.
+"""The setup steps of docs/installer.md: check, extract, dlc, lift, compile, facialhair, prepare, dlss, ffx, fsr3, cleanup.
 
 Extraction runs in this process through tools/extract.py (the package's sibling tools/, which ships with it) and the
 bundled hactool; lift and compile run the bundled Python on recomp/gen.py and tools/build_game.py, whose output goes to
@@ -25,7 +25,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import extracted, ini, nsz, nup, whats_new
+from . import extracted, ini, mods as modlib, nsz, nup, whats_new
 from .layout import APP_ID, BASE, EXE, FFX_LICENSE_FILE, GAME_EXE, SUPPORTED, ffx_windows, version_tag
 from .shaders import (CHOICES, CLEAR_MARK, PREPARED, SEED_FILES, clear_cache, prepared_intact,  # noqa: F401
                       prepared_missing, shader_cache)
@@ -33,6 +33,7 @@ from .runner import InstallError, Step
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'tools'))
 import extract  # noqa: E402
+from beard_manifest import HEADS as HAIR_HEADS, MANIFEST_NAME as HAIR_MANIFEST  # noqa: E402
 from mod_support import source_files  # noqa: E402
 from extract_exefs import (common_tickets, container_entries, load_keys, nca_ctr_key, nca_inventory)  # noqa: E402
 from package_select import program_nca  # noqa: E402
@@ -1078,7 +1079,8 @@ class Lift(Step):
         # names each patch set after its mod folder, so a renamed folder needs a lift
         files = cheat_files(ctx)
         return fingerprint('lift-5', ctx.keys['extract'], ctx.layout.recomp, ctx.layout.tools / 'cheats.py', *files,
-                           *builtin_cheats(ctx), *(f.relative_to(ctx.dest / 'mods').as_posix() for f in files))
+                           *builtin_cheats(ctx), *(f.relative_to(ctx.dest / 'mods').as_posix() for f in files),
+                           *([HAIR_HOOKS] if facial_hair(ctx) else []))   # off leaves the key as it was before
 
     def current(self, ctx, record):
         gen = ctx.temp / 'gen'
@@ -1098,6 +1100,8 @@ class Lift(Step):
         args = ['--exefs', ctx.dest / 'exefs', '--out', gen]
         if game_version(ctx) == '2.0.0':
             args += ['--mod-menu-hook']
+        if facial_hair(ctx):
+            args += [HAIR_HOOKS]
         plain = layout.recomp / PATCHES   # the 60 fps sites and the other sets of 2.0.0
         # The code cheats of the built-in cheat list and of the mods' cheat files become patch sets, off until switched
         # on in the Cheats tab (tools/cheats.py); its status file tells the runtime what the build has. A failure costs
@@ -1203,7 +1207,106 @@ class Compile(Step):
         return {'exe_sha256': file_sha256(dest / GAME_EXE)}
 
 
-# ---- 5. prepare
+# ---- 5. facial hair and hairstyles (--facial-hair)
+
+HAIR_HOOKS = '--avatar-hair-hook'   # gen.py: the character creator's hairstyle, mustache and beard hooks
+HAIR_MOD = 'facial-hair'            # this step's own folder in mods/
+HAIR_SOURCE = 'setup'               # its library.ini says so; only such a folder is replaced or removed
+HAIR_BUILT = re.compile(r'^fc\d{6}: ')   # tools/beard_mod.py prints one such line per finished head
+
+
+def facial_hair(ctx):
+    """The player's choice for this folder (installer/cli.py build: the command line's, else the recorded one)."""
+    return bool(getattr(getattr(ctx, 'options', None), 'facial_hair', False))
+
+
+def hair_mod_folder(ctx):
+    return modlib.mods_dir(ctx.dest) / HAIR_MOD
+
+
+def hair_mod_built(folder):
+    head_files = (folder / 'romfs' / 'chr' / 'fc' / f'{head}.{ext}' for head in HAIR_HEADS for ext in ('wimdo', 'wismt'))
+    return (modlib.read_info(folder).get('source') == HAIR_SOURCE and (folder / HAIR_MANIFEST).is_file()
+            and all(f.is_file() for f in head_files))
+
+
+class FacialHair(Step):
+    """With --facial-hair: the facial hair head mod (tools/beard_mod.py), built from the install's own RomFS into
+    mods/facial-hair and turned on once. A later run keeps what the player did with it in the Mods tab: its place in
+    mods/romfs-enabled.txt, or being off. Without the option the folder this step made is removed. A failure warns and
+    the install still finishes; the next run tries again."""
+
+    id = 'facialhair'
+
+    def idle(self, ctx, record):
+        return super().idle(ctx, record) if facial_hair(ctx) else 'off'
+
+    def key(self, ctx):
+        if not facial_hair(ctx):
+            return fingerprint('facialhair-1', 'off')
+        return fingerprint('facialhair-1', ctx.keys['extract'], ctx.layout.tools / 'beard_mod.py',
+                           ctx.layout.tools / 'beard_manifest.py')
+
+    def current(self, ctx, record):
+        if record.get('failed') or record.get('skipped'):
+            return False
+        return not facial_hair(ctx) or hair_mod_built(hair_mod_folder(ctx))
+
+    def run(self, ctx):
+        rep, folder = ctx.reporter, hair_mod_folder(ctx)
+        # dot names: neither mod manager lists them. Beside the folder, so the swap below is a rename
+        new, old = folder.with_name(f'.{HAIR_MOD}.new'), folder.with_name(f'.{HAIR_MOD}.old')
+        if old.is_dir() and not folder.exists():   # a run that ended between the two renames of the swap
+            rename(old, folder)
+        remove(new)
+        remove(old)
+        ours = modlib.read_info(folder).get('source') == HAIR_SOURCE
+        if not facial_hair(ctx):
+            if ours:
+                try:
+                    modlib.remove(ctx.dest, HAIR_MOD)
+                except (OSError, modlib.ModError) as e:
+                    rep.warning('warn.facialhair_not_removed', path=str(folder), detail=str(e)[:300])
+                    return {'failed': True}
+            return {}
+        if folder.exists() and not ours:
+            rep.warning('warn.facialhair_folder_taken', path=str(folder))
+            return {'skipped': 'own_mod'}
+        # 'installed' stays over a failed rebuild, so a mod the player turned off stays off
+        installed = ours and bool((ctx.record(self.id) or {}).get('installed'))
+        new.mkdir(parents=True)
+        built = []
+
+        def parse(line):
+            if HAIR_BUILT.match(line):
+                built.append(line)
+                rep.progress(self.id, 'build', len(built), len(HAIR_HEADS), 'heads')
+
+        rep.progress(self.id, 'build', force=True)
+        code, log = run_tool(ctx, self.id, ctx.layout.tools / 'beard_mod.py',
+                             ['--romfs', ctx.dest / 'romfs', '--out', new], parse)
+        if code:
+            remove(new)
+            rep.warning('warn.facialhair_failed', detail=str(log))
+            return {'failed': True, 'installed': installed}
+        try:
+            modlib.write_info(new, 'romfs', 'Facial hair', source=HAIR_SOURCE)
+            if ours:
+                rename(folder, old)
+            rename(new, folder)
+            if not installed:
+                modlib.set_enabled(ctx.dest, HAIR_MOD, True)
+        except OSError as e:   # the game holds the old files open, or the disk is full
+            if old.is_dir() and not folder.exists():
+                rename(old, folder)
+            remove(new)
+            rep.warning('warn.facialhair_failed', detail=str(e)[:300])
+            return {'failed': True, 'installed': installed}
+        remove(old)
+        return {'installed': True}
+
+
+# ---- 6. prepare
 
 SEED_TOOLS = ('prepare_shaders.py', 'shader_census.py', 'shader_list.py')
 # The vertex shader variants play meets besides the default: the motion-vector translation, and vertex input 1 as an
@@ -1774,4 +1877,4 @@ class Cleanup(Step):
 
 def all_steps():
     fsr3 = [] if ffx_windows() else [Fsr3()]   # nothing to copy on Windows, so no row for it in the window
-    return [Check(), Extract(), Dlc(), Lift(), Compile(), Prepare(), Dlss(), Ffx(), *fsr3, Cleanup()]
+    return [Check(), Extract(), Dlc(), Lift(), Compile(), FacialHair(), Prepare(), Dlss(), Ffx(), *fsr3, Cleanup()]
