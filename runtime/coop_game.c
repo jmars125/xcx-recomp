@@ -890,7 +890,8 @@ static void run(Cpu *c, uint64_t now) {
 // the provider and the game's own close; then, once the game has let go, our objects. That can take until the title, so
 // everything the hooks need for this session stays until then.
 static void finish(Cpu *c, uint64_t now) {
-    int late = now - g.since > END_MS;
+    // end() reads the clock after the update did: `since` can be a millisecond ahead of `now`
+    int late = now > g.since && now - g.since > END_MS;
     if (!g.players_gone) {
         uint64_t actor = world_up(now) ? player_actor() : 0;
         if (!coop_players_end(c, actor, coop_start_attached(), late) || !coop_enemies_end(c, coop_start_attached()))
