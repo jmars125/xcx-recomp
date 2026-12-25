@@ -1892,6 +1892,41 @@ static void ends_between_two_millis(void) {
           logged);
 }
 
+static int game_sends(unsigned station, uint64_t backend) {    // the session's own send, as the game makes it
+    uint64_t pieces = GAME(NOTES + 0x100), text = GAME(NOTES + 0x200), pair = GAME(NOTES);
+    memcpy((void *)(uintptr_t)text, "abcdef", 6);
+    put64(pieces, 1), put64(pieces + 8, text), put64(pieces + 16, text + 6);
+    put64(pair, g.provider->record[station].object);
+    return (int)rt_call(&cpu, get64(get64(backend) + 8 * 9), 3, backend, pair, pieces);
+}
+static void old_session_in_a_new_room(void) {
+    // the room ends and starts again while the game still has the last play session: it says goodbye to the stations it
+    // knew, where other players may be now, so none of that goes into the new room
+    party_reset(0xe);
+    players_room(1);
+    arrives(2);
+    for (int i = 0; i < 12; i++) read_player(2), steps(1);
+    uint64_t backend = get64(GAME(SESSION + 0x108));
+    CHECK(game_sends(2, backend) == 1, "a send while the room is up");
+    coop_game_room(0, 0);
+    unsigned count = sent_count;
+    CHECK(!game_sends(2, backend) && sent_count == count, "a send with no room");
+    coop_game_room(1, 1);
+    member(2, 1);
+    CHECK(!game_sends(2, backend) && sent_count == count, "a send into the room that started again");
+    steps(50);
+    CHECK(log_has("has ended after"), "the old session was not finished: %s", logged);
+    // the new room's own play session sends again
+    status(2, BOTH);
+    steps(22);
+    CHECK(g.state == RUNNING, "no new session: %s", logged);
+    arrives(2);
+    for (int i = 0; i < 12; i++) read_player(2), steps(1);
+    CHECK(game_sends(2, get64(GAME(SESSION + 0x108))) == 1 && sent[sent_count - 1].station == 2, "the new session's send");
+    coop_game_room(0, 0);
+    steps(50);
+}
+
 static void interrupted(void) {
     // the room ends while this game's player is away from the world for good: the record is put back, nobody is built
     uint8_t data[0x748];
@@ -3379,6 +3414,7 @@ int main(void) {
     other_looks();
     one_request();
     ends_between_two_millis();
+    old_session_in_a_new_room();
     interrupted();
     companions();
     owner_companions();
