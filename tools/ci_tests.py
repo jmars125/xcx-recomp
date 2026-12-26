@@ -202,6 +202,7 @@ LEFT_OUT = [
     ('tests/achievements_fake_launcher.py', BOTH, 'starts xcx.exe'),
     ('tests/cfg_rows_identity.py', BOTH, 'a check run by hand against a revision given on its command line'),
     ('tests/fpslim_check.py', BOTH, "compares runtime/simd_fp.h with an upstream commit's headers read from git history"),
+    ('tests/bdat_merge_serve_test.py, bdat_merge_damage_test.py', BOTH, 'run by Data table merge tests'),
     ('tests/bdat_merge_test.py, region_paint_test.py, mods_priority_test.py, romfs_mods_test.py, mod_ids_test.py, '
      'row_keys_test.py, row_of_test.py, mod_strict_test.py, region_guide_test.py, gimk_merge_test.py, '
      'file_patch_test.py', BOTH,

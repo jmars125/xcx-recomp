@@ -162,7 +162,8 @@ may lack, or has switched off. Such a mod says so in its `mod.json`:
   `runtime/mod_state.h`); a name follows the mod id rule, and a build has at most 32. Which ones a build has, and when
   each is on, is up to the code that registers it, at boot before the game opens its first file (`runtime/boot.c` is
   the place). The mod loader keeps no list of its own. This build registers these, always on: `row-keys`
-  ([mod-ids.md](mod-ids.md), "Row keys"), `flag-answers` ([mod-flag-answers.md](mod-flag-answers.md)),
+  ([mod-ids.md](mod-ids.md), "Row keys"), `row-like` ([bdat-merge.md](bdat-merge.md), "Tables of only some rows"),
+  `row-remove` (the same, "Removed rows"), `flag-answers` ([mod-flag-answers.md](mod-flag-answers.md)),
   `settings-pages`, `setting-flags` and `setting-variants` ([mod-settings.md](mod-settings.md)), and `patch-names`
   ([file-patches.md](file-patches.md), "Numbers of the mod's own flags"); and `game-events`, `mod-rules` and
   `answer-chest-bonus`, on for the 2.0.0 game only ([mod-logic.md](mod-logic.md)). Capabilities are not other mods:

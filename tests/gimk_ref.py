@@ -106,8 +106,8 @@ def combine(game, mods):
     if not g:
         return None, notes, "the game's file is not a placement file this reads"
     n = len(mods)
-    if n > 64:
-        return None, notes, 'more than 64 mods'
+    if n > 256:
+        return None, notes, 'more than 256 mods'
     m, used = [], []
     for name, data in mods:
         x = parse(data)

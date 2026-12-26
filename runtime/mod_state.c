@@ -2646,6 +2646,8 @@ void mod_capabilities_builtin(void) {
     // flags answered by "@setting:", and "@setting:" in table cells (docs/mod-settings.md, "Conditions that follow a
     // setting")
     mod_capability_set("setting-flags", 1);
+    mod_capability_set("row-like", 1);      // "$like" in tables of only some rows (docs/bdat-merge.md)
+    mod_capability_set("row-remove", 1);    // "$remove" in tables of only some rows (docs/bdat-merge.md, "Removed rows")
     mod_capability_set("setting-variants", 1);   // variants and "@setting:" table values (docs/mod-settings.md)
     mod_capability_set("patch-names", 1);   // file patches that ask for a name's number (docs/file-patches.md)
 }

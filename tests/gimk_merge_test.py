@@ -158,6 +158,13 @@ class GimkMerge(unittest.TestCase):
         self.assertIn("gimmick: a: 1 label(s) changed, 1 added, 0 record(s) added to the game's labels, 0 left out", out)
         self.assertIn("gimmick: b: 1 label(s) changed, 1 added, 0 record(s) added to the game's labels, 1 left out", out)
 
+    def test_256_mods_combine(self):
+        game = gimk([(0, 1.0, 0)], [b'LOC_A'])
+        mods = [('m%03d' % k, gimk([(0, 1.0, 0), (0, 100.0 + k, 1)], [b'LOC_A', b'SITE_%03d' % k])) for k in range(256)]
+        (recs, labels), _ = self.run_both(game, mods)
+        self.assertEqual([lab.rstrip(b'\0') for lab in labels], [b'LOC_A'] + [b'SITE_%03d' % k for k in range(256)])
+        self.assertEqual([r[2] for r in recs], [1.0] + [100.0 + k for k in range(256)])
+
     def test_added_records_get_instance_ids_of_their_own(self):
         labs = [b'Se_1501_02', b'Se_FN_01']
         game = gimk([(100001, 1.0, 0), (100002, 2.0, 1)], labs)

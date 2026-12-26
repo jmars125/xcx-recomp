@@ -289,7 +289,7 @@ whose requirements aren't met says that, and its files aren't read.
 | a new location with its label written by hand: a row put on `FLD_Location` with `"$name"`, or with a key or a `name` the game's table lacks, whose `ID` or `name` is not `"@label:"`; a record of `arrangement_locationdata` with a label that is no location of the game's (in neither the game's file for that zone nor its `FLD_Location`) | for a row, `"$name": "<name>"` and `"@label:<name>"` as its `name`, with no key; for a record, `"@label:<name>"`; the row declared in `mod.json`'s `rows` ("Labels of new locations") |
 | a key written by hand on a row added to a table of the game's, but for the cases in "Row keys" | no key on a row with `"$name"` or a label; else `"$name"` where other rows point at it, `"$key": "<name>"` where nothing does; `"$of": "<mod id>/<name>"` for a row another mod adds |
 
-Numbers of things the game has are fine everywhere: rows edited by `"$id"` or left out of a whole copy, the game's
+Numbers of things the game has are fine everywhere: rows edited or removed by `"$id"`, the game's
 regions, zones (their `gimmick/<zone>/` folders are below 20000), enemies, flags and items, a raster or zone table that
 only changes the game's own regions, whole placement files of the game's zones. So are positions and map pieces, which
 hold no such numbers, and the game's own location labels.

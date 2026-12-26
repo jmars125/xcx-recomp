@@ -13,13 +13,14 @@
 // manager switches mods by rewriting romfs-enabled.txt. A changed mod applies to files the game opens after that;
 // what it has already loaded stays until it loads the file again.
 //
-// Data tables (bdat/*.bdat) are merged instead (runtime/bdat_merge.c, docs/bdat-merge.md) when two or more enabled
-// mods have the file, or when any has some of its tables as bdat-toolset JSON (bdat/<file>/<table>.json, as
-// bdat/common/ITM_BeaconList.json for bdat/common.bdat). The map keeps every enabled mod's copy of such files in
+// Data tables (bdat/*.bdat) are merged instead (runtime/bdat_merge.c, docs/bdat-merge.md): the copies of every enabled
+// mod that has the file, whole or some of its tables as bdat-toolset JSON (bdat/<file>/<table>.json, as
+// bdat/common/ITM_BeaconList.json for bdat/common.bdat), also when it is only one mod's and lacks something of the
+// game's. The map keeps every enabled mod's copy of such files in
 // priority order, and the first open of the data table after a rebuild asks bdat_merge_serve for the merged file,
 // which then stands in for the top mod's copy. When it can't be merged, the top mod's copy is served as before (or,
-// with only JSON tables, the game's own copy). The game reads them only at start-up, so a list changed later can be
-// merged ahead for the next start (romfs_mods_premerge). The world raster (zone/zone0001.atr) goes the same way: its
+// with only JSON tables, the game's own copy). The game reads most of them once, at start-up (a scene's text is read
+// with the scene), so a list changed later can be merged ahead for the next start (romfs_mods_premerge). The world raster (zone/zone0001.atr) goes the same way: its
 // mods' whole copies and paint files (zone/zone0001/<any>.json) are painted on the game's raster (docs/region-paint.md).
 //
 // A zone's placement files (gimmick/<zone>/arrangement_*.gimk) are combined the same way (docs/placement-files.md):
@@ -91,8 +92,10 @@ typedef struct {
 
 // A data table merged since the last rebuild: its key and the file served for it (NULL: none).
 typedef struct { char *key, *path; } Merged;
-#define MERGED_CAP 128   // data tables, and a zone's placement files for every zone with mods
-#define STARTED_CAP 64         // data table files the game reads at start-up, with or without a mod's copy
+// data tables (a mod may bring the text file of every scene, over a thousand), the raster, and a zone's placement files
+// for every zone with mods
+#define MERGED_CAP 2048
+#define STARTED_CAP 64         // data table files the game has read, the first ones, with or without a mod's copy
 
 static PlatMutex lock = PLAT_MUTEX_INIT;   // guards files / nfiles (shared for lookups)
 static ModFile *files;
@@ -105,8 +108,9 @@ static int any_head;                       // one of them is
 static size_t npatches;                    // file patches (<path>.xpatch) in the map: none, no patch lookup per open
 static Merged merged[MERGED_CAP];
 static int nmerged;
-// The data tables the game read at start-up and the mods each was made from, in priority order ("a,b,"), kept across
-// rebuilds: the game doesn't read them again, so a later list that would make them otherwise needs a restart.
+// The data tables the game has read (those of start-up come first) and the mods each was made from, in priority order
+// ("a,b,"), kept across rebuilds: the game reads most of them only once, at start-up, so a later list that would make
+// them otherwise needs a restart.
 static Merged started[STARTED_CAP];
 static int nstarted;
 static char start_mount[64];               // the mount the game read them from
@@ -518,9 +522,10 @@ static void rebuild(const char *list) {
     int head = 0;
     for (int i = 0; i < mods; i++) head |= heads[i];
     __atomic_store_n(&any_head, head, __ATOMIC_RELAXED);
-    Merged gone[MERGED_CAP];
     int ngone = nmerged;
-    memcpy(gone, merged, sizeof gone);
+    Merged *gone = malloc((size_t)(ngone ? ngone : 1) * sizeof *gone);
+    if (!gone) ngone = 0;   // out of memory: the old paths are not given back
+    if (ngone) memcpy(gone, merged, (size_t)ngone * sizeof *gone);
     nmerged = 0;
     file_patch_forget();   // patched files too, before any lookup sees the new map: the next open uses its patches
     plat_mutex_unlock(&lock);
@@ -528,6 +533,7 @@ static void rebuild(const char *list) {
         free(gone[i].key);
         free(gone[i].path);
     }
+    free(gone);
     for (size_t i = 0; i < nold; i++) free_file(&old[i]);
     free(old);
     write_status(judging, njudging);
@@ -867,7 +873,7 @@ static void free_gathered(BdatModFiles *in, int nin) {
     }
 }
 
-// A data table file the game reads (it reads them only at start-up), kept in started with the mods it would be made
+// A data table file the game reads (most at start-up, a scene's text with the scene), kept in started with the mods it would be made
 // from now: none when the game reads its own copy from the archive, so a mod for it turned on later still reads as a
 // change. mount: the RomFS mount, for merges made ahead. Without the lock.
 static void note_table(const char *key, const char *mount) {
@@ -912,8 +918,9 @@ static int rank_of(const char *host) {
 // Once per rebuild of the map; a table no such file holds keeps waiting (its rows get no number).
 // The ends of a table are the largest over its files (each language's copy may hold rows an older mod added), told to
 // the hand-out once. settle_lock: one look at a time; taken before the map's lock and the hand-out's. A premerge
-// (below-normal priority) can hold it while the game thread waits in lookup_from: the same accepted inversion as the
-// serve lock (runtime/bdat_merge_serve.c), as data tables are opened at start-up and a premerge runs after a list change.
+// (below-normal priority) can hold it while the game thread waits in lookup_from, also for a scene's text while the game
+// plays: an accepted inversion, as it takes a list changed since the last look, to mods with rows that wait for a number,
+// and is held only to read the files that hold them, not for a merge.
 static PlatMutex settle_lock = PLAT_MUTEX_INIT;
 static uint64_t settled_gen = UINT64_MAX;          // the files_gen looked at (under settle_lock)
 
@@ -1100,9 +1107,12 @@ static int lookup_from(const char *key, char *out, size_t cap, const char *mount
         return 0;
     }
     int merge = table && (nj || f->nalts >= 2);
+    // one mod's copy of a data table goes to the merge too, which keeps what it lacks of the game's (docs/bdat-merge.md,
+    // "What a whole table lacks") and gives back the mod's own file when that is nothing
+    merge |= table && !gimk && !is_raster(key) && mount && out;
     if (table && !merge && mount && out && !gimk) {   // (no number is moved in a placement file)
-        // one mod's copy: merged all the same when the numbers it was given aren't the ones its files use
-        // (runtime/mod_ids.c), asked outside the map's lock (the hand-out reads the enabled mods' mod.json files)
+        // one mod's raster: painted when one of its numbers moved (mod_ids_moved; runtime/mod_ids.c), asked outside the
+        // map's lock (the hand-out reads the enabled mods' mod.json files)
         char one[80];
         id_of(f->host, one, sizeof one);
         uint64_t asked = files_gen;
@@ -1713,8 +1723,11 @@ static void premerge_run(void *arg) {
         plat_mutex_lock_shared(&lock);
         set_sig(keys[k], sig, t);
         plat_mutex_unlock_shared(&lock);
-        // as the next start would: merged where there is something to merge; else one mod's copy or the game's own
-        if (ok && (merge || (nin == 1 && mod_ids_moved(in[0].id, moved_kinds(keys[k])))) && mount[0]) bdat_merge_prepare(mount, keys[k], in, nin);
+        // as the next start would: merged where a mod has something to merge, one mod's copy too (what it lacks of the
+        // game's is kept; its raster only when a number moved); else the game's own
+        if (ok && (merge || (nin == 1 && (!is_raster(keys[k]) || mod_ids_moved(in[0].id, moved_kinds(keys[k]))))) &&
+            mount[0])
+            bdat_merge_prepare(mount, keys[k], in, nin);
         free_gathered(in, nin);
         done[nd].key = strdup(keys[k]);
         done[nd].path = strdup(sig);

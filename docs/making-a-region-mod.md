@@ -682,8 +682,11 @@ An enemy kind is three rows of the game's tables: what it is (`CHR_EnList`), its
 ([mod-enemies.md](mod-enemies.md)). Ashen Shoal's is the Cinder Evello. Its `ZoneID` is the region, so its Index entry
 says "Region Found: Ashen Shoal" and the region's checkbox (step 8) lists it.
 
-An added row starts with every cell at 0. So the mod copies every cell of a game enemy it should look, move and fight
-like, one with an Index entry of its own, and changes the cells that make it the mod's. Ashen Shoal copies `CHR_EnList`
+An added row starts with every cell at 0. So it is made from a game enemy it should look, move and fight like, one with
+an Index entry of its own, and the cells that make it the mod's are changed. The short way is `"$like": <row id>` in the
+row, which copies the game's cells when the game starts, with `"requires": ["row-like"]` in `mod.json`
+([mod-enemies.md](mod-enemies.md)). This walkthrough does it the long way, which older builds read too: the mod carries
+the cells. Ashen Shoal copies `CHR_EnList`
 row 2051 (an evello of Primordia's; the table's first row is 0) and the `BTL_EnBook` row that enemy's `BookID` names
 (that table's first row is 1). **The two files marked "copied cells left out" show only the changed cells: put every
 other column of the game's row beside them, under the names your data table tool gives, but not its key (`ID`, or

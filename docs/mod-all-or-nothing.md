@@ -31,7 +31,7 @@ mod's `requires` and its numbers (`mod_strict.c`):
 | Files | Fits when |
 |---|---|
 | File patches (`<path>.xpatch`, [file-patches.md](file-patches.md)) | the game has the file and the patch was made from this copy of it (`file_patch_apply`) |
-| Data tables (`bdat/<file>.bdat`, `bdat/<file>/<table>.json`) | the merge of the mod alone with the game's file leaves none of its changes out (`bdat_merge_check`, the real merge made in memory: nothing written) |
+| Data tables (`bdat/<file>.bdat`, `bdat/<file>/<table>.json`) | the merge of the mod alone with the game's file leaves none of its changes out (`bdat_merge_check`, the real merge made in memory: nothing written). What its whole tables lack of the game's and can't get back ("its whole table is used without ...", [bdat-merge.md](bdat-merge.md)) is no change of the mod's and doesn't count |
 | The region raster and paint files (`zone/zone0001.atr`, `zone/zone0001/*.json`) | the same |
 | Placement records (`gimmick/<zone>/arrangement_<x>/*.json`) | each record goes on the game's file (`bdat_gimk_records_json`, `bdat_gimk_apply`) |
 | Anything else (whole copies of files) | always |

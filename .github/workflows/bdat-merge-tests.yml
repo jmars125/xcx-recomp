@@ -1,5 +1,6 @@
 # The data table merge's tests on Linux and Windows: the writer's round trip and the merge rules of docs/bdat-merge.md
-# (tests/bdat_merge_test.py, through tests/bdat_merge_check.c built from runtime/bdat_merge.c and gimk_merge.c), the
+# (tests/bdat_merge_test.py, through tests/bdat_merge_check.c built from runtime/bdat_merge.c and gimk_merge.c), the same
+# on damaged files (tests/bdat_merge_damage_test.py), the files kept of a merge (tests/bdat_merge_serve_test.py), the
 # world raster's paint files of docs/region-paint.md (tests/region_paint_test.py, through the same driver) and the
 # charts past it (tests/far_zone_test.py, runtime/far_zone.c with the rest stubbed out), a zone's
 # placement files combined (tests/gimk_merge_test.py), and the F1 Mods tab's
@@ -71,6 +72,9 @@ jobs:
           # The tests skip themselves without clang; here that would be a pass that tested nothing.
           "$XCX_CLANG" --version
           python tests/bdat_merge_test.py -v
+          python tests/bdat_merge_serve_test.py -v
+          # damaged files, with the address checker (Linux: the Windows runner's clang has none of its own)
+          if [ "$RUNNER_OS" = Linux ]; then python tests/bdat_merge_damage_test.py -v; fi
           python tests/region_paint_test.py -v
           python tests/far_zone_test.py -v
           python tests/mods_priority_test.py -v

@@ -117,7 +117,7 @@ void romfs_mods_chart_free(RomfsChartMod *m, int n);
 int romfs_mods_restore_list(void);
 // 1 when the mods that data tables the game read at start-up would be made from (which mods, in which order, and
 // their files' sizes and times, as last looked at: romfs_mods_check_files) are no longer the ones they were made from:
-// the game reads those tables only at start-up, so it needs a restart.
+// the game reads those tables only once, so it needs a restart.
 int romfs_mods_tables_changed(void);
 // Merges the data tables the game read at start-up from the mods as they are now, on a thread of its own, so the next
 // start finds them made (bdat_merge_prepare; the F1 Mods tab's Merge now). 1 when it started; 0 when one is running

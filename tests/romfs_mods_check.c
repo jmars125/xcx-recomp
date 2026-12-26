@@ -340,6 +340,17 @@ int main(void) {
     verify(romfs_mod_declines(list, (uint64_t)(uintptr_t)p2) == list, "and keeps one that can't be served");
     got = romfs_mod_file("rom:/gimmick/1501/arrangement_locationdata/r.json", out, sizeof out);
     verify(got && strstr(out, "b/romfs/gimmick/1501/arrangement_locationdata/r.json"), "a records file is a mod's file");
+    // a table only a has (bdat/y.bdat): given to the merge too, once, which keeps what it lacks of the game's; when that
+    // gives nothing, a's own copy is served all the same
+    int s0 = served;
+    verify(romfs_mod_file("rom:/bdat/y.bdat", out, sizeof out) && strstr(out, "y.bdat") && served == s0 + 1,
+           "a lone mod's table is given to the merge, and its own copy served when the merge gives nothing");
+    verify(romfs_mod_file("rom:/bdat/y.bdat", out, sizeof out) && strstr(out, "y.bdat") && served == s0 + 1,
+           "and only once");
+    int p0 = prepared;
+    romfs_mods_premerge();
+    wait_merge();
+    verify(prepared == p0 + 2, "a merge made ahead covers the lone mod's table too");
     // a placement file's patch: served as any file's while no combine runs; left out of one, and named in the log at
     // the list's rebuild: a's patch of 1501's location file (combined above from a's whole copy and b's records; in
     // one mod the patch would win) and a's patch of 1504's item file (a and b have it whole, no records)

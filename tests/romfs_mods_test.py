@@ -53,6 +53,7 @@ class RomfsModsTest(unittest.TestCase):
         for mid in ('a', 'b'):
             (mods / mid / 'romfs' / 'bdat').mkdir(parents=True)
             (mods / mid / 'romfs' / 'bdat' / 'x.bdat').write_text(f"{mid}'s copy")
+        (mods / 'a' / 'romfs' / 'bdat' / 'y.bdat').write_text("a's own table")   # a lone mod's table
         for zone, kind, mid, name in (('1501', 'locationdata', 'a', None), ('1501', 'npcpopdata', 'a', None),
                                       ('1501', 'locationdata', 'b', 'r.json'), ('1501', 'npcpopdata', 'b', 'r.json'),
                                       ('1502', 'npcpopdata', 'b', 'r.json'), ('1504', 'itempopdata', 'a', None),

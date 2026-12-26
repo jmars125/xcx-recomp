@@ -31,7 +31,7 @@ static int cmp_u64(const void *a, const void *b) {
 
 #define REC 56
 #define REC_LABEL 52
-#define MAX_MODS 64
+#define MAX_MODS BDAT_MODS_MAX
 
 typedef struct {
     const uint8_t *top;   // 'SPT ' header (16 bytes)

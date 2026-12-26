@@ -216,9 +216,9 @@ what is in `mods/`:
 - An enabled mod that is all or nothing and doesn't fit the game, or is made for another game version, shows "On, not
   applied at the last start" with the game's reason, from `mods/mod-status.txt`: [mod-all-or-nothing.md](mod-all-or-nothing.md).
 - When two game-file mods have the same file, the one higher in `mods/romfs-enabled.txt` wins; a mod turned on goes
-  to the top, and the F1 Mods tab's **Mod priority** list moves mods up and down. Data tables (`bdat/*.bdat`) that several
-  of them have are merged instead (`runtime/bdat_merge.c`), table by table and row by row against the game's own
-  copy, the higher mod winning where two change the same thing; the rules are in [bdat-merge.md](bdat-merge.md). The
+  to the top, and the F1 Mods tab's **Mod priority** list moves mods up and down. Data tables (`bdat/*.bdat`) are
+  merged instead, also a single mod's that lacks something of the game's (`runtime/bdat_merge.c`), table by table and
+  row by row against the game's own copy, the higher mod winning where two change the same thing; the rules are in [bdat-merge.md](bdat-merge.md). The
   merged file and a report of every change left out or settled by priority go to `<profile>/bdat-merge/`, and the
   Mods tab shows them; `tests/bdat_merge_test.py` covers the rules. Content mods' region, flag, reward, site and row
   numbers are handed out first, so two of them can sit side by side ([mod-ids.md](mod-ids.md)). A zone's placement
