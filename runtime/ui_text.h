@@ -379,6 +379,17 @@ typedef enum {
     UI_WN_TRY,                // a highlight's button and the footer hint: opens F1 on the setting it adds
     UI_WN_THANKS,             // "Thanks to the people who made %s": over the release's contributors
     UI_WN_ROW, UI_WN_ROW_DESC,
+    // What mods need of each other (runtime/mod_catalog_deps.c, mod_catalog_version.c): menu text
+    UI_CAT_NEED_MISSING,      // %s: the needed mod, with its version range
+    UI_CAT_NEED_HAS,          // %s the same, %s the installed version
+    UI_CAT_NEED_NO_VERSION,   // %s the same: the installed one gives no version to compare
+    UI_CAT_NEED_BAD_RANGE,    // %s: the needed mod and the range as written
+    UI_CAT_NEED_OFF,          // %s: the needed mod
+    UI_CAT_NEED_CANT_RUN,     // %s: the needed mod
+    UI_CAT_CONFLICT,          // %s: the other mod
+    // A version range in words, each %s a version as written: ">=1.0" "1.0 or later", "1.x" "any 1.x"
+    UI_CAT_VERSION_GE, UI_CAT_VERSION_GT, UI_CAT_VERSION_LE, UI_CAT_VERSION_LT, UI_CAT_VERSION_FROM_BEFORE,
+    UI_CAT_VERSION_FROM_TO, UI_CAT_VERSION_SERIES,
     UI_TEXT_COUNT
 } UiTextId;
 

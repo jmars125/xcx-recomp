@@ -879,6 +879,21 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_WN_THANKS] = "Thanks to the people who made %s",
     [UI_WN_ROW] = "What's new after an update",
     [UI_WN_ROW_DESC] = "On: the first time the game starts after an update, the title screen opens a window with the new version's highlights, the people who made it and every change. A highlight that adds a setting has Try it, which takes you to that setting. It shows once per version and needs no connection.\n\nOff: never.",
+    // ---- what mods need of each other (mod_catalog_deps.c, mod_catalog_version.c)
+    [UI_CAT_NEED_MISSING] = "Needs %s: not installed",
+    [UI_CAT_NEED_HAS] = "Needs %s: has %s",
+    [UI_CAT_NEED_NO_VERSION] = "Needs %s: the installed one has no version",
+    [UI_CAT_NEED_BAD_RANGE] = "Needs %s: unreadable version range",
+    [UI_CAT_NEED_OFF] = "Needs %s: turned off",
+    [UI_CAT_NEED_CANT_RUN] = "Needs %s, which can't run",
+    [UI_CAT_CONFLICT] = "Conflicts with %s",
+    [UI_CAT_VERSION_GE] = "%s or later",
+    [UI_CAT_VERSION_GT] = "newer than %s",
+    [UI_CAT_VERSION_LE] = "%s or earlier",
+    [UI_CAT_VERSION_LT] = "before %s",
+    [UI_CAT_VERSION_FROM_BEFORE] = "%s or later, before %s",
+    [UI_CAT_VERSION_FROM_TO] = "%s to %s",
+    [UI_CAT_VERSION_SERIES] = "any %s",
 };
 
 static const char *const text_zh_hans[UI_TEXT_COUNT] = {
@@ -1704,6 +1719,21 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_WN_THANKS] = "感谢制作 %s 的各位",
     [UI_WN_ROW] = "更新后显示新内容",
     [UI_WN_ROW_DESC] = "开：更新后首次启动游戏时，标题画面会打开一个窗口，介绍新版本的亮点、参与制作的人员以及所有更改。带有设置的亮点有“试试看”，可直接跳到该设置。每个版本只显示一次，无需联网。\n\n关：从不显示。",
+    // ---- what mods need of each other (mod_catalog_deps.c, mod_catalog_version.c)
+    [UI_CAT_NEED_MISSING] = "需要 %s：未安装",
+    [UI_CAT_NEED_HAS] = "需要 %s：已安装 %s",
+    [UI_CAT_NEED_NO_VERSION] = "需要 %s：已安装的模组没有版本号",
+    [UI_CAT_NEED_BAD_RANGE] = "需要 %s：版本范围无法读取",
+    [UI_CAT_NEED_OFF] = "需要 %s：已关闭",
+    [UI_CAT_NEED_CANT_RUN] = "需要 %s，但它无法运行",
+    [UI_CAT_CONFLICT] = "与 %s 冲突",
+    [UI_CAT_VERSION_GE] = "%s 或更高版本",
+    [UI_CAT_VERSION_GT] = "高于 %s",
+    [UI_CAT_VERSION_LE] = "%s 或更低版本",
+    [UI_CAT_VERSION_LT] = "低于 %s",
+    [UI_CAT_VERSION_FROM_BEFORE] = "%s 或更高版本，低于 %s",
+    [UI_CAT_VERSION_FROM_TO] = "%s 至 %s",
+    [UI_CAT_VERSION_SERIES] = "任意 %s",
 };
 
 #include "i18n/de.inc"

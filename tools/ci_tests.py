@@ -189,6 +189,9 @@ TESTS = [
     (['tests/dev_state_test.py', '-v'], BOTH, [], 'when XCX_DEV_STATE is applied to a load (needs clang)'),
     (['tests/frame_rate_timers_test.py', '-v'], BOTH, [],
      "runtime/frame_rate.c's shared host 30 Hz sim and render timers on the patch page"),
+    (['tests/mod_card_test.py', '-v'], BOTH, [], "a mod's card in mod.json: every key, translations, limits, hostile files, and "
+     "the authors' page's examples"),
+    (['tests/mod_catalog_deps_test.py', '-v'], BOTH, [], "mods' version ranges, what needs what, and the health it makes"),
 ]
 
 # (test, the OSes it is left out on, why)
