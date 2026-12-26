@@ -48,6 +48,7 @@ TESTS = [
      'Texture trim thresholds and headroom'),
     (['tests/spin_waits_test.py', '-v'], BOTH, [], 'tools/spin_waits.py on hand-assembled loops'),
     (['tests/savegen_state_test.py', '-v'], BOTH, [], 'the save generator on invented tables'),
+    (['tests/savegen_missions_test.py', '-v'], BOTH, [], 'a mission in progress on invented tables, names and scripts'),
     (['tests/savegen_accepted_test.py', '-v'], BOTH, [], 'the accepted missions ahead of the long blocks of a state'),
     (['tests/savegen_classes_test.py', '-v'], BOTH, [], 'what a class teaches by rank on invented tables'),
     (['tests/hide_malware_comments_test.py', '-v'], BOTH, [],

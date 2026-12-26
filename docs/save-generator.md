@@ -1,7 +1,8 @@
 # Save generator
 
-`tools/savegen/savegen.py` makes a test save for the end of any chapter: who has joined, their level and gear, money,
-Skells, flight. You need no save from that point. It works for the 2.0.0 game and refuses any other version.
+`tools/savegen/savegen.py` makes a test save for the end of any chapter, or with a mission in progress at any of its
+steps: who has joined, their level and gear, money, Skells, flight. You need no save from that point. It works for the
+2.0.0 game and refuses any other version.
 
 It reads the game's data tables from your own install at run time and writes text files of ids and values. The game then
 puts them into a save it has loaded, and its own Save writes the result. No save file is edited.
@@ -46,8 +47,8 @@ The state is put in at each load, so start the game without the variables before
 ## Options
 
 `savegen.py` takes `--game <game folder>`, or `--bdat <common.bdat>` for the 2.0.0 table file on its own, before the
-command. The commands are `state`, `chapters` and `skells`. What can't be used, such as an unknown id or a number out of
-range, is an error on stderr and exit code 2, and no file is written.
+command. The commands are `state`, `chapters`, `skells` and `mission`. What can't be used, such as an unknown id or
+a number out of range, is an error on stderr and exit code 2, and no file is written.
 
 These are the options of `state`. An option given on the command line wins over the recipe; `--no-flight` and
 `--no-all-tips` turn off what the recipe turns on (once mission 1564 is done, Skells fly either way).
@@ -57,8 +58,11 @@ These are the options of `state`. An option given on the command line wins over 
 | `--after` | `after` | chapter finished: 1-12, 13.1-13.3 (0: none) |
 | `--members` | `members` | `natural` (default: who the story has recruited by then), `all`, ids or names |
 | `--missions` | `missions` | further missions done, by id; `1415:b` sets the choices at its branches. Not a later chapter's |
+| `--mission` | `mission` | one mission in progress, by id or name ([below](#missions-in-progress)) |
+| `--step`, `--choices`, `--objectives` | `step`, `choices`, `objectives` | where that mission stands |
+| `--lang` | | the language of mission names (default: `lang` in `xcx.ini`, else English) |
 | `--flight` | `flight` | Skells can fly, with the missions that lead to it done |
-| `--level` | `level` | `rec` (default: the next chapter's recommended level), 1 to 99, `keep` (the base save's) |
+| `--level` | `level` | `rec` (default: the recommended level of the next chapter, or of the mission in progress), 1 to 99, `keep` (the base save's) |
 | `--next` | `next` | `ready` (default: the missions the next chapter asks for are done too) or `off` |
 | `--all-tips` | `all_tips` | every tutorial tip seen, so none opens over a test |
 | `--funds`, `--miranium`, `--tickets` | `funds`, `miranium`, `tickets` | amounts |
@@ -85,6 +89,35 @@ lists the presets with frame, level and fuel maximum. A Skell also brings the Sk
         --items material:516x10 --probes 2x5 --gear cross:armor:40,Elma:armor:45 --funds 500000 --miranium 30000 \
         --tickets 1000 --division 4 --affinity Elma=3,Lin=2.5 --party Elma,Lin,Irina --class cross=7,cross_rank=5 \
         --out ch10.txt
+
+## Missions in progress
+
+`--mission` puts one mission in progress. Its name is looked up in your own game's text, and a close match is enough
+when only one is close. The report names missions by id.
+
+    python tools/savegen/savegen.py --game <game folder> mission find <words of the name>
+    python tools/savegen/savegen.py --game <game folder> mission show 250
+    python tools/savegen/savegen.py --game <game folder> state --mission 250 --step r258 --out m.txt
+
+`mission show` lists when the mission is offered, its steps with their objectives, and the steps where a choice picks
+the way on.
+
+- **Story**: `--after`, or else the earliest chapter end the mission is offered from; an earlier `--after` is an error.
+  The missions the offer asks for are done, and the report lists under `bypassed` what of the offer isn't met. Some
+  missions, such as the small ones another mission's step hands out, have no offer condition: `mission show` says so,
+  and `--after` picks their story.
+- **Conflicts**: a mission that something else in the state needs done, such as the License for `--skells`, is an error.
+- **`--step`**: a number on the route, `r<row>`, `first` (default), `last`, `first talk` or `last talk`.
+- **`--choices`**: `a` or `b` for each step with a choice, in the order they come up (`a,b`). A choice left out is `a`,
+  and the notes say so.
+- **`--objectives`**: `done` (default) meets the earlier steps' and leaves the active step's to the player. `full` meets
+  the active step's too. Numbers set the kill counts of its fights, one per objective; `,3` skips the first, and
+  `full` works for a single one too. `none` also
+  leaves out the small missions earlier steps asked for.
+- **Talks**: when a talk of the active step looks for an item, that item is granted (not with `none`).
+- **Place**: `mission.place` in the report is the active step's marker on the map.
+
+The mission shows in the game once the game has saved and loaded the state. `--next` does nothing with `--mission`.
 
 ## Recipe files
 
@@ -127,6 +160,8 @@ All are in `tools/savegen/`.
 - `gameconst.py`: chapters, offsets, columns and flag indexes.
 - `conditions.py`: the game's condition rows and mission chains.
 - `rules.py`: what finished missions store.
+- `missions.py`: mission names, offers and routes, and a mission in progress.
+- `sbv2dis.py`: lists the game's event scripts.
 - `fields.py`: money, division, affinity, party, class and links.
 - `classes.py`: what a class teaches by rank.
 - `grants.py`: the grant lines for items, gear, Skells and fuel.

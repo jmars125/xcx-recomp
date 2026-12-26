@@ -89,11 +89,20 @@ class Archive:
             self.files[h] = (off, packed, size)
             off += (packed + align - 1) & -align
 
+    def has(self, path):
+        return xxh64(('/' + path.lstrip('/')).encode()) in self.files
+
+    def tables(self, path):
+        """The BdatTables of a .bdat file in the archive (KeyError: no such file)."""
+        return BdatTables(self.read(path))
+
     def read(self, path):
         off, packed, _ = self.files[xxh64(('/' + path.lstrip('/')).encode())]
         with self.image.open('rb') as f:
             f.seek(self.ard_off + off)
             d = f.read(packed)
+        if len(d) < packed:
+            fail('%s is cut short: %s is missing or not all there' % (self.image, path))
         if d[:4] != b'xbc1':
             return d
         _, kind, size = struct.unpack_from('<4sII', d, 0)      # the header holds the unpacked size
@@ -178,9 +187,10 @@ class Tables:
     def __init__(self, game=None, bdat=None, data=None):
         """`data` is the bytes of a common.bdat (tests build Tables from bytes, no game); else `bdat` is a path to
         one; else common.bdat comes out of the archive of the `game` folder. A file that isn't 2.0.0's is refused."""
+        self.archive = None if data is not None or bdat else Archive(game)
         if data is None:
             try:
-                data = Path(bdat).read_bytes() if bdat else Archive(game).read('bdat/common.bdat')
+                data = Path(bdat).read_bytes() if bdat else self.archive.read('bdat/common.bdat')
             except (OSError, KeyError) as e:
                 fail('cannot read the game tables: %s' % e)
             if hashlib.sha256(data).hexdigest() not in COMMON_BDAT_SHA256:

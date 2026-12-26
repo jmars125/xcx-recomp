@@ -39,6 +39,7 @@ from didyoumean import close, fail, is_number, number, unknown  # noqa: E402
 import conditions  # noqa: E402
 import fields  # noqa: E402
 import grants  # noqa: E402
+import missions  # noqa: E402
 import rules  # noqa: E402
 from gameconst import (  # noqa: E402
     MISSION_INDEX, STEP_INDEX, REC_LEVEL, FLAG_COLS, COND_TYPES, CHAPTER_ROWS, PROLOGUE_ROW, CHAPTER_HEX,
@@ -119,6 +120,9 @@ class State:
         self.data_or = {}          # game data offset -> bits to set in that byte, the others kept (data:<o>:u8|=)
         self.grants = []           # XCX_DEV_GRANT lines
         self.roster = set()        # pc ids recruited in this state
+        self.mission = None        # the mission in progress (missions.start) and the conditions of its offer
+        self.mission_offer = ()
+        self.mission_items = {}    # (item type, id) -> count granted for it
 
     def set_mission(self, mid, value, why):
         r = self.g.q[mid]
@@ -334,13 +338,15 @@ def build_state(game, after, members=(), missions=(), flight=False):
     return st
 
 
-RECIPE_KEYS = {'after': str, 'members': list, 'missions': list, 'level': str, 'skell': list, 'skells': list,
+RECIPE_KEYS = {'after': str, 'mission': str, 'step': str, 'choices': list, 'objectives': str,
+               'members': list, 'missions': list, 'level': str, 'skell': list, 'skells': list,
                'flight': bool, 'items': list, 'key_items': list, 'probes': list, 'gear': list, 'fuel': str,
                'all_tips': bool, 'next': str}
 RECIPE_KEYS.update({k: 'field' for k in fields.KEYS})
 RECIPE_OTHER = {'name', 'about'}
 DEFAULTS = {'members': 'natural', 'level': 'rec', 'next': 'ready', 'flight': False, 'all_tips': False}   # else nothing
 NEXT = ('ready', 'off')
+MISSION_ONLY = ('step', 'choices', 'objectives', 'lang')
 
 
 def recipe_value(k, ty, v):
@@ -425,25 +431,81 @@ def open_next(game, st):
         st.require_condition(game.hex[CHAPTER_HEX[coming]]['gameCondId'], 'chapter %s opens' % coming)
 
 
+def mission_state(game, a, done):
+    """A state with --mission in progress: at the end of the earliest chapter it is offered from (or after --after),
+    what the offer asks for done, the mission at its step."""
+    ms = missions.Missions(game, a.game, a.lang)
+    mid = ms.resolve(a.mission)
+    if mid in CHAPTER_ROWS.values():
+        fail('mission %d is a story chapter: --after gives its end' % mid)
+    gids = ms.offer(mid)
+    lo, _ = ms.story_range(gids)
+    first = missions.chapter_before(game, lo)
+    if a.after in (None, ''):
+        a.after = str(first)
+    st = build_state(game, a.after, a.members.split(','), done, a.flight)
+    if st.story < lo:
+        fail('mission %d is offered from story %d: --after %s or later' % (mid, lo, first))
+    if mid in st.done:
+        fail('mission %d has to be done in this state (%s), so it can\'t be in progress' % (mid, st.done[mid]))
+    if not gids:
+        st.notes.append('mission %d has no offer condition in the tables: --after picks the story' % mid)
+    for gid in gids:
+        st.require_condition(gid, 'mission %d offer' % mid)
+    st.mission_offer = gids
+    st.mission = missions.start(st, ms, mid, a.step, missions.choice_letters(a.choices), a.objectives)
+    st.rec_level = ms.missions[mid].get(REC_LEVEL) or st.rec_level
+    print('savegen: mission %d is "%s"' % (mid, ms.name(mid)), file=sys.stderr)
+    return st
+
+
+def check_mission(st):
+    """The mission is still in progress when everything else is written, and what its offer asks of other missions is
+    met or reported (a slot on one of the mission's own steps is left out)."""
+    mid = st.mission['id']
+    if mid in st.done or st.flags[(2, st.g.q[mid][MISSION_INDEX])] != 1:
+        fail("mission %d can't be in progress here: something else in this state needs it done (%s)" % (
+            mid, st.done.get(mid, 'a mission that shares its state')))
+    for gid in st.mission_offer:
+        for ty, sub in st.g.parts(gid):
+            for q, lo, hi in st.g.quest_slots(sub) if ty == 2 and isinstance(sub, dict) else ():
+                r = st.g.q.get(q)
+                if r and (r['prt_quest_id'] or q) != mid:
+                    have = st.flags.get((2, r[STEP_INDEX if r['prt_quest_id'] else MISSION_INDEX]), 0)
+                    if not lo <= have <= hi:
+                        st.bypassed.append(('mission %d offer' % mid, 'mission %d at state %d..%d (here %d)' % (
+                            q, lo, hi, have)))
+
+
 def make_state(game, a):
     """The state a `state` command's options (and recipe) ask for."""
-    if a.after in (None, ''):
-        fail('give --after <chapter>')
+    if a.after in (None, '') and not a.mission:
+        fail('give --after <chapter> or --mission <mission>')
+    if a.mission is not None and not a.mission.strip():
+        fail('--mission is empty')
+    if a.mission and not a.game:
+        fail('--mission needs --game (it reads the game text and scripts)')
+    for k in MISSION_ONLY:
+        if getattr(a, k) and not a.mission:
+            fail('--%s goes with --mission' % k)
     for k, v in DEFAULTS.items():
         if getattr(a, k) is None:
             setattr(a, k, v)
     if a.next not in NEXT:
         unknown('next', a.next, NEXT)
     split = lambda v: [x.strip() for x in str(v or '').split(',') if x.strip()]
-    st = build_state(game, a.after, a.members.split(','), split(a.missions), a.flight)
-    if a.next == 'ready':
-        open_next(game, st)
+    if a.mission:
+        st = mission_state(game, a, split(a.missions))
+    else:
+        st = build_state(game, a.after, a.members.split(','), split(a.missions), a.flight)
+        if a.next == 'ready':
+            open_next(game, st)
     if WINGS_MISSION in st.done:        # in real saves Skells fly exactly when it is finished, and the two other
         st.flags[(1, FLIGHT_FLAG)] = 1  # missions are finished in all of those
         for mid in (LICENSE_MISSION, MODULE_MISSION):
             st.require_mission(mid, 'flight')
     set_levels(st, a.level, st.rec_level)
-    if st.story in OPEN_AT_END:
+    if st.story in OPEN_AT_END and not (st.mission and st.mission['id'] == OPEN_AT_END[st.story]):
         still_open(st, OPEN_AT_END[st.story])
     skells = split(a.skells)
     if LICENSE_MISSION in st.done and not skells:
@@ -451,11 +513,14 @@ def make_state(game, a):
     add_skells(st, skells)
     grants.apply(st, game.t, {v.lower(): k for k, v in MEMBER_NAMES.items()}, split(a.items), split(a.key_items),
                  split(a.probes), split(a.gear), skells, a.fuel or None)
+    st.expect['items'] += [{'type': ty, 'id': i, 'count': n} for (ty, i), n in st.mission_items.items()]
     fields.apply(st, {k: getattr(a, k) for k in fields.KEYS}, MEMBER_NAMES, game.t)
     boundary_values(game, st)
     if a.all_tips:
         all_tips_seen(game, st)
     rules.apply(st, rules.MissionRules(game))      # what the finished missions leave
+    if st.mission:
+        check_mission(st)
     return st
 
 
@@ -470,6 +535,15 @@ def build_parser():
     s.add_argument('--members', help="comma list: natural, all, pc ids or names (default natural)")
     s.add_argument('--missions', help='comma list of FLD_questlist mission ids to have done; 1415:b = with '
                    'those choices')
+    s.add_argument('--mission', help='a mission in progress, by id or by the name the player sees; --after is then '
+                   'optional (default: the earliest it is offered)')
+    s.add_argument('--step', help="the mission's active step: a number, r<row>, first (default), last, first talk, "
+                   'last talk')
+    s.add_argument('--choices', help='the choice at each of its branches, in the order they come up: a,b')
+    s.add_argument('--objectives', help="done (default: the active step's are left to the player), full (met too), "
+                   'none, or kill counts of its fights (comma list)')
+    s.add_argument('--lang', help='language of the mission names: %s (default: xcx.ini)' % ', '.join(
+        missions.LANG_DIRS))
     yes_no = argparse.BooleanOptionalAction
     s.add_argument('--flight', action=yes_no, help='Skells can fly (and the missions leading to it done)')
     s.add_argument('--all-tips', dest='all_tips', action=yes_no,
@@ -477,8 +551,8 @@ def build_parser():
     s.add_argument('--next', choices=NEXT,
                    help='ready (default): the missions the next chapter asks for are done too; '
                         'off: only what the chapters done asked for')
-    s.add_argument('--level', help="rec (the next chapter's recommended level, default), a number, "
-                   "or keep (the base save's)")
+    s.add_argument('--level', help="rec (default: the recommended level of the next chapter, or of --mission's "
+                   "mission), a number, or keep (the base save's)")
     s.add_argument('--skells', '--skell', help='comma list: license, formula or DEF_DlList presets; the last is '
                    "Cross's")
     s.add_argument('--items', help='comma list of <kind or type>:<id>[x<count>]; kinds: ' + ', '.join(grants.KINDS))
@@ -497,6 +571,11 @@ def build_parser():
         s.add_argument('--' + k, help=fields.KEYS[k])
     sub.add_parser('chapters', help='list chapters with their end story values')
     sub.add_parser('skells', help='list the Skell presets: preset, frame, frame level, fuel maximum')
+    m = sub.add_parser('mission', help='find a mission by name, or show its offer, steps and objectives')
+    m.add_argument('what', choices=('find', 'show'))
+    m.add_argument('query', nargs='+', help='words of the name, or for show an id')
+    m.add_argument('--choices', help='show the route these choices lead through: a,b')
+    m.add_argument('--lang', help='language of the names (default: xcx.ini)')
     return ap
 
 
@@ -578,6 +657,23 @@ def main(argv=None):
         for k in sorted(CHAPTER_ROWS):
             print('chapter %-5s mission row %-5d end value %d' % (k, CHAPTER_ROWS[k], game.chapter_end[k]))
         return
+    if a.cmd == 'mission':
+        if not a.game:
+            fail('mission needs --game (it reads the game text)')
+        if hasattr(sys.stdout, 'reconfigure'):      # names a console's code page or a pipe's default can't hold
+            sys.stdout.reconfigure(**{'errors': 'replace'} if sys.stdout.isatty() else {'encoding': 'utf-8'})
+        ms, query = missions.Missions(game, a.game, a.lang), ' '.join(a.query)
+        if a.what == 'find':
+            if a.choices:
+                fail('--choices goes with mission show')
+            found = [c for c in ms.candidates(query, 12) if c[0] > missions.CLOSE]
+            if not found:
+                fail("no mission name is close to '%s'" % query)
+            for _, mid, name in found:
+                print('%-6d %-9s %s' % (mid, ms.category(mid), name))
+        else:
+            print(ms.describe(ms.resolve(query), missions.choice_letters(a.choices)))
+        return
     st = make_state(game, a)
     lines = st.lines()
     if len(lines) - 1 > DEV_STATE_MAX:
@@ -589,8 +685,10 @@ def main(argv=None):
         write_files(a, st, lines, out, grant_out, report, written)
     except OSError as e:
         fail('cannot write: %s%s' % (e, ' (already written: %s)' % ', '.join(written) if written else ''))
-    print('savegen: after chapter %s, story %d, %d missions done, %d values, %d bypassed, %d notes%s' % (
-        a.after, st.story, len(st.done), len(st.flags), len({'%s: %s' % b for b in st.bypassed}), len(st.notes),
+    print('savegen: %s, story %d, %d missions done, %d values, %d bypassed, %d notes%s' % (
+        'mission %d at step row %d' % (st.mission['id'], st.mission['step_row']) if st.mission else
+        'after chapter %s' % a.after, st.story, len(st.done), len(st.flags),
+        len({'%s: %s' % b for b in st.bypassed}), len(st.notes),
         '' if report else ' (--report lists them)'), file=sys.stderr)
     if written:
         print('savegen: wrote %s' % ', '.join(written), file=sys.stderr)
@@ -614,7 +712,8 @@ def write_files(a, st, lines, out, grant_out, report, written):
     bypassed = sorted({'%s: %s' % b for b in st.bypassed})
     if report:
         write_out(report, json.dumps({
-            'after': a.after, 'story': st.story, 'level': st.data.get(CHAR_NAME_BASE + CHAR_LEVEL, (0, None))[1],
+            'after': a.after, 'mission': st.mission, 'story': st.story,
+            'level': st.data.get(CHAR_NAME_BASE + CHAR_LEVEL, (0, None))[1],
             'fields': {k: getattr(a, k) for k in fields.KEYS if getattr(a, k) not in (None, '')},
             'data': {'%x' % off: [ty, v] for off, (ty, v) in sorted(st.data.items())}, 'grants': st.grants,
             'expect': st.expect, 'missions_done': {str(k): v for k, v in sorted(st.done.items())},
