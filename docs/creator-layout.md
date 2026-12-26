@@ -5,8 +5,9 @@ hair tab with a Modify row, for example) can't show them all. The runtime can ma
 when the game loads the layout, it serves a copy built from the game's own file that has room for an 8th row
 (`runtime/creator_layout.c`). Nothing is shipped and nothing has to be installed.
 
-The copy is served only while a caller wants it (`creator_layout_want(1)`). Nothing in the game calls it yet, so by
-default the game reads its own file and nothing changes. The feature that adds the 8th category turns it on.
+The copy is served only while a caller wants it (`creator_layout_want(1)`). The hair tab's Modify row does, from the
+start of the game (`runtime/creator_modify.c`), in builds lifted with `gen.py --avatar-hair-hook`; in other builds nothing
+does, and the game reads its own file.
 
 ## What it does
 
@@ -22,8 +23,8 @@ default the game reads its own file and nothing changes. The feature that adds t
   wanted: a length check per archive lookup no mod takes, and once per run, at the creator's first open, a read of the
   game's 22 KB file, a SHA-256, the edit and a compare with the copy on disk (a write only when it differs), on the
   thread that looks the file up.
-- **Mods win:** an enabled mod that has the file (a whole copy or a file patch) is served instead, and the list keeps
-  7 rows.
+- **Mods win:** an enabled mod that has the file (a whole copy or a file patch) is served instead, the list keeps
+  7 rows, and the hair tab has no Modify row.
 - **Anything unexpected is left alone:** the edit checks every read against the file's size, and a file that is not
   the layout it expects (another game version, a mod's copy) is not changed. The game then reads its own copy. The log
   says why, on a line that starts with `creator layout:`.
@@ -94,5 +95,5 @@ So a tab with 8 categories keeps a window of 7 of them in the widget, and after 
   `mc_List08` the way `main+0x5ad2d0` builds the others. Both are put back right after the call;
 - destroys that row data with the widget (its destructor is `main+0x5ad3f0`).
 
-When the served layout has no `mc_List08` (a mod's copy, or the copy couldn't be made), the caller finds no pane,
-builds nothing, and falls back to scrolling its 7-row window.
+`runtime/creator_modify.c` does this for the hair tab. It asks `creator_layout_file` first and adds no 8th category when a
+mod's copy or the game's own file is served; if the pane is missing all the same, it builds the list again without it.

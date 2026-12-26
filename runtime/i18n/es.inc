@@ -742,4 +742,11 @@ static const char *const text_es[UI_TEXT_COUNT] = {
     [UI_MENU_TEX_VRAM_PRESSURE_DESC] = "Si el uso de memoria de la GPU supera este porcentaje, se borran las texturas liberadas de la caché. Un umbral bajo puede causar más recargas. 0 desactiva la comprobación.",
     [UI_MENU_UI_FIT] = "Adaptar la interfaz a pantallas anchas",
     [UI_MENU_UI_FIT_DESC] = "Mantiene las proporciones de la interfaz en pantallas más anchas que 16:9. Desactívalo para estirarla. La vista 3D sigue siendo panorámica.",
+    [UI_CREATOR_MODIFY] = "Ajustar",
+    [UI_CREATOR_SIZE] = "Tamaño",
+    [UI_CREATOR_SIDE] = "Izquierda / Derecha",
+    [UI_CREATOR_UP] = "Arriba / Abajo",
+    [UI_CREATOR_FORWARD] = "Atrás / Adelante",
+    [UI_CREATOR_TILT] = "Inclinación",
+    [UI_CREATOR_RESET] = "Restablecer",
 };

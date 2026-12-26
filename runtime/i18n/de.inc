@@ -741,4 +741,11 @@ static const char *const text_de[UI_TEXT_COUNT] = {
     [UI_MENU_TEX_VRAM_PRESSURE_DESC] = "Übersteigt die GPU-Speichernutzung diesen Prozentsatz, werden freigegebene Texturen aus dem Cache entfernt. Niedrige Werte können öfteres Nachladen verursachen. 0 deaktiviert die Prüfung.",
     [UI_MENU_UI_FIT] = "Oberfläche an Breitbild anpassen",
     [UI_MENU_UI_FIT_DESC] = "Behält die Proportionen der Oberfläche bei breiteren Formaten als 16:9 bei. Ausschalten zum Strecken. Die 3D-Ansicht bleibt breit.",
+    [UI_CREATOR_MODIFY] = "Anpassen",
+    [UI_CREATOR_SIZE] = "Größe",
+    [UI_CREATOR_SIDE] = "Links / Rechts",
+    [UI_CREATOR_UP] = "Hoch / Runter",
+    [UI_CREATOR_FORWARD] = "Zurück / Vor",
+    [UI_CREATOR_TILT] = "Neigung",
+    [UI_CREATOR_RESET] = "Zurücksetzen",
 };

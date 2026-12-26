@@ -788,4 +788,11 @@ static const char *const text_zh_hant[UI_TEXT_COUNT] = {
     [UI_UPD_CARD_READY] = "XCX Recomp %s 已就緒",
     [UI_UPD_CARD_READY_LINE] = "結束遊戲時數秒內切換",
     [UI_UPD_CARD_READY_PRESS] = "按 %s 立即更新",
+    [UI_CREATOR_MODIFY] = "調整",
+    [UI_CREATOR_SIZE] = "大小",
+    [UI_CREATOR_SIDE] = "左右",
+    [UI_CREATOR_UP] = "上下",
+    [UI_CREATOR_FORWARD] = "前後",
+    [UI_CREATOR_TILT] = "傾斜",
+    [UI_CREATOR_RESET] = "重設",
 };

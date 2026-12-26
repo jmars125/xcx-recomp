@@ -741,4 +741,11 @@ static const char *const text_it[UI_TEXT_COUNT] = {
     [UI_MENU_TEX_VRAM_PRESSURE_DESC] = "Se l’uso della memoria GPU supera questa percentuale, le texture rilasciate vengono rimosse dalla cache. Una soglia bassa può aumentare i ricaricamenti. 0 disattiva il controllo.",
     [UI_MENU_UI_FIT] = "Adatta l’interfaccia agli schermi larghi",
     [UI_MENU_UI_FIT_DESC] = "Mantiene le proporzioni dell’interfaccia oltre i 16:9. Disattiva per allargarla. La visuale 3D resta ampia.",
+    [UI_CREATOR_MODIFY] = "Regola",
+    [UI_CREATOR_SIZE] = "Dimensione",
+    [UI_CREATOR_SIDE] = "Sinistra / Destra",
+    [UI_CREATOR_UP] = "Su / Giù",
+    [UI_CREATOR_FORWARD] = "Indietro / Avanti",
+    [UI_CREATOR_TILT] = "Inclinazione",
+    [UI_CREATOR_RESET] = "Ripristina",
 };

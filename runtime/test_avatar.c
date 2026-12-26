@@ -1,5 +1,5 @@
-// Test hooks: the plan lines that change the player's avatar in the field while the game runs, so one run can picture
-// several faces and facial hair styles (docs/testing.md, "Test plans").
+// Test hooks: the plan lines that change the player's avatar while the game runs, so one run can picture several faces,
+// hairstyles, facial hair styles and values of the player's (docs/testing.md, "Test plans").
 //
 //   face <0..6>                the player's record names that base face of its own gender, and the game copies the record
 //                              into the player's party member again, as it does when the world starts. The head on screen
@@ -8,12 +8,21 @@
 //   facialhair <m> <b>         Mustache style m and Beard style b (0 none) on the player's model, in place of the picks
 //                              file's line. Needs the facial hair head mod and a build with its hooks
 //                              (docs/character-creator-beards.md).
+//   hair <ResourceID>          in the creator's Hair tab, on the Style category: picks that hairstyle through the game's own
+//                              pick handler, as the A button does on its picture.
+//   modify hair <size> <x> <y> <z> <tilt>
+//                              the player's own values for the hairstyle and face the avatar has now, in the creator or the
+//                              field (runtime/creator_fit.h has the units). They go to the profile's creator-fit.txt like
+//                              any others; 100 0 0 0 0 takes them out again.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "avatar_beard.h"
+#include "avatar_hair.h"
 #include "avatar_record.h"
+#include "creator_fit.h"
+#include "creator_ui.h"
 #include "dev_warp.h"
 #include "flag_store.h"
 #include "host.h"
@@ -24,9 +33,13 @@
 // (party slot): copies the record of the member in that slot into the member, the copy its field model is built from.
 // The game runs it for the four slots when the world starts and not on a map jump.
 #define F_APPLY_MEMBER (MAIN_BASE + 0x17b8a4)
+// (creator's UI, category kind): the Hair tab's pick, which reads the item under the grid's cursor.
+#define F_PICK (MAIN_BASE + 0x778b90)
+#define PICK_STYLE 6
 
-enum { APPLY_NONE, APPLY_ASKED, APPLY_DONE };
-static int apply;   // atomic: the plan line asks, the game's frame update makes the call
+enum { ASK_NONE, ASK_WAITING, ASK_DONE, ASK_REFUSED };
+static int apply, pick;     // atomic: the plan line asks, the game's frame update makes the call
+static uint32_t pick_res;   // the hairstyle asked for, written before pick
 
 // A non-negative number of at most 3 digits at *s, then blanks; -1 when there is none.
 static int number(const char **s) {
@@ -39,28 +52,33 @@ static int number(const char **s) {
     return n;
 }
 
-// From the game's frame update (dev_warp.c rt_dev_warp_frame), behind TEST_HOOKS_ON(). Everything the game's function
+// From the game's frame update (dev_warp.c rt_dev_warp_frame), behind TEST_HOOKS_ON(). Everything the game's functions
 // may change is put back for the update.
 void test_avatar_frame(Cpu *c) {
-    if (__atomic_load_n(&apply, __ATOMIC_ACQUIRE) != APPLY_ASKED) return;
+    int applying = __atomic_load_n(&apply, __ATOMIC_ACQUIRE) == ASK_WAITING, picking = __atomic_load_n(&pick, __ATOMIC_ACQUIRE) == ASK_WAITING;
+    if (!applying && !picking) return;
     uint64_t x[19], lr = c->x[30];
     __uint128_t v[32];
     memcpy(x, c->x, sizeof x);
     memcpy(v, c->v, sizeof v);
-    rt_call(c, F_APPLY_MEMBER, 1, 0ull);   // slot 0: the player, who always leads the party
+    if (applying) rt_call(c, F_APPLY_MEMBER, 1, 0ull);   // slot 0: the player, who always leads the party
+    uint64_t ui = picking ? creator_ui() : 0;
+    int found = ui && avatar_hair_test_cursor(ui, pick_res);
+    if (found) rt_call(c, F_PICK, 2, ui, (uint64_t)PICK_STYLE);
     memcpy(c->x, x, sizeof x);
     memcpy(c->v, v, sizeof v);
     c->x[30] = lr;
-    __atomic_store_n(&apply, APPLY_DONE, __ATOMIC_RELEASE);
+    if (applying) __atomic_store_n(&apply, ASK_DONE, __ATOMIC_RELEASE);
+    if (picking) __atomic_store_n(&pick, found ? ASK_DONE : ASK_REFUSED, __ATOMIC_RELEASE);
 }
 
 static int line_face(const char *args, uint64_t frame) {
     (void)frame;
     // The line waits for the game thread, so a warp on the next line builds the model from the new copy.
     int asked = __atomic_load_n(&apply, __ATOMIC_ACQUIRE);
-    if (asked == APPLY_ASKED) return -1;
-    if (asked == APPLY_DONE) {
-        __atomic_store_n(&apply, APPLY_NONE, __ATOMIC_RELEASE);
+    if (asked == ASK_WAITING) return -1;
+    if (asked == ASK_DONE) {
+        __atomic_store_n(&apply, ASK_NONE, __ATOMIC_RELEASE);
         rt_log("menu: test face %.40s: the party member took the record; the next model built shows it", args);
         return 0;
     }
@@ -88,7 +106,7 @@ static int line_face(const char *args, uint64_t frame) {
     }
     ST16(at, first + (uint32_t)n);
     rt_log("menu: test face %d: the player's record names face row %u (was %u)", n, first + (uint32_t)n, was);
-    __atomic_store_n(&apply, APPLY_ASKED, __ATOMIC_RELEASE);
+    __atomic_store_n(&apply, ASK_WAITING, __ATOMIC_RELEASE);
     return -1;
 }
 
@@ -111,8 +129,51 @@ static int line_facialhair(const char *args, uint64_t frame) {
     return 0;
 }
 
+static int line_hair(const char *args, uint64_t frame) {
+    (void)frame;
+    int asked = __atomic_load_n(&pick, __ATOMIC_ACQUIRE);
+    if (asked == ASK_WAITING) return -1;
+    if (asked != ASK_NONE) {
+        __atomic_store_n(&pick, ASK_NONE, __ATOMIC_RELEASE);
+        rt_log("menu: test hair %.40s: %s", args, asked == ASK_DONE ? "picked" : "NOT set (the creator's Style list is not open, or does not have it)");
+        return 0;
+    }
+    const char *p = args;
+    int n = number(&p);
+    if (n < 0 || *p) {
+        rt_log("menu: test hair %.40s: not a hairstyle's ResourceID", args);
+        return 0;
+    }
+    if (!dev_warp_available() || !creator_ui()) {
+        rt_log("menu: test hair %d: NOT set (%s)", n, dev_warp_available() ? "the creator is not open" : "the 2.0.0 game only");
+        return 0;
+    }
+    pick_res = (uint32_t)n;
+    __atomic_store_n(&pick, ASK_WAITING, __ATOMIC_RELEASE);
+    return -1;
+}
+
+static int line_modify(const char *args, uint64_t frame) {
+    (void)frame;
+    int size, x, y, z, tilt, end = 0;
+    if (sscanf(args, "hair %4d %4d %4d %4d %4d %n", &size, &x, &y, &z, &tilt, &end) != 5 || args[end]) {
+        rt_log("menu: test modify %.60s: not hair <size> <x> <y> <z> <tilt>", args);
+        return 0;
+    }
+    uint32_t face, res;
+    if (!avatar_hair_worn(&face, &res))
+        rt_log("menu: test modify %.60s: NOT set (no avatar with one of the creator's hairstyles)", args);
+    else if (!creator_fit_put(face, res, (CreatorFit){(int16_t)size, (int16_t)x, (int16_t)y, (int16_t)z, (int16_t)tilt}))
+        rt_log("menu: test modify %.60s: NOT set (outside the limits)", args);
+    else
+        rt_log("menu: test modify %.60s: set for hairstyle %u on face %u", args, res, face);
+    return 0;
+}
+
 // boot.c, behind TEST_HOOKS_ON().
 void test_avatar_init(void) {
     test_plan_op("face", line_face);
     test_plan_op("facialhair", line_facialhair);
+    test_plan_op("hair", line_hair);
+    test_plan_op("modify", line_modify);
 }

@@ -34,13 +34,10 @@
 #define MAIN_BASE 0x7000000000ull
 #define HIGE_CALLER (MAIN_BASE + 0x76d814)   // return address of the creator's category list's HigeType question
 #define UI_TAB 0x5fc          // u16: the creator's tab (below 3: the gender and base selection; 5: Hair)
-#define UI_CATEGORY 0x708     // u32: the category list's cursor
 #define UI_MUSTACHE 0x714     // u32: the Mustache grid's picked item; the record loader sets it to 0 or 1 (record bit 5)
 #define UI_BEARD 0x718        // u32: the Beard grid's picked item (record bit 6)
 #define UI_FOCUS 0x758        // u32: 1 while the grid has the focus
-#define UI_CATS 0x2918        // u64: the category list widget (36-byte items from +0x498 to +0x4a0, the kind at +0xa)
 #define UI_RECORD 0xac        // the avatar record the creator edits
-#define UI_CHAR 0x69b30       // u64: the creator's character holder; its model controller is [[holder+0x28]+0x7e8]
 #define GRID_CURSOR 0xc       // u32 of the grid widget (creator_ui.h CREATOR_UI_GRID)
 #define GRID_ITEMS 0x850      // u64 begin and end of the grid's 12-byte items
 #define CTL_DIRTY 0x2c0       // u32 of the model controller: bit 2 runs its facial-hair loop again
@@ -435,11 +432,6 @@ static __thread uint64_t cur_ctl;        // the controller whose facial-hair loo
 
 static uint32_t face_of(uint64_t ui) { return LD32(ui + CREATOR_UI_FACE); }
 static uint32_t eff(int i) { return hov[i] >= 0 ? (uint32_t)hov[i] : st[i]; }   // what the avatar draws: the cursor's, else the pick
-static uint64_t creator_ctl(uint64_t ui) {
-    uint64_t holder = LD64(ui + UI_CHAR);
-    uint64_t w = holder ? LD64(holder + 0x28) : 0;
-    return w ? LD64(w + 0x7e8) : 0;
-}
 
 // The style a face's head draws as its own (the donor lists of tools/beard_mod.py: the mustaches of faces 3 to 6 are
 // styles 1 to 4, the beards of faces 1 to 6 are styles 1 to 6). A face with none of its own (face 0) gets style 1.
@@ -744,15 +736,6 @@ int avatar_beard_hige(Cpu *c) {
 
 // ---- the creator UI's update
 
-static uint32_t cat_kind(uint64_t ui) {   // the kind of the category under the category list's cursor, 0 if unknown
-    uint64_t w = LD64(ui + UI_CATS);
-    if (!w) return 0;
-    uint64_t b = LD64(w + 0x498), e = LD64(w + 0x4a0);
-    uint32_t idx = LD32(ui + UI_CATEGORY);
-    if (e <= b || (e - b) % 36 || ((uint64_t)idx + 1) * 36 > e - b) return 0;   // idx + 1 in 64 bits: 0xffffffff is past the list
-    return LD16(b + (uint64_t)idx * 36 + 0xa);
-}
-
 static int grid_items(uint64_t g) {
     uint64_t b = LD64(g + GRID_ITEMS), e = LD64(g + GRID_ITEMS + 8);
     return e > b && (e - b) % 12 == 0 ? (int)((e - b) / 12) : 0;
@@ -776,7 +759,7 @@ void avatar_beard_tick(uint64_t ui) {
         hov[0] = hov[1] = -1;
         return;
     }
-    styled_ctl = creator_ctl(ui);
+    styled_ctl = creator_ui_ctl(ui);
     // The game builds the grids' check mark and cursor from these words, and its record loader sets them to 0 or 1 on
     // every apply (and a preview leaves them so): they always carry the picked item.
     if (LD32(ui + UI_MUSTACHE) != st[0]) ST32(ui + UI_MUSTACHE, st[0]);
@@ -785,7 +768,7 @@ void avatar_beard_tick(uint64_t ui) {
     static int grid_focused, cursor_fixes;   // a facial-hair grid had the focus on the last update; updates left to move its cursor
     int on_grid = 0;
     uint64_t g = LD64(ui + CREATOR_UI_GRID);
-    uint32_t kind = tab == 5 && LD32(ui + UI_FOCUS) == 1 && g ? cat_kind(ui) : 0;
+    uint32_t kind = tab == 5 && LD32(ui + UI_FOCUS) == 1 && g ? creator_ui_kind(ui) : 0;
     if (kind == KIND_MUSTACHE || kind == KIND_BEARD) {
         int beard = kind == KIND_BEARD, cur = (int)LD32(g + GRID_CURSOR), n = grid_items(g);
         on_grid = 1;

@@ -741,4 +741,11 @@ static const char *const text_nl[UI_TEXT_COUNT] = {
     [UI_MENU_TEX_VRAM_PRESSURE_DESC] = "Als het GPU-geheugengebruik dit percentage overschrijdt, worden vrijgegeven texturen uit de cache verwijderd. Lagere waarden kunnen vaker herladen veroorzaken. 0 schakelt de controle uit.",
     [UI_MENU_UI_FIT] = "Interface aanpassen aan breedbeeld",
     [UI_MENU_UI_FIT_DESC] = "Behoudt de verhoudingen van de interface op schermen breder dan 16:9. Schakel uit om de interface uit te rekken. De 3D-weergave blijft breed.",
+    [UI_CREATOR_MODIFY] = "Aanpassen",
+    [UI_CREATOR_SIZE] = "Grootte",
+    [UI_CREATOR_SIDE] = "Links / Rechts",
+    [UI_CREATOR_UP] = "Omhoog / Omlaag",
+    [UI_CREATOR_FORWARD] = "Achter / Voor",
+    [UI_CREATOR_TILT] = "Kanteling",
+    [UI_CREATOR_RESET] = "Herstellen",
 };

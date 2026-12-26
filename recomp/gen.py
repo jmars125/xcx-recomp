@@ -825,6 +825,8 @@ def chunk_text(name, number, emitter, fns):
         hook_header += '#include "enemy_index.h"\n'
     if any('creator_ui_' in s for s in body):
         hook_header += '#include "creator_ui.h"\n'
+    if any('creator_modify_' in s for s in body):
+        hook_header += '#include "creator_modify.h"\n'
     if any('avatar_hair_' in s for s in body):
         hook_header += '#include "avatar_hair.h"\n'
     if any('avatar_beard_' in s for s in body):
