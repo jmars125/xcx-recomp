@@ -153,3 +153,14 @@ typedef struct { uint64_t frames, nvn_calls, nvn_distinct, unimplemented, valida
 GfxStats gfx_stats(void);
 void rt_frame_presented(const tex_t *t, uint64_t n);       // boot.c: --frames N ends the run after the Nth present
                                                            // (saves --shot first through read_texels)
+
+// The window as the top or bottom half of a monitor, without a frame, from the start to the end: two games on one
+// screen (coop_couch.h says which half).
+int gfx_window_can_split(void);   // 1 when this window system can do it
+int gfx_window_monitor_at(int *x, int *y);   // the middle of the monitor the window is on; 0 when unknown
+// The keyboard goes to the window in front, so that is the keyboard player's half. give: this window, when it is in
+// front and the other player has the keyboard, puts the other half there. ask: the other half puts this one in front.
+// Both return at once; any thread.
+void gfx_window_give_focus(void);
+void gfx_window_ask_focus(void);
+int gfx_window_other_half(void);   // the other half's window: 0 there is none, 1 there is, 2 it is in front

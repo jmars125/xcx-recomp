@@ -24,6 +24,7 @@
 #include "fs.h"
 #include "romfs_mods.h"
 #include "builtin_mods.h"
+#include "avatar_beard_icons.h"
 #include "collect_sheets.h"
 #include "gfx.h"
 #include "minimap_tiles.h"
@@ -566,6 +567,7 @@ void rt_boot(void) {
         test_traces_init();        // plan lines fnrec and watch
         test_dev_grant_init();     // XCX_DEV_GRANT
         test_save_meta_init();     // XCX_SAVE_META
+        test_game_menu_init();     // the game's main menu: what it shows and where the cursor is
         test_perf_init();          // the perf stepper, plan lines "perf" and "perfstep"
         test_avatar_init();        // plan lines "face" and "facialhair"
     }
@@ -573,6 +575,7 @@ void rt_boot(void) {
     tutorials_init();   // tutorials of our features in the game's tip window (runtime/tutorials.c)
     minimap_tiles_init();   // the minimap's and map screen's grids and tiles for mods' tiles (runtime/minimap_tiles.c)
     romfs_mods_claim_also(collect_sheets_claims);   // the Collectopedia's picture sheets (runtime/collect_sheets.c)
+    if (avatar_beard_hooks_built()) romfs_mods_claim_also(avatar_beard_icons_claims);   // the creator's style pictures
     cheats_start();
     achievements_start();
     mod_capabilities_builtin();   // the build's own capabilities (runtime/mod_state.c)
@@ -580,6 +583,8 @@ void rt_boot(void) {
     mod_capability_set("game-events", dev_warp_available());
     // rules in a mod.json's "logic" (runtime/mod_rules.c): they run on the same events
     mod_capability_set("mod-rules", dev_warp_available());
+    // the questions the game asks mods ("tables" and "answers" in "logic", host.answer.set)
+    mod_rules_capabilities(dev_warp_available());
     // the capabilities registered so far (mod_capability_set), for XCX Setup's Mods window (mods/capabilities.txt)
     mod_capabilities_publish();
     dev_state_start();

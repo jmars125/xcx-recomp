@@ -99,7 +99,10 @@ it, a toast is not shown, and a full room gets the game's own message for a squa
 `coop_start = create` makes a room at the first controller read, `coop_start = <passcode>` joins one, as the cards
 would, with no card answered. It is for a second copy started beside the first and for runs with no player. It applies
 only in Online mode Co-op or Hybrid with this add-on registered, and it is read once: after a room that ended, the
-setting is not used again (a room whose creator went is made again, below). With `coop_network = 1` no screen shows the invite of such a room, so it is put on the clipboard.
+setting is not used again (a room whose creator went is made again, below). The one exception is the
+[split screen](../split-screen.md), which both games start this way: a room that ended without its player leaving is
+made again on the same port, and joined again, every five seconds until it works. With `coop_network = 1` no screen
+shows the invite of such a room, so it is put on the clipboard.
 
 Two copies on one computer, each with its own `xcx.ini` or environment:
 
@@ -209,6 +212,7 @@ a room are sessions the test opens beside the add-on's. No game files.
   sent; an end with one game left, a kick and a restart that fails or is left end the squad as before;
 - the game adapter's side: it is told of the room, the members and their messages, sends by station, and the return to
   the title leaves the room;
+- the split screen's room: made again on its port after the return to the title, and not after a leave;
 - the game's end tells the members: by the close, and by the exit hook in a process that ends through `plat_exit`, with
   code 0 and with a crash's; an exit during a poll waits its turn, and one on the thread that holds the lock comes back
   after half a second.

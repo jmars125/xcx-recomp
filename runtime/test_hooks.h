@@ -89,6 +89,13 @@ int rt_perf_step_status(char *out, size_t n);
 int rt_perf_step_frames(const PerfStats *s, int want, float *avg, float *p99, float *max);
 void test_dev_grant_init(void);     // dev_grant.c: XCX_DEV_GRANT, a Skell, flight, items, named settings, ride
 void test_save_meta_init(void);     // save_meta.c: XCX_SAVE_META*, plan line "meta"
+void test_game_menu_init(void);     // game_menu.c: reads the game's main menu; plan lines gamemenu and gamemenupick
+// game_menu.c's feeds, from load_menu.c's hooks and the mod menu behind TEST_HOOKS_ON(): the label setter (its Cpu, at entry),
+// a hook's own text for a slot, and the menu's per-frame update (the menu object).
+struct Cpu;
+void game_menu_label(struct Cpu *c);
+void game_menu_label_text(uint32_t level, uint32_t slot, const char *text);
+void game_menu_update(uint64_t menu);
 void test_traces_init(void);        // test_traces.c: plan lines fnrec and watch
 // save_meta.c, behind TEST_HOOKS_ON() (fs_host.c, a save written): the next present dumps the game data object
 void save_meta_committed(void);

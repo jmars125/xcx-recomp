@@ -79,6 +79,10 @@ If AppImages don't run on your system, unpack `XCX-Setup-<version>-linux.tar.gz`
 
 Download the newer Setup for your system, start it, pick the same install folder and press *Start*. On Linux, make the new AppImage executable first. Saves and settings are kept, and steps that did not change are skipped.
 
+### Installing mods
+
+[Installing a mod](docs/installing-a-mod.md) goes through it one step at a time, for Windows, Linux and Steam Deck.
+
 ### Settings and more
 
 Settings are in the in-game menu and in `xcx.ini` ([xcx.ini.example](xcx.ini.example) lists every key), or for one run on the command line (`xcx.exe --fullscreen --set fps_limit=40`, on Linux `./xcx` with the same options, [docs/command-line.md](docs/command-line.md)). Controls: [docs/controls.md](docs/controls.md). Started from [RecompLauncher](https://recomplauncher.com), the game reports Recomp Achievements ([docs/achievements.md](docs/achievements.md)).

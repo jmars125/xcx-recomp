@@ -28,7 +28,8 @@ HOOK_API = re.compile(r'^(test_hooks_\w+|test_plan_\w+|test_world_loaded|input_f
                       r'|vk_dump_poll|test_perf_init|rt_perf_step_\w+'
                       r'|test_traces_init|test_fnrec_hit|test_romfs_trace|rt_watch_arm'
                       r'|test_avatar_init|test_avatar_frame|avatar_beard_test_\w+'
-                      r'|test_dev_grant_init|dev_grant_frame|test_save_meta_init|save_meta_committed|save_meta_flush)$')
+                      r'|test_dev_grant_init|dev_grant_frame|test_save_meta_init|save_meta_committed|save_meta_flush'
+                      r'|test_game_menu_init|game_menu_\w+)$')
 HOOK_LOCAL = {
     'input.c': re.compile(r'^fake_\w+$'),                                    # XCX_FAKE_PAD
     'menu.cpp': re.compile(r'^(plan_\w+|seen_\w+|ImGuiTestEngine\w*|perf_log_\w+|perf_step_draw)$'),   # the test plan,
@@ -46,6 +47,7 @@ HOOK_LOCAL = {
     'mods_page.cpp': re.compile(r'^nav_trace$'),                                # XCX_NAV_TRACE
     'dev_grant.c': re.compile(r'^\w+$'),                                        # all of it: XCX_DEV_GRANT
     'save_meta.c': re.compile(r'^\w+$'),                                        # all of it: XCX_SAVE_META
+    'game_menu.c': re.compile(r'^\w+$'),                                        # all of it: the game's main menu
 }
 # Calls outside the gate, each with why it costs nothing idle.
 ALLOWED = {
@@ -151,6 +153,7 @@ class TestHooksGate(unittest.TestCase):
             ('ui/option_rows.cpp', 'geom_page'),          # per menu page drawn
             ('dev_warp.c', 'dev_grant_frame'),            # per game frame update
             ('dev_warp.c', 'test_avatar_frame'),          # per game frame update: the plan line "face"
+            ('load_menu.c', 'game_menu_update'),          # per frame the game's main menu is up
             ('fs_host.c', 'save_meta_committed'),         # per save the game writes
         ]
         for rel, name in sites:

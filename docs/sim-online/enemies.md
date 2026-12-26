@@ -168,6 +168,12 @@ the counter is not 0. A world that goes down on either game parts the two counts
   call at main+0x441550 on this game's player only); a release that would take the counter below 0 is left out too,
   since on a joined game it can only be for a row whose +1 went to a character or a world that is gone. The owner's
   world going down forgets those rows as well.
+- **The room's end** (the owner leaves, or the room closes, while the joiner fights): the owner's releases never come,
+  and the retirement of the copies at the end takes no count away, since their lists do not hold the joiner's player.
+  The joiner stayed in battle to the end of its run, with its battle view and without its minimap, its player's and
+  its Skell's counters at 2 and its combat manager still counting it in (`bl3`). At the session's end the joined game
+  takes the counts left of its player and its Skell (party entry 0) away with the same call
+  (`coop_enemies.c`, `coop_enemies_end`), logged as `this game's player left the owner's battles: the session ended`.
 
 Runs with the warp made once the player is in battle (a temporary plan line): `r10dg`, the owner warps 600 m: the
 joiner logged `left the owner's battles: the owner's world went down (1)` and its counter stayed 0 to the end; `r10dh`,
@@ -176,7 +182,8 @@ end; `r10dj`, the owner's game over: `the owner's world went down (1)` before th
 0 after it, and the next fight counted 1 and 0 again. `r13f`, the joiner alone in two fights, the owner 80 m away and in
 them only through the added row, warps 600 m: the owner's load took 3.0 s (counter 2), and on the joiner `left the
 owner's battles: the owner's world went down (2)` and `the copies here of the owner's party left its battles: the owner's
-world went down (4)`, all counters 0 after it.
+world went down (4)`, all counters 0 after it. `bl4`, the owner's game ends while the joiner fights (counters 3): `the session ended (6)`, all counters 0 and
+the combat manager out of battle right after, the minimap back. No cheats in these runs.
 
 ### A copy defeated (10d)
 

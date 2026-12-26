@@ -37,6 +37,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "coop_couch.h"
 #include "gfx.h"
 #include "grass_bend.h"
 #include "host.h"
@@ -2348,6 +2349,7 @@ typedef struct { uint8_t *p; size_t n, cap; } Bytes;
 static struct {
     PlatMutex lock;
     volatile int32_t on;
+    int reads_only;   // the split screen's second game: nothing is recorded; set before `on`
     char ans_path[PATH_CAP], prg_path[PATH_CAP];
     Set64 pairs, progs;                                    // input ids, code hashes seen (in the files or this run)
     Bytes ans, prg;                                        // pending
@@ -2407,10 +2409,12 @@ static void unpack_answers(const uint8_t *p, GfxShaderAnswers *a) {
 }
 
 // Reads a record file's body (after its header) into *body; 0 when absent, and a file with another header is removed.
-// keep: a file this code never writes (the setup's seed): one of another format or version is ignored, not deleted.
+// keep: a file this code never writes (the setup's seed): one of another format or version is ignored, not deleted. So
+// is every file in the split screen's second game: the first one writes them, and the second only reads (coop_couch.h).
 static int rec_read_as(const char *path, const char *magic, uint32_t version, uint32_t rec_size, uint8_t **body,
                        size_t *n, int keep) {
     *body = NULL, *n = 0;
+    keep |= coop_couch_guest();
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
     RecHeader h;
@@ -2453,7 +2457,7 @@ static size_t prg_walk(const uint8_t *b, size_t n, void (*fn)(const uint8_t *rec
 static void prg_seen(const uint8_t *rec, void *ctx) { set_add(ctx, hash8(rec + 12)); }
 
 static void truncate_to(const char *path, size_t size) {
-    if (!plat_file_truncate(path, size)) return;
+    if (coop_couch_guest() || !plat_file_truncate(path, size)) return;
     rt_log("gfx_shader: %s had a torn tail; cut to %zu bytes", path, size);
 }
 
@@ -2477,8 +2481,10 @@ void gfx_shader_record_at(const char *keys_path) {
         if (whole != n) truncate_to(RC.prg_path, sizeof(RecHeader) + whole);
     }
     free(b);
-    rt_log("gfx_shader: recording answers met in play to %s (%u records, %u programs recorded before)", RC.ans_path,
-           RC.pairs.n, RC.progs.n);
+    rt_log("gfx_shader: %s %s (%u records, %u programs recorded before)",
+           coop_couch_guest() ? "reading the answers in" : "recording answers met in play to", RC.ans_path, RC.pairs.n,
+           RC.progs.n);
+    RC.reads_only = coop_couch_guest();
     plat_xchg32(&RC.on, 1);
     plat_mutex_unlock(&RC.lock);
 }
@@ -2487,7 +2493,7 @@ void gfx_shader_record_at(const char *keys_path) {
 // lookup under a lock per call; gets happen per (program, answers) change in vk_exec_draw's shader table, not per draw.
 static void ans_note(const Req *r, int stage, const uint8_t *control, const uint8_t *code, const GfxShaderAnswers *a,
                      const GfxShader *s) {
-    if (!RC.on) return;
+    if (!RC.on || RC.reads_only) return;
     uint32_t st = (uint32_t)stage;
     plat_mutex_lock(&RC.lock);
     if (set_add(&RC.pairs, hash8(s->iid))) {
@@ -2526,7 +2532,7 @@ void gfx_shader_record_flush(int force) {
     static volatile int64_t last;
     if (force) gfx_shader_packs_sync();
     int64_t now = (int64_t)plat_now_ms();
-    if (!RC.on || (!force && now - last < 2000)) return;
+    if (!RC.on || RC.reads_only || (!force && now - last < 2000)) return;
     last = now;
     // The files are written outside RC.lock, which the render thread takes to record a new answer.
     plat_mutex_lock(&rec_io);
@@ -2840,8 +2846,10 @@ static void bg_main(void *arg) {
 // Starts the background pass. asked: from the menu's "Prepare shaders now" (shader_prepare = 0 does not stop it, and
 // a current prepared list is reported rather than redone). Returns GFX_PREPARE_*.
 static int prepare_begin(int asked) {
-    if (!RC.on) {   // no recording: the boot's prewarm has not set up the caches (XCX_PIPE_SYNC, a --shot run)
-        rt_log("gfx_shader: shader preparation is not available: the pipeline record is off");
+    // no recording: the boot's prewarm has not set up the caches (XCX_PIPE_SYNC, a --shot run), or the first of two
+    // games on one screen does the preparing
+    if (!RC.on || RC.reads_only) {
+        rt_log("gfx_shader: shader preparation is not available: the pipeline record is %s", RC.on ? "read only" : "off");
         return GFX_PREPARE_UNAVAILABLE;
     }
     if (bg_running) return GFX_PREPARE_RUNNING;
@@ -3145,7 +3153,7 @@ void gfx_shader_cache_clear_at_start(void) {
     char dir[PATH_CAP], mark[PATH_CAP + 32], keys_dir[PLAT_PATH_MAX * 2], shaders[PATH_CAP];
     if (!gfx_shader_seed_dir(dir, sizeof dir)) return;
     snprintf(mark, sizeof mark, "%s/%s", dir, CLEAR_MARK);
-    if (!plat_file_exists(mark)) return;
+    if (coop_couch_guest() || !plat_file_exists(mark)) return;   // the first game has them open: its next start clears
     // The folder of the pipeline cache and the records, by vk_pipeline.c cache_path_init (XCX_PIPELINE_CACHE when it
     // fits, else <exe>/pipeline-cache.bin) and keys_open (the keys and answers beside it; a bare name: the current
     // folder). File names: vk_pipeline.c (pipeline-cache.bin, pipeline-keys.bin), this file (shader-answers.bin,

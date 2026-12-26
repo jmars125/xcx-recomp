@@ -20,6 +20,15 @@ typedef enum {
     UI_MENU_STYLE, UI_MENU_STYLE_DESC, UI_MENU_STYLE_GAME, UI_MENU_STYLE_CLASSIC,   // Menu style (Game tab)
     UI_MENU_HINT_CHANGE, UI_MENU_HINT_BACK, UI_MENU_HINT_TABS,   // the F1 menu's button hints, after the game's
     UI_QUIT_CONFIRM, UI_QUIT_YES, UI_QUIT_NO,   // the Quit Game prompt (L+R+ZL+ZR held)
+    // the prompt that asks which controller plays on which half of a split screen
+    UI_PADS_TITLE, UI_PADS_TOP, UI_PADS_BOTTOM, UI_PADS_ASK_TOP, UI_PADS_ASK_BOTTOM, UI_PADS_KEYBOARD, UI_PADS_KEYS,
+    UI_PADS_ADD, UI_PADS_USE, UI_PADS_CHOOSE, UI_PADS_CHOOSE_DESC, UI_PADS_ADD_FIRST, UI_PADS_TOP_ONLY,
+    UI_COUCH_GROUP,   // group heading over the Game tab's two rows for a second player on this PC
+    UI_COUCH_ADD, UI_COUCH_ADD_DESC, UI_COUCH_NO_SPLIT, UI_COUCH_IN_ROOM, UI_COUCH_THERE,
+    UI_COUCH_FAILED, UI_COUCH_NO_START, UI_COUCH_REOPEN, UI_COUCH_REOPEN_DESC,   // Add a player on this PC
+    UI_COUCH_OWN,     // the setting couch_player names the first player's own folder
+    UI_COUCH_UPDATES, // the second game's Check for updates row
+    UI_COUCH_FIXED,   // why a half of the split screen has no window size or display mode
     UI_DECK_DESKTOP_KEYS,   // the Steam Deck Desktop Layout tip (runtime/deck_keys.h)
     UI_MENU_ON, UI_MENU_OFF, UI_MENU_AUTO, UI_MENU_DEFAULT_MARK,      // "default" beside the default value
     UI_MENU_AFTER_RESTART,    // note on a setting that is read at start
@@ -111,6 +120,11 @@ typedef enum {
     UI_MENU_RUMBLE_STRENGTH, UI_MENU_RUMBLE_STRENGTH_DESC,
     UI_MENU_RUMBLE_CURVE, UI_MENU_RUMBLE_CURVE_DESC,
     UI_MENU_RUMBLE_TRIGGERS, UI_MENU_RUMBLE_TRIGGERS_DESC,
+    UI_MENU_GLYPH_GROUP, UI_MENU_WALK_GROUP,   // group headings of the Controls tab
+    // the Controls tab's two devices (a pane on its first page, then the page's name): the name, what is on the page,
+    // and the description while the pane is selected
+    UI_MENU_PAD_GROUP, UI_MENU_PAD_ABOUT, UI_MENU_PAD_DESC, UI_MENU_KEYBOARD_GROUP, UI_MENU_KEYBOARD_ABOUT, UI_MENU_KEYBOARD_DESC,
+    UI_MENU_DEVICE_IN_USE,   // on the pane of the device used last
     UI_MENU_GLYPH_STYLE, UI_MENU_GLYPH_STYLE_DESC, UI_MENU_GLYPH_UNSUPPORTED, UI_MENU_GLYPH_APPEARANCE, UI_MENU_GLYPH_APPEARANCE_DESC,
     UI_MENU_GLYPH_AUTOMATIC, UI_MENU_GLYPH_STEAM, UI_MENU_GLYPH_KEYBOARD,   // Controls: the button icon type list
     UI_MENU_GLYPH_COLORED, UI_MENU_GLYPH_STANDARD,                           // Controls: the button appearance list
@@ -123,7 +137,8 @@ typedef enum {
     UI_MENU_STICK_DEAD_L, UI_MENU_STICK_DEAD_L_DESC, UI_MENU_STICK_DEAD_R, UI_MENU_STICK_DEAD_R_DESC,
     UI_MENU_STICK_SHAPE, UI_MENU_STICK_SHAPE_DESC, UI_MENU_STICK_SHAPE_AXIS, UI_MENU_STICK_SHAPE_ROUND,
     UI_MENU_STICK_CALIBRATE, UI_MENU_STICK_CALIBRATE_DESC, UI_MENU_STICK_CALIBRATING, UI_MENU_STICK_CALIBRATED,
-    UI_MENU_STICK_MOVED, UI_MENU_STICK_NO_PAD, UI_MENU_STICK_CLEAR, UI_MENU_STICK_CLEAR_DESC, UI_MENU_STICK_LEGEND,
+    UI_MENU_STICK_MOVED, UI_MENU_STICK_NO_PAD, UI_MENU_STICK_CLEAR, UI_MENU_STICK_CLEAR_DESC, UI_MENU_STICK_CLEAR_NONE,
+    UI_MENU_STICK_LEGEND,
 
     // Controls tab: the remapping rows (ui/binds_page.cpp)
     UI_BINDS_HELP, UI_BINDS_COL_KEY1, UI_BINDS_COL_KEY2, UI_BINDS_COL_PAD,
@@ -133,7 +148,9 @@ typedef enum {
     UI_BINDS_CANCEL_HINT,     // "Esc cancels, or wait %d s"
     UI_BINDS_TAKEN,           // "%s was taken from %s": the key, the action that lost it
     UI_BINDS_SWAPPED,         // "%s swapped with %s": the two actions
-    UI_BINDS_RESET, UI_BINDS_RESET_DESC,
+    UI_BINDS_RESET_KEYS, UI_BINDS_RESET_KEYS_DESC, UI_BINDS_RESET_PAD, UI_BINDS_RESET_PAD_DESC,
+    UI_BINDS_RESET_SURE, UI_BINDS_NO_PAD,
+    UI_BINDS_GROUP_PAD, UI_BINDS_HELP_PAD,   // %s: the controller button that clears a cell
     // the actions, in action order (input_map.h B_A .. B_SR_DOWN)
     UI_BIND_A, UI_BIND_B, UI_BIND_X, UI_BIND_Y, UI_BIND_LCLICK, UI_BIND_RCLICK, UI_BIND_L, UI_BIND_R, UI_BIND_ZL,
     UI_BIND_ZR, UI_BIND_PLUS, UI_BIND_MINUS, UI_BIND_LEFT, UI_BIND_UP, UI_BIND_RIGHT, UI_BIND_DOWN,

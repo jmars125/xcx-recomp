@@ -24,7 +24,7 @@ glslangValidator (tools/fsr3lib/build.py), the .NET 10 SDK and Python 3.12+ with
                the game finds it beside itself), libffx_fsr3_vk.so (AMD's FSR 3.1, built from the FidelityFX SDK's open
                source by tools/fsr3lib/build.py; the setup copies it beside the game for upscaler = fsr3)
     third_party/fsr4up-vk/   fsr4up-vk's source, which the setup's FidelityFX step builds (installer/fsr4up.py)
-    recomp/, tools/, data/, installer/, licenses/, THIRD_PARTY_NOTICES.md, xcx.ini.example, docs/mods/, public API references and examples/mods/hello/, VERSION
+    recomp/, tools/, data/, installer/, licenses/, THIRD_PARTY_NOTICES.md, xcx.ini.example, docs/mods/, public API references and examples/mods/, VERSION
     AppRun, xcx-setup.desktop, xcx-setup.png   the AppImage entry: python/bin/python3 -m installer.gui
     xcx-setup  the start script of the unpacked folder (the tarball): runs AppRun with its arguments
 

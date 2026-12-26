@@ -511,6 +511,13 @@ double frame_step_limit_hz(void);                         // the frame rate the 
 // the window as Quit game does. 0 when the copy could not be started (nothing is closed then). Runs once: later
 // calls do nothing and return 1.
 int rt_restart_game(void);
+// The same, into a game split with a second player (coop_couch.c): size is the picture for its half, "<w>x<h>", and
+// at a point of the monitor it opens on, "<x>,<y>".
+int rt_restart_split(const char *size, const char *at);
+int fs_host_same_file(const char *a, const char *b);   // fs_host.c: 1 when both are one file, by any path or link
+int fs_host_move_folder(const char *from, const char *to);   // fs_host.c: tried for up to 2 s while in use; 1 when done
+int fs_host_copy_folder(const char *src, const char *dst);   // fs_host.c: a folder and all in it to dst, which must not exist; 1 when done
+void fs_host_remove_folder(const char *path);   // fs_host.c: a folder and all in it; links go, not what they lead to
 // 1 once rt_restart_game has started the copy (the Restart buttons are disabled from then on).
 int rt_restart_started(void);
 // 1 when nothing has started a copy yet, and from now on nothing will (the Restart buttons are disabled): the in-game

@@ -66,8 +66,10 @@ Each page covers one group of settings in the F1 menu: what each option does and
 
 | Page | What it covers |
 |---|---|
+| [Installing a mod](installing-a-mod.md) | adding a mod step by step, turning it on and off, and what to try when it doesn't work |
 | [Installer](installer.md) | how XCX-Setup builds the game from your own copy |
 | [Controls](controls.md) | gamepad, keyboard and mouse, and which button confirms |
+| [Split screen](split-screen.md) | two players on one PC: a second game on the bottom half, with its own controller and save |
 | [Command line](command-line.md) | options for `xcx.exe` and XCX-Setup, for launchers and shortcuts |
 | [Steam Deck](steam-deck.md) | the best way to set it up on the Deck |
 | [Achievements](achievements.md) | earning achievements when you start the game from RecompLauncher |
@@ -134,6 +136,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Building from source](building.md) | the tools you need, the steps, quick dev builds and checks |
 | [Tester guide](tester-guide.md) | running the build on your own GPU |
 | [Test hooks](testing.md) | automated runs that play the game without anyone at the controller |
+| [Save generator](save-generator.md) | a test save for the end of any chapter, worked out from your own game files |
 | [From an idea to a feature](ideas-and-designs.md) | where ideas and the designs of big features live, and how to move one forward |
 | [Releases and patches](releasing.md) | version numbers, release branches and how a fix reaches the last release |
 

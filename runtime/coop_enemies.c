@@ -615,6 +615,19 @@ int coop_enemies_end(Cpu *c, int attached) {
                 n++;
             }
         }
+        // This game's player and its Skell (party entry 0) leave the owner's battles. Their counts came from the
+        // owner's records only (above, "this game's player in the owner's battles"), and the owner's -1s never come
+        // once the room has ended, so the game kept them in battle to the end: the battle view stayed and the combat
+        // manager still counted this game in (run bl3: the owner's game ends while the joiner fights, both counts 2
+        // to the end). The counts left are taken away with the same call the records make, as when the owner's world
+        // goes down. The retirement of the copies above takes none away: their lists do not hold this game's player.
+        int32_t left = 0;
+        for (unsigned k = 0; k < 2; k++) {
+            uint32_t handle = coop_u32(COOP_MAIN(0x1df58d0), 0xc + 4 * k);
+            left += battles_leave(c, handle ? coop_actor(handle) : 0);
+        }
+        if (left) rt_log("coop: this game's player left the owner's battles: the session ended (%d)", left);
+        memset(&me, 0, sizeof me);
     }
     if (n) rt_log("coop: the session's end: %u %s", n, owner() ? "enemies of this game's keep their bodies"
                                                                 : "copies of the owner's enemies retired");

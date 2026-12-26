@@ -17,12 +17,13 @@ static int fails, checks;
 // ---- the fake memory: one heap block; the module's few words are answered by address
 enum {
     HEAP_SIZE = 0x200000, TABLE = 0x1000, REG = 0x60000, PARTY_OBJ = 0x61000, GROUP0 = 0x62000, NODES = 0x70000,
-    ACTORS = 0x100000, BODIES = 0x180000, PARTS = 0x1c0000,
+    ACTORS = 0x100000, BODIES = 0x180000, PARTS = 0x1c0000, OD_TABLE = 0x1f0000,
 };
 #define HEAP 0x400000000ull
 static uint8_t heap[HEAP_SIZE];
 static uint32_t event_state;
 static int reads, movie, no_slots;
+static int no_table;   // the handle table cannot be read
 static uint64_t now = 1000000000ull;
 static unsigned version;
 static const char *setting = "off";
@@ -38,8 +39,10 @@ int plat_mem_read(uint64_t a, void *out, size_t n) {
     else if (a == MAIN + HANDLES_GOT) v = HEAP + TABLE;
     else if (a == MAIN + PARTY_GOT) v = HEAP + PARTY_OBJ;
     else if (a == MAIN + 0x1fefaf4) v = event_state;
+    else if (a == MAIN + OVERDRIVE) v = HEAP + OD_TABLE;
     else {
         if (no_slots && a == HEAP + PARTY_OBJ + 0xc && n > 4) return 0;
+        if (no_table && a >= HEAP + TABLE && a < HEAP + REG) return 0;
         if (a < HEAP || a - HEAP > HEAP_SIZE || n > HEAP_SIZE - (a - HEAP)) return 0;
         memcpy(out, heap + (a - HEAP), n);
         return 1;
@@ -482,6 +485,83 @@ int main(void) {
     WANT(arcs_walk() == 2, "a position that is no number");
     fights(skell, 0);
     WANT(arcs() == 0 && !rt_target_lines_live(), "the fight is over");
+
+    // whom a fighter targets, how far and which way, the part it goes for, its table row
+    const uint64_t me = HEAP + cross.at, it = HEAP + foe.at;
+    uint32_t row = 7, aim = 7;
+    float m = 7, yaw = 7;
+    w32(cross.at + 0x138, foe.h), goes_for(cross, 3), w32(foe.at + 0x28c, 1900);
+    uint64_t whom = 7;
+    uint32_t on_it = 7;
+    WANT(battle_actor_target(me, &whom) && whom == it, "its target");
+    w32(cross.at + 0x138, 0);
+    WANT(battle_actor_target(me, &whom) && !whom, "no target");
+    w32(cross.at + 0x138, foe.h), no_table = 1;
+    whom = 7;
+    WANT(!battle_actor_target(me, &whom) && whom == 7, "its entry in the handle table cannot be read");
+    no_table = 0;
+    WANT(!battle_actor_target(0, &whom) && !battle_actor_target(HEAP + HEAP_SIZE, &whom) && whom == 7 &&
+         !battle_actor_fighting(0, &on_it) && !battle_actor_fighting(HEAP + HEAP_SIZE, &on_it) && on_it == 7, "not read");
+    fights(cross, 1);
+    WANT(battle_actor_fighting(me, &on_it) && on_it == 1, "in a fight");
+    fights(cross, 0);
+    WANT(battle_actor_fighting(me, &on_it) && on_it == 0, "in no fight");
+    w32(cross.at + 0x138, foe.h);
+    WANT(battle_actor_aim(me, &aim) && aim == 3 && !battle_actor_aim(0, &aim), "part %u", aim);
+    WANT(battle_actor_row(it, &row) && row == 1900, "row %u", row);
+    w32(foe.at + 0x28c, 0);
+    WANT(!battle_actor_row(it, &row) && row == 1900, "no row");
+    const float at_me[3] = {10, 0, 10}, at_it[3] = {13, 90, 6};
+    memcpy(heap + cross.at + 0x50, at_me, 12), memcpy(heap + foe.at + 0x50, at_it, 12);
+    WANT(battle_actor_dist(me, it, &m) && m == 5, "5 m, heights left out: %g", m);
+    WANT(battle_actor_yaw(me, it, &yaw) && fabsf(yaw - 143.13f) < 0.01f, "the way there: %g", yaw);
+    const float nowhere = NAN;
+    memcpy(heap + foe.at + 0x50, &nowhere, 4);
+    WANT(!battle_actor_dist(me, it, &m) && !battle_actor_yaw(me, it, &yaw) && !battle_actor_dist(me, 0, &m) && m == 5, "nowhere");
+    memcpy(heap + foe.at + 0x50, at_it, 12);
+
+    // HP, TP and buffs of the battle part, the Overdrive entry
+    const uint32_t part = PARTS + 0x10000, slot = part + 0x368;
+    uint32_t hp = 7, max = 7, tp = 7;
+    BattleBuff bf[BATTLE_BUFFS];
+    w64(foe.at + 0x200, 0);
+    WANT(!battle_actor_hp(it, &hp, &max) && !battle_actor_tp(it, &tp) && hp == 7 && tp == 7 && battle_actor_buffs(it, bf) == -1 &&
+         !battle_actor_hp(0, &hp, &max), "no battle part");
+    w64(foe.at + 0x200, HEAP + part), w32(part + 0x250, 2500), w32(part + 0x254, 10000), w32(part + 0x268, 3000);
+    WANT(battle_actor_hp(it, &hp, &max) && hp == 2500 && max == 10000, "HP %u of %u", hp, max);
+    WANT(battle_actor_tp(it, &tp) && tp == 3000, "TP %u", tp);
+    WANT(battle_actor_buffs(it, bf) == 0, "no buffs");
+    const float left = 12.5f, takes = 3;
+    w32(slot + 4, 30), heap[slot + 0xc] = 5, memcpy(heap + slot + 0x14, &left, 4), memcpy(heap + slot + 0x30, &takes, 4);
+    w32(slot + 62 * 0x88 + 4, 99), heap[slot + 62 * 0x88 + 0x28] = 1;
+    WANT(battle_actor_buffs(it, bf) == 2 && bf[0].row == 30 && bf[0].level == 5 && bf[0].left == left && bf[0].value == 3 &&
+         bf[1].row == 99 && isinf(bf[1].left), "the first and the last class of buffs");
+    w32(part + 0x254, 0);
+    WANT(!battle_actor_hp(it, &hp, &max), "a maximum of 0");
+    uint32_t hits = 7;
+    float secs = 7;
+    w32(OD_TABLE + 8, 1), w32(OD_TABLE + 8 + 4, 65), memcpy(heap + OD_TABLE + 8 + 24, &left, 4);
+    WANT(battle_overdrive(&hits, &secs) && hits == 65 && secs == left, "65 hits, %u", hits);
+    w32(OD_TABLE + 8, 0);
+    WANT(battle_overdrive(&hits, &secs) && hits == 0 && secs == 0, "no Overdrive, old numbers in its entry");
+
+    // the palette: how far an art is charged, and the art under the cursor: a slot's, the ring, an empty slot, nothing to read
+    const uint32_t holder = PARTS + 0x20000, pad = holder + 0x2000, arts = holder + 0x3000;
+    uint32_t on = 7, charge = 7;
+    w64(foe.at + 0x1e0, 0);
+    WANT(!battle_actor_cursor(it, &on) && !battle_actor_cursor(0, &on) && on == 7 && !battle_actor_art(it, 141, &charge), "no arts");
+    w64(foe.at + 0x1e0, HEAP + holder), w64(holder + 0x28, HEAP + pad), w64(holder + 0x12b8, HEAP + arts);
+    w32(arts + 0x38 + 4 * 0x130, 141), w32(arts + 0x4c + 4 * 0x130, 2), w32(arts + 0x38 + 5 * 0x130, 0xffffffffu), w32(pad + 0xc, 4);
+    w32(arts + 0x38 + 8 * 0x130, 150);   // past the palette
+    WANT(battle_actor_art(it, 141, &charge) && charge == 2, "charged to %u", charge);
+    WANT(!battle_actor_art(it, 150, &charge) && !battle_actor_art(it, 0, &charge) && charge == 2, "an art that is not on the palette");
+    WANT(battle_actor_cursor(it, &on) && on == 141, "slot 4: art %u", on);
+    w32(pad + 0xc, 5);
+    WANT(battle_actor_cursor(it, &on) && on == 0, "an empty slot: %u", on);
+    on = 7, w32(pad + 0xc, 8);
+    WANT(battle_actor_cursor(it, &on) && on == 0, "the ring: %u", on);
+    on = 7, w32(pad + 0xc, 9);
+    WANT(!battle_actor_cursor(it, &on) && on == 7, "no such slot");
 
     // a list that never comes back to its head ends at the cap
     BattleActor all[16];
