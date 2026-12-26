@@ -12,7 +12,8 @@
         { "type": "file", "extensions": ["nup"] },
         { "type": "file", "extensions": ["nsp", "xci", "nsz", "xcz"], "requires": ["keys"] },
         { "type": "folder" }
-      ]
+      ],
+      "check": { "ids": ["0100453019AA8000"] }
     },
     {
       "id": "update",
@@ -49,7 +50,7 @@
     }
   ],
   "prepare": {
-    "program": ["python/python.exe", "XCX-Setup.AppImage"],
+    "program": ["python/python.exe", "XCX-Setup.AppImage", "xcx-setup"],
     "args": [
       "-m", "installer",
       "--base", "{input:base}",
@@ -66,7 +67,17 @@
     "done": ["{install}/game/xcx-install.done"]
   },
   "start": {
-    "program": ["game/xcx.exe", "game/xcx"]
+    "program": ["game/xcx.exe", "game/xcx"],
+    "opens": "game"
+  },
+  "system": {
+    "windows": { "version": "10", "graphics": { "vulkan": "1.3" }, "minimum": { "os": "Windows 10 or later" } },
+    "linux": { "glibc": "2.34", "graphics": { "vulkan": "1.3" }, "minimum": { "os": "Linux kernel 6.7 or later and glibc 2.34 or later" } },
+    "minimum": {
+      "cpu": "An x86-64 CPU with AVX2, or one with SSE4.2 and POPCNT (Setup then builds a slower version)",
+      "gpu": "A GPU with Vulkan 1.3 and VK_EXT_external_memory_host",
+      "storage": "About 21 GiB free during setup (18 GiB after)"
+    }
   },
   "config": [
     {
@@ -78,7 +89,8 @@
   "saves": ["{install}/game/profile"],
   "folders": {
     "saves": [{ "path": "{install}/game/profile" }],
-    "logs": [{ "path": "{install}/game/logs" }]
+    "logs": [{ "path": "{install}/game/logs" }],
+    "mods": [{ "path": "{install}/game/mods" }]
   },
   "settings": [
     {
@@ -173,6 +185,7 @@
   ],
   "actions": [
     { "id": "saves", "label": "Saves", "help": "Your save files.", "open": "saves" },
-    { "id": "logs", "label": "Logs", "help": "The log of the last runs.", "open": "logs" }
+    { "id": "logs", "label": "Logs", "help": "The log of the last runs.", "open": "logs" },
+    { "id": "mods", "label": "Open Mods Folder", "open": "mods" }
   ]
 }
