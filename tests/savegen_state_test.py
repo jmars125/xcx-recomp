@@ -345,8 +345,8 @@ class CommandLineTest(TempCase):
         self.assertIn('flag:2:126=0', lines)             # chapter 4, not taken
         self.assertIn('accept=20', lines)                # chapter 3 in the log
         self.assertEqual(lines[-1], '')
-        self.assertEqual(set(rep), {'after', 'story', 'level', 'fields', 'data', 'grants', 'expect', 'missions_done',
-                                    'flags', 'bypassed', 'notes'})
+        self.assertEqual(set(rep), {'after', 'point', 'mission', 'story', 'level', 'fields', 'data', 'grants', 'expect',
+                                    'missions_done', 'flags', 'bypassed', 'notes'})
         self.assertEqual((rep['after'], rep['story']), ('3', F.end_of(3)))
         self.assertEqual(rep['level'], 18)               # chapter 4's recommended level, written to Cross
         self.assertEqual(rep['missions_done'], {'1': 'prologue', '9': 'chapter 1', '15': 'chapter 2',

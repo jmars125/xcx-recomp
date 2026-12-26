@@ -17,6 +17,7 @@ STORY_OPEN = 1 << 30   # the open end of a story range (a condition's S_FLG_MAX 
 # waits on a scene the state never played. 3002 is the value after chapter 3's first two scenes, the second of which
 # takes that chapter; at 3001 nothing in the world starts it any more.
 END_STORY_OVERRIDE = {2007: 3002}
+SELF_STARTED = 3    # that chapter: no map hex opens it, so a state at that value has it taken, at its first step
 # Missions a chapter's last scenes start that are still under way at its end: {story value: mission}. 95 is the talk at
 # the mission table that opens chapter 2; finished, nothing starts that chapter.
 OPEN_AT_END = {1012: 95}
@@ -47,6 +48,11 @@ MEMBER_NAMES = {1: 'Nagi', 2: 'L', 3: 'Lao', 4: 'H.B.', 5: 'Gwin', 6: 'Frye', 7:
 MISSION_INDEX, STEP_INDEX = '14732B85', '917BCBE4'   # the 2-bit state index of a mission row / of a step row
 REC_LEVEL = 'A0594F28'   # FLD_questlist: the recommended level the mission log shows
 NEXT_B, TASK_ID = 'AE1743DF', 'E345F9F2'   # FLD_questlist next_quest_b, task_id
+LABEL = 'BF594E5D'       # a step's label; its first four characters name the mission's talk scripts
+# FLD_TargetList zones
+ZONES = {1: 'NLA waters', 2: 'Primordia', 3: 'NLA', 4: 'Noctilum', 5: 'Oblivia', 6: 'Cauldros', 7: 'Sylvalum',
+         10: 'barracks', 13: 'NLA district', 14: 'NLA district', 15: 'NLA district', 16: 'NLA district',
+         17: 'interior', 18: 'interior', 21: 'Volitaris'}
 QUEST_SLOTS = [('ED5EDE49', '67E14136', 'C0304277'), ('D973E44E', '929CF6A7', '3D4C8F8E'),
                ('14F00762', '56B342FD', 'F2C456E4'), ('3697505C', 'D5D84F4F', '85CBECD4')]
 FLAG_COLS = ('AA0F6D4E', '9A0D5941', 'F3FAE174')   # FLD_ConditionList_Flag: width type, flag id, value

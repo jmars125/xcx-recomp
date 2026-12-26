@@ -1,6 +1,6 @@
-"""Save generator: works out the game state at the end of a chapter from the game's own data tables and writes it as an
-XCX_DEV_STATE file (runtime/dev_state.c). A boot that loads a save with that file and saves in the game's menu turns it
-into a save of that state (docs/save-generator.md).
+"""Save generator: works out the game state at the end of a chapter, or at a point inside one, from the game's own data
+tables and writes it as an XCX_DEV_STATE file (runtime/dev_state.c). A boot that loads a save with that file and saves
+in the game's menu turns it into a save of that state (docs/save-generator.md).
 
     python tools/savegen/savegen.py --game <game folder> state --after 8 --members natural,15 --out ch08.txt
     python tools/savegen/savegen.py --bdat <common.bdat> state --after 5 --report ch05.json
@@ -30,6 +30,7 @@ Facts about the game data this relies on (2.0.0):
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -39,12 +40,15 @@ from didyoumean import close, fail, is_number, number, unknown  # noqa: E402
 import conditions  # noqa: E402
 import fields  # noqa: E402
 import grants  # noqa: E402
+import missions  # noqa: E402
+import points  # noqa: E402
 import rules  # noqa: E402
 from gameconst import (  # noqa: E402
     MISSION_INDEX, STEP_INDEX, REC_LEVEL, FLAG_COLS, COND_TYPES, CHAPTER_ROWS, PROLOGUE_ROW, CHAPTER_HEX,
     STORY_THOUSANDS, STORY_RECRUITS, END_STORY_OVERRIDE, OPEN_AT_END, RECRUIT_MISSIONS, MEMBER_NAMES, FLIGHT_FLAG,
     TAKEN_BASE, chapter_key, STORY_OPEN, LICENSE_MISSION, LICENSE_PARTS, WINGS_MISSION, MODULE_MISSION, CHAR_NAME_BASE,
-    CHAR_SIZE, CHAR_LEVEL, CHAR_EXP, TIP_SEEN, PLAY_STYLE, CLOCK_HOLD, DECALS, CONSOLE_DECALS, CONSOLE_DECALS_STORY)
+    CHAR_SIZE, CHAR_LEVEL, CHAR_EXP, SELF_STARTED, TIP_SEEN, PLAY_STYLE, CLOCK_HOLD, DECALS, CONSOLE_DECALS,
+    CONSOLE_DECALS_STORY)
 
 TIP_TABLE, TIP_SEEN_COL = 'BCB34762', '0DEC588C'   # the tutorial tips; a tip's seen byte index (column, per tip id)
 ONLINE_TIP = 186        # the tip on online and offline play: shown at the first load past the online unlock (chapter 3)
@@ -52,6 +56,7 @@ DEV_STATE_MAX = 16384   # runtime/dev_state.c MAX_SETTINGS
 DEV_GRANT_MAX = 4096    # runtime/dev_grant.c MAX_GRANTS
 LEVEL_MAX = 99
 HEADER = '# written by tools/savegen/savegen.py'
+REWIND_HEADER = HEADER + ': load a base save with this, save, then load that save with the state'
 
 
 class Game:
@@ -119,6 +124,12 @@ class State:
         self.data_or = {}          # game data offset -> bits to set in that byte, the others kept (data:<o>:u8|=)
         self.grants = []           # XCX_DEV_GRANT lines
         self.roster = set()        # pc ids recruited in this state
+        self.started = []          # chapters in progress
+        self.point = None          # the point inside a chapter (points.py)
+        self.rewind = []           # a point's: XCX_DEV_STATE lines for a boot before it
+        self.mission = None        # the mission in progress (missions.start) and the conditions of its offer
+        self.mission_offer = ()
+        self.mission_items = {}    # (item type, id) -> count granted for it
 
     def set_mission(self, mid, value, why):
         r = self.g.q[mid]
@@ -272,7 +283,8 @@ def ask_mission(st, spec, later):
     st.require_mission(mid, 'asked')
 
 
-def build_state(game, after, members=(), missions=(), flight=False):
+def build_state(game, after, members=(), missions=(), flight=False, story=None):
+    """The state after a chapter; `story` is a value inside the next one instead of the chapter's end."""
     st = State(game)
     keys = sorted(CHAPTER_ROWS)
     try:
@@ -281,8 +293,8 @@ def build_state(game, after, members=(), missions=(), flight=False):
         fail("no chapter '%s' (1-12, 13.1-13.3, or 0 for none)" % after)
     if after and after not in CHAPTER_ROWS:
         fail('no chapter %s (1-12, 13.1-13.3, or 0 for none)' % after)
-    st.story = game.chapter_end[after] if after else 1001
-    if st.story in END_STORY_OVERRIDE:
+    st.story = story or (game.chapter_end[after] if after else 1001)
+    if not story and st.story in END_STORY_OVERRIDE:
         st.notes.append('story %d instead of the chapter end %d: a save made at that value never finishes loading' % (
             END_STORY_OVERRIDE[st.story], st.story))
         st.story = END_STORY_OVERRIDE[st.story]
@@ -334,13 +346,15 @@ def build_state(game, after, members=(), missions=(), flight=False):
     return st
 
 
-RECIPE_KEYS = {'after': str, 'members': list, 'missions': list, 'level': str, 'skell': list, 'skells': list,
+RECIPE_KEYS = {'after': str, 'at': str, 'mission': str, 'step': str, 'choices': list, 'objectives': str,
+               'members': list, 'missions': list, 'level': str, 'skell': list, 'skells': list,
                'flight': bool, 'items': list, 'key_items': list, 'probes': list, 'gear': list, 'fuel': str,
                'all_tips': bool, 'next': str}
 RECIPE_KEYS.update({k: 'field' for k in fields.KEYS})
 RECIPE_OTHER = {'name', 'about'}
 DEFAULTS = {'members': 'natural', 'level': 'rec', 'next': 'ready', 'flight': False, 'all_tips': False}   # else nothing
 NEXT = ('ready', 'off')
+MISSION_ONLY = ('step', 'choices', 'objectives', 'lang')
 
 
 def recipe_value(k, ty, v):
@@ -366,8 +380,10 @@ def apply_recipe(a, r):
         fail('recipe: unknown keys %s' % '; '.join(
             "'%s'%s" % (k, ' (did you mean: %s?)' % ', '.join(close(k, known)) if close(k, known) else '')
             for k in sorted(bad)))
+    given = {'at': ('after', 'mission', *MISSION_ONLY), 'after': ('at',), 'mission': ('at',)}
+    drop = {x for k, gone in given.items() if getattr(a, k) is not None for x in gone}      # the recipe's own place
     for k, ty in RECIPE_KEYS.items():
-        if k in r:
+        if k in r and k not in drop:
             v, to = recipe_value(k, ty, r[k]), 'skells' if k == 'skell' else k
             if k == 'skell' and 'skells' in r:
                 fail('recipe: skell and skells are the same key')
@@ -418,6 +434,48 @@ def still_open(st, mid):
     st.notes.append('mission %d: under way at the end of the chapter' % mid)
 
 
+def start_chapter(st, key, row=None):
+    """A story chapter in progress at a step (default: its first), the steps before it left as a finished one's."""
+    mid, steps = CHAPTER_ROWS[key], [r['_id'] for r in st.g.chain(CHAPTER_ROWS[key])]
+    at, left = steps.index(row) if row else 0, rules.MissionRules(st.g)
+    for r in steps[:at]:
+        rules.merge(st.flags, {k: v for k, v in left.finished_step(r).items() if v or k in st.flags})
+    st.flags.update({(2, st.g.q[mid][MISSION_INDEX]): 1, (1, TAKEN_BASE + mid): 1, (1, TAKEN_BASE + steps[at]): 1,
+                     (2, st.g.q[steps[at]][STEP_INDEX]): 1})
+    st.take(mid)
+    st.started.append(key)
+
+
+def point_state(game, a, done):
+    """A state at a point inside a chapter: the chapters before it done, the chapter in progress at the point's step."""
+    key, p = points.find(missions.Missions(game, a.game), a.at)
+    before = max((k for k in CHAPTER_ROWS if k < key), default=0)
+    st = build_state(game, str(before), a.members.split(','), done, a.flight, story=p['story'])
+    if key in CHAPTER_HEX:
+        st.require_condition(game.hex[CHAPTER_HEX[key]]['gameCondId'], 'chapter %s' % key)
+    start_chapter(st, key, p['row'])
+    st.flags.update({(1, i): v for i, v in p['flags'].items()})
+    st.point = p
+    st.rewind = rewind(st, key)
+    st.notes.append('point %s: chapter %s in progress at step row %d; it shows after the game has saved and loaded '
+                    'it' % (p['name'], key, p['row']))
+    return st
+
+
+def rewind(st, key):
+    """The lines of a boot before a point's: its chapter and the later ones not taken. The game keeps a finished chapter
+    in its live mission list, and one put back in progress there is finished again, with its rewards. Once a save made
+    from these is loaded, the list is without them."""
+    r, left, out = State(st.g), rules.MissionRules(st.g), []
+    r.story, r.chapters_done = st.story, st.chapters_done
+    for mid in (CHAPTER_ROWS[k] for k in sorted(CHAPTER_ROWS) if k >= key):
+        out.append('unaccept=%d' % mid)
+        r.flags.update(dict.fromkeys([(1, TAKEN_BASE + mid), *left.finished(mid)], 0))
+    boundary_values(st.g, r)        # its save is loaded from the title too
+    head, story, *rest = r.lines()
+    return [REWIND_HEADER, story, *out, *rest]
+
+
 def open_next(game, st):
     """`next: ready`: the missions the chapter after the last one done asks for are done too."""
     coming = min((k for k in CHAPTER_ROWS if k not in st.chapters_done), default=None)
@@ -425,25 +483,91 @@ def open_next(game, st):
         st.require_condition(game.hex[CHAPTER_HEX[coming]]['gameCondId'], 'chapter %s opens' % coming)
 
 
+def mission_state(game, a, done):
+    """A state with --mission in progress: at the end of the earliest chapter it is offered from (or after --after),
+    what the offer asks for done, the mission at its step."""
+    ms = missions.Missions(game, a.game, a.lang)
+    mid = ms.resolve(a.mission)
+    if mid in CHAPTER_ROWS.values():
+        fail('mission %d is a story chapter: --after gives its end' % mid)
+    gids = ms.offer(mid)
+    lo, _ = ms.story_range(gids)
+    first = missions.chapter_before(game, lo)
+    if a.after in (None, ''):
+        a.after = str(first)
+    st = build_state(game, a.after, a.members.split(','), done, a.flight)
+    if st.story < lo:
+        fail('mission %d is offered from story %d: --after %s or later' % (mid, lo, first))
+    if mid in st.done:
+        fail('mission %d has to be done in this state (%s), so it can\'t be in progress' % (mid, st.done[mid]))
+    if not gids:
+        st.notes.append('mission %d has no offer condition in the tables: --after picks the story' % mid)
+    for gid in gids:
+        st.require_condition(gid, 'mission %d offer' % mid)
+    st.mission_offer = gids
+    st.mission = missions.start(st, ms, mid, a.step, missions.choice_letters(a.choices), a.objectives)
+    st.rec_level = ms.missions[mid].get(REC_LEVEL) or st.rec_level
+    print('savegen: mission %d is "%s"' % (mid, ms.name(mid)), file=sys.stderr)
+    return st
+
+
+def check_mission(st):
+    """The mission is still in progress when everything else is written, and what its offer asks of other missions is
+    met or reported (a slot on one of the mission's own steps is left out)."""
+    mid = st.mission['id']
+    if mid in st.done or st.flags[(2, st.g.q[mid][MISSION_INDEX])] != 1:
+        fail("mission %d can't be in progress here: something else in this state needs it done (%s)" % (
+            mid, st.done.get(mid, 'a mission that shares its state')))
+    for gid in st.mission_offer:
+        for ty, sub in st.g.parts(gid):
+            for q, lo, hi in st.g.quest_slots(sub) if ty == 2 and isinstance(sub, dict) else ():
+                r = st.g.q.get(q)
+                if r and (r['prt_quest_id'] or q) != mid:
+                    have = st.flags.get((2, r[STEP_INDEX if r['prt_quest_id'] else MISSION_INDEX]), 0)
+                    if not lo <= have <= hi:
+                        st.bypassed.append(('mission %d offer' % mid, 'mission %d at state %d..%d (here %d)' % (
+                            q, lo, hi, have)))
+
+
 def make_state(game, a):
     """The state a `state` command's options (and recipe) ask for."""
-    if a.after in (None, ''):
-        fail('give --after <chapter>')
+    if a.at is not None and not a.at.strip():
+        fail('--at is empty')
+    if a.at and (a.after not in (None, '') or a.mission):
+        fail('--at goes without --after and --mission')
+    if a.after in (None, '') and not a.mission and not a.at:
+        fail('give --after <chapter>, --at <point> or --mission <mission>')
+    if a.at and not a.game:
+        fail('--at needs --game (the points come from the game scripts)')
+    if a.mission is not None and not a.mission.strip():
+        fail('--mission is empty')
+    if a.mission and not a.game:
+        fail('--mission needs --game (it reads the game text and scripts)')
+    for k in MISSION_ONLY:
+        if getattr(a, k) and not a.mission:
+            fail('--%s goes with --mission' % k)
     for k, v in DEFAULTS.items():
         if getattr(a, k) is None:
             setattr(a, k, v)
     if a.next not in NEXT:
         unknown('next', a.next, NEXT)
     split = lambda v: [x.strip() for x in str(v or '').split(',') if x.strip()]
-    st = build_state(game, a.after, a.members.split(','), split(a.missions), a.flight)
-    if a.next == 'ready':
-        open_next(game, st)
+    if a.mission:
+        st = mission_state(game, a, split(a.missions))
+    elif a.at:
+        st = point_state(game, a, split(a.missions))
+    else:
+        st = build_state(game, a.after, a.members.split(','), split(a.missions), a.flight)
+        if a.next == 'ready':
+            open_next(game, st)
+    if not a.at and max(st.chapters_done, default=0) == max(k for k in CHAPTER_ROWS if k < SELF_STARTED):
+        start_chapter(st, SELF_STARTED)
     if WINGS_MISSION in st.done:        # in real saves Skells fly exactly when it is finished, and the two other
         st.flags[(1, FLIGHT_FLAG)] = 1  # missions are finished in all of those
         for mid in (LICENSE_MISSION, MODULE_MISSION):
             st.require_mission(mid, 'flight')
     set_levels(st, a.level, st.rec_level)
-    if st.story in OPEN_AT_END:
+    if st.story in OPEN_AT_END and not (st.mission and st.mission['id'] == OPEN_AT_END[st.story]):
         still_open(st, OPEN_AT_END[st.story])
     skells = split(a.skells)
     if LICENSE_MISSION in st.done and not skells:
@@ -451,11 +575,18 @@ def make_state(game, a):
     add_skells(st, skells)
     grants.apply(st, game.t, {v.lower(): k for k, v in MEMBER_NAMES.items()}, split(a.items), split(a.key_items),
                  split(a.probes), split(a.gear), skells, a.fuel or None)
+    st.expect['items'] += [{'type': ty, 'id': i, 'count': n} for (ty, i), n in st.mission_items.items()]
     fields.apply(st, {k: getattr(a, k) for k in fields.KEYS}, MEMBER_NAMES, game.t)
     boundary_values(game, st)
     if a.all_tips:
         all_tips_seen(game, st)
     rules.apply(st, rules.MissionRules(game))      # what the finished missions leave
+    for key in st.started:
+        if CHAPTER_ROWS[key] in st.done:
+            fail("chapter %s can't be in progress here: something else in this state needs it done (%s)" % (
+                key, st.done[CHAPTER_ROWS[key]]))
+    if st.mission:
+        check_mission(st)
     return st
 
 
@@ -467,9 +598,19 @@ def build_parser():
     sub = ap.add_subparsers(dest='cmd', required=True)
     s = sub.add_parser('state', help='write a dev state file for a game state')
     s.add_argument('--after', help='chapter finished: 1-12, 13.1-13.3 (0: none)')
+    s.add_argument('--at', help='a point inside a chapter instead (savegen.py points lists them)')
     s.add_argument('--members', help="comma list: natural, all, pc ids or names (default natural)")
     s.add_argument('--missions', help='comma list of FLD_questlist mission ids to have done; 1415:b = with '
                    'those choices')
+    s.add_argument('--mission', help='a mission in progress, by id or by the name the player sees; --after is then '
+                   'optional (default: the earliest it is offered)')
+    s.add_argument('--step', help="the mission's active step: a number, r<row>, first (default), last, first talk, "
+                   'last talk')
+    s.add_argument('--choices', help='the choice at each of its branches, in the order they come up: a,b')
+    s.add_argument('--objectives', help="done (default: the active step's are left to the player), full (met too), "
+                   'none, or kill counts of its fights (comma list)')
+    s.add_argument('--lang', help='language of the mission names: %s (default: xcx.ini)' % ', '.join(
+        missions.LANG_DIRS))
     yes_no = argparse.BooleanOptionalAction
     s.add_argument('--flight', action=yes_no, help='Skells can fly (and the missions leading to it done)')
     s.add_argument('--all-tips', dest='all_tips', action=yes_no,
@@ -477,8 +618,8 @@ def build_parser():
     s.add_argument('--next', choices=NEXT,
                    help='ready (default): the missions the next chapter asks for are done too; '
                         'off: only what the chapters done asked for')
-    s.add_argument('--level', help="rec (the next chapter's recommended level, default), a number, "
-                   "or keep (the base save's)")
+    s.add_argument('--level', help="rec (default: the recommended level of the next chapter, or of --mission's "
+                   "mission), a number, or keep (the base save's)")
     s.add_argument('--skells', '--skell', help='comma list: license, formula or DEF_DlList presets; the last is '
                    "Cross's")
     s.add_argument('--items', help='comma list of <kind or type>:<id>[x<count>]; kinds: ' + ', '.join(grants.KINDS))
@@ -496,7 +637,14 @@ def build_parser():
     for k in fields.KEYS:   # game data fields (fields.py): amounts, ids, or name=value lists
         s.add_argument('--' + k, help=fields.KEYS[k])
     sub.add_parser('chapters', help='list chapters with their end story values')
+    pt = sub.add_parser('points', help='list the points inside a chapter, or inside every chapter')
+    pt.add_argument('chapter', nargs='?', help='1-12, 13.1-13.3')
     sub.add_parser('skells', help='list the Skell presets: preset, frame, frame level, fuel maximum')
+    m = sub.add_parser('mission', help='find a mission by name, or show its offer, steps and objectives')
+    m.add_argument('what', choices=('find', 'show'))
+    m.add_argument('query', nargs='+', help='words of the name, or for show an id')
+    m.add_argument('--choices', help='show the route these choices lead through: a,b')
+    m.add_argument('--lang', help='language of the names (default: xcx.ini)')
     return ap
 
 
@@ -528,47 +676,64 @@ def _once(pairs):
 
 
 def output_paths(a):
-    """The state, grant and report file asked for (None: not written). Checked before any work: the folders are there,
-    no path is used twice, the files read included, and a grant file already there is this tool's own."""
-    grant = a.grant_out or (a.out + '.grant.txt' if a.out and a.out.lower() != os.devnull else None)
+    """The state, grant, rewind and report file asked for (None: not written; without --at the rewind file is an earlier
+    run's, to remove). Checked before any work: the folders are there, no path is used twice, the files read included,
+    and a grant or rewind file already there is this tool's."""
+    beside = a.out if a.out and a.out.lower() != os.devnull else None
+    grant, first = a.grant_out or (beside and beside + '.grant.txt'), beside and beside + '.rewind.txt'
     seen = {}
     romfs = Path(a.game) / 'romfs' if a.game else None
     for name, path in (('--bdat', a.bdat), ("the game's file", romfs and romfs / 'romfs.bin'),
                        ("the game's file", romfs and romfs / 'index.json'), ('--recipe', a.recipe),
-                       ('--out', a.out), ('--grant-out', grant), ('--report', a.report)):
+                       ('--out', a.out), ('--grant-out', grant),
+                       ('the rewind file', first), ('--report', a.report)):
         if not path or str(path).lower() == os.devnull:
             continue
         key = os.path.normcase(os.path.realpath(path))
         if key in seen:
             fail('%s and %s are the same file: %s' % (seen[key], name, path))
         seen[key] = name
-        if name in ('--out', '--grant-out', '--report'):
+        if name in ('--out', '--grant-out', 'the rewind file', '--report'):
             if not Path(path).resolve().parent.is_dir():
                 fail('%s %s: the folder does not exist' % (name, path))
-            if Path(path).is_dir():
+            if Path(path).is_dir() and (a.at or name != 'the rewind file'):     # only --at writes one
                 fail('%s %s is a folder' % (name, path))
     if grant and Path(grant).is_file() and not own_grants(grant):
         fail('%s exists and is not a grant file of this tool, so it is left alone' % grant)
-    return a.out, grant, a.report
+    if first and Path(first).is_file() and not own_rewind(first):
+        if a.at and file_lines(first):
+            fail('%s exists and is not a rewind file of this tool, so it is left alone' % first)
+        first = first if a.at else None         # nothing of a state without one: not ours to remove
+    return a.out, grant, first, a.report
+
+
+def file_lines(path):
+    try:
+        return Path(path).read_text(encoding='utf-8', errors='replace').splitlines()
+    except OSError as e:
+        fail('cannot read %s: %s' % (path, e))
+
+
+def own_rewind(path):
+    """Whether a file is a rewind file this tool wrote (its first line, then nothing but settings)."""
+    first, *rest = file_lines(path) or ['']
+    line = re.compile(r'(scenario|unaccept|flag:\d+:\d+|data:\w+:u\d+\|?)=\d+')
+    return first == REWIND_HEADER and all(map(line.fullmatch, rest))
 
 
 def own_grants(path):
     """Whether a file is a grant file this tool wrote (its first line, then nothing but grants), or empty. A state file
     has the same first line."""
-    try:
-        text = Path(path).read_text(encoding='utf-8', errors='replace')
-    except OSError as e:
-        fail('cannot read %s: %s' % (path, e))
-    first, *rest = text.splitlines() or [HEADER]
+    first, *rest = file_lines(path) or [HEADER]
     return first == HEADER and all(line.split(' ')[0] in grants.WORDS for line in rest)
 
 
 def main(argv=None):
     a = build_parser().parse_args(argv)
     if a.cmd == 'state':
-        out, grant_out, report = output_paths(a)
         if a.recipe:
             apply_recipe(a, load_recipe(a.recipe))
+        out, grant_out, first, report = output_paths(a)
     game = Game(Tables(a.game, a.bdat))
     if a.cmd == 'skells':
         for row in grants.Grants(game.t, {}).skell_table():
@@ -578,6 +743,40 @@ def main(argv=None):
         for k in sorted(CHAPTER_ROWS):
             print('chapter %-5s mission row %-5d end value %d' % (k, CHAPTER_ROWS[k], game.chapter_end[k]))
         return
+    if a.cmd == 'points':
+        if not a.game:
+            fail('points needs --game (it reads the game scripts)')
+        keys = sorted(CHAPTER_ROWS)
+        if a.chapter:
+            try:
+                keys = [k for k in keys if k == chapter_key(a.chapter)]
+            except ValueError:
+                keys = []
+            if not keys:
+                fail("no chapter '%s' (1-12, 13.1-13.3)" % a.chapter)
+        ms = missions.Missions(game, a.game)
+        for key in keys:
+            for p in points.Chapter(ms, key).points:
+                print('%-26s story %-6d step row %-5d %s' % (p['name'], p['story'], p['row'],
+                                                             (p['place'] or {}).get('map', '')))
+        return
+    if a.cmd == 'mission':
+        if not a.game:
+            fail('mission needs --game (it reads the game text)')
+        if hasattr(sys.stdout, 'reconfigure'):      # names a console's code page or a pipe's default can't hold
+            sys.stdout.reconfigure(**{'errors': 'replace'} if sys.stdout.isatty() else {'encoding': 'utf-8'})
+        ms, query = missions.Missions(game, a.game, a.lang), ' '.join(a.query)
+        if a.what == 'find':
+            if a.choices:
+                fail('--choices goes with mission show')
+            found = [c for c in ms.candidates(query, 12) if c[0] > missions.CLOSE]
+            if not found:
+                fail("no mission name is close to '%s'" % query)
+            for _, mid, name in found:
+                print('%-6d %-9s %s' % (mid, ms.category(mid), name))
+        else:
+            print(ms.describe(ms.resolve(query), missions.choice_letters(a.choices)))
+        return
     st = make_state(game, a)
     lines = st.lines()
     if len(lines) - 1 > DEV_STATE_MAX:
@@ -586,21 +785,29 @@ def main(argv=None):
         fail('%d grants, more than runtime/dev_grant.c takes (%d)' % (len(st.grants), DEV_GRANT_MAX))
     written = []
     try:
-        write_files(a, st, lines, out, grant_out, report, written)
+        write_files(a, st, lines, out, grant_out, first, report, written)
     except OSError as e:
         fail('cannot write: %s%s' % (e, ' (already written: %s)' % ', '.join(written) if written else ''))
-    print('savegen: after chapter %s, story %d, %d missions done, %d values, %d bypassed, %d notes%s' % (
-        a.after, st.story, len(st.done), len(st.flags), len({'%s: %s' % b for b in st.bypassed}), len(st.notes),
+    print('savegen: %s, story %d, %d missions done, %d values, %d bypassed, %d notes%s' % (
+        'mission %d at step row %d' % (st.mission['id'], st.mission['step_row']) if st.mission else
+        'at %s' % st.point['name'] if st.point else 'after chapter %s' % a.after, st.story, len(st.done), len(st.flags),
+        len({'%s: %s' % b for b in st.bypassed}), len(st.notes),
         '' if report else ' (--report lists them)'), file=sys.stderr)
     if written:
         print('savegen: wrote %s' % ', '.join(written), file=sys.stderr)
 
 
-def write_files(a, st, lines, out, grant_out, report, written):
+def write_files(a, st, lines, out, grant_out, first, report, written):
     """Write what was asked for, or print the state; each path goes into `written` once its file is there."""
     if st.grants and grant_out:
         write_out(grant_out, '\n'.join([HEADER, *st.grants]) + '\n')
         written.append(grant_out)
+    if st.rewind and first:
+        write_out(first, '\n'.join(st.rewind) + '\n')
+        written.append(first)
+    elif st.rewind:
+        print('savegen: a base save that has taken this chapter needs the rewind file, which --out writes too',
+              file=sys.stderr)
     if out:
         write_out(out, '\n'.join(lines) + '\n')
         written.append(out)
@@ -608,13 +815,15 @@ def write_files(a, st, lines, out, grant_out, report, written):
         print('\n'.join(lines))
         if st.grants and not grant_out:     # as comments: a printed state can be saved as one file
             print('\n'.join('# ' + g for g in ['grants (--grant-out writes them):', *st.grants]))
-    if grant_out and not st.grants and Path(grant_out).is_file():
-        Path(grant_out).unlink()      # an earlier run's: it must not be loaded with this state
-        print('savegen: removed %s, this state has no grants' % grant_out, file=sys.stderr)
+    for path, has, what in ((grant_out, st.grants, 'grants'), (first, st.rewind, 'rewind')):
+        if path and not has and Path(path).is_file():
+            Path(path).unlink()       # an earlier run's: it must not be loaded with this state
+            print('savegen: removed %s, this state has no %s' % (path, what), file=sys.stderr)
     bypassed = sorted({'%s: %s' % b for b in st.bypassed})
     if report:
         write_out(report, json.dumps({
-            'after': a.after, 'story': st.story, 'level': st.data.get(CHAR_NAME_BASE + CHAR_LEVEL, (0, None))[1],
+            'after': a.after, 'point': st.point, 'mission': st.mission, 'story': st.story,
+            'level': st.data.get(CHAR_NAME_BASE + CHAR_LEVEL, (0, None))[1],
             'fields': {k: getattr(a, k) for k in fields.KEYS if getattr(a, k) not in (None, '')},
             'data': {'%x' % off: [ty, v] for off, (ty, v) in sorted(st.data.items())}, 'grants': st.grants,
             'expect': st.expect, 'missions_done': {str(k): v for k, v in sorted(st.done.items())},
