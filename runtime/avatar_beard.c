@@ -40,7 +40,6 @@
 #define UI_FOCUS 0x758        // u32: 1 while the grid has the focus
 #define UI_CATS 0x2918        // u64: the category list widget (36-byte items from +0x498 to +0x4a0, the kind at +0xa)
 #define UI_RECORD 0xac        // the avatar record the creator edits
-#define UI_CHAR 0x69b30       // u64: the creator's character holder; its model controller is [[holder+0x28]+0x7e8]
 #define GRID_CURSOR 0xc       // u32 of the grid widget (creator_ui.h CREATOR_UI_GRID)
 #define GRID_ITEMS 0x850      // u64 begin and end of the grid's 12-byte items
 #define CTL_DIRTY 0x2c0       // u32 of the model controller: bit 2 runs its facial-hair loop again
@@ -435,11 +434,6 @@ static __thread uint64_t cur_ctl;        // the controller whose facial-hair loo
 
 static uint32_t face_of(uint64_t ui) { return LD32(ui + CREATOR_UI_FACE); }
 static uint32_t eff(int i) { return hov[i] >= 0 ? (uint32_t)hov[i] : st[i]; }   // what the avatar draws: the cursor's, else the pick
-static uint64_t creator_ctl(uint64_t ui) {
-    uint64_t holder = LD64(ui + UI_CHAR);
-    uint64_t w = holder ? LD64(holder + 0x28) : 0;
-    return w ? LD64(w + 0x7e8) : 0;
-}
 
 // The style a face's head draws as its own (the donor lists of tools/beard_mod.py: the mustaches of faces 3 to 6 are
 // styles 1 to 4, the beards of faces 1 to 6 are styles 1 to 6). A face with none of its own (face 0) gets style 1.
@@ -776,7 +770,7 @@ void avatar_beard_tick(uint64_t ui) {
         hov[0] = hov[1] = -1;
         return;
     }
-    styled_ctl = creator_ctl(ui);
+    styled_ctl = creator_ui_ctl(ui);
     // The game builds the grids' check mark and cursor from these words, and its record loader sets them to 0 or 1 on
     // every apply (and a preview leaves them so): they always carry the picked item.
     if (LD32(ui + UI_MUSTACHE) != st[0]) ST32(ui + UI_MUSTACHE, st[0]);

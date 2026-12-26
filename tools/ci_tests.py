@@ -101,6 +101,7 @@ TESTS = [
     (['tests/fcmp_cond_check.py'], BOTH, [], 'the direct FCMP conditions of recomp/flags.py against the packed flags'),
     (['tests/vlocals_test.py'], BOTH, [], "recomp/vlocals.py's rewrite on made-up functions"),
     (['tests/avatar_hair_check.py'], BOTH, [], "the creator's hairstyle hooks and the other gender's fit on a made-up UI object"),
+    (['tests/creator_fit_check.py'], BOTH, [], "the player's own hairstyle values and their file"),
     (['tests/avatar_beard_check.py'], BOTH, [], "the creator's Mustache and Beard styles on a made-up UI object, head and picks file"),
     (['tests/player_model_check.py'], BOTH, [], "which field models are the player's, on a made-up region of holder records"),
     (['tests/diff/atomic.py'], BOTH, [], 'exclusive load/store and atomics against Unicorn'),

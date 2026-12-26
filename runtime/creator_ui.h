@@ -14,6 +14,7 @@
 #define CREATOR_UI_TAB 0x5fc    // u16: the tab on show (5 the Hair tab; 1 and 2 the gender and base selection)
 #define CREATOR_UI_CATS 0x2918  // u64: the hair tab's category list widget
 #define CREATOR_TAB_HAIR 5
+#define CREATOR_UI_CHAR 0x69b30 // u64: the creator's character holder; its model controller is [[holder+0x28]+0x7e8]
 #define CREATOR_UI_STATE 0x68   // u32: CREATOR_UI_QUESTION while the "Discard current edits" question is on screen, else 0
 #define CREATOR_UI_QUESTION 41
 // The update runs every frame; this many frame_step_ticks() without it (or the record loader) mean the creator is gone.
@@ -29,3 +30,6 @@ void creator_ui_seen(uint64_t ui);
 // "Discard current edits" question is on screen), else 0. The first call that finds the creator gone forgets the object:
 // it stays 0 until creator_ui_seen() notes one again.
 uint64_t creator_ui(void);
+// The model controller of the creator's avatar (0: none yet), a new one after every change that builds the avatar again. ui:
+// the object creator_ui() or a hook of the creator gave; the creator's own thread.
+uint64_t creator_ui_ctl(uint64_t ui);

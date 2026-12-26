@@ -32,8 +32,8 @@ def main():
         env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
     rt = ROOT / 'runtime'
     flags = [compiler(), '-std=gnu11', '-O1', '-Wall', '-Wextra', '-Werror', '-I', str(rt)]
-    check = [str(ROOT / 'tests' / 'avatar_beard_check.c'), str(rt / 'creator_ui.c'), str(rt / 'test_avatar.c'),
-             str(rt / 'avatar_beard_icons.c'), str(rt / 'sha256.c')]
+    check = [str(ROOT / 'tests' / 'avatar_beard_check.c'), str(rt / 'creator_ui.c'), str(rt / 'creator_fit.c'),
+             str(rt / 'test_avatar.c'), str(rt / 'avatar_beard_icons.c'), str(rt / 'sha256.c')]
     subprocess.check_call(flags + check + [str(rt / 'avatar_beard.c'), '-o', str(exe)], env=env)
     ioerr_obj = work / 'avatar_beard_ioerr.o'
     ioerr_exe = exe.with_name(exe.stem + '_ioerr' + exe.suffix)

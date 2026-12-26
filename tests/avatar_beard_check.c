@@ -14,7 +14,7 @@
 //     styles   the manifest's styles line against each line's: the same, another (kept, nothing worn), none, and a
 //              version 1 file
 //     write    the picks file is written a second after the last change, when the creator closes, and at the exit
-//     plan     the test hooks' plan lines "face" and "facialhair" (runtime/test_avatar.c)
+//     plan     the test hooks' plan lines "face", "facialhair", "hair" and "modify" (runtime/test_avatar.c)
 //     pictures the style pictures (runtime/avatar_beard_icons.c, with stand-ins for the game's archive and the sheet
 //              code, which tests/collect_sheets_check.c covers): when the grown sheets are served, each item's id and
 //              the cell of each id
@@ -34,7 +34,9 @@
 
 #include "avatar_beard.h"
 #include "avatar_beard_icons.h"
+#include "avatar_hair.h"
 #include "collect_sheets.h"
+#include "creator_fit.h"
 #include "creator_ui.h"
 #include "flag_store.h"
 #include "host.h"
@@ -157,6 +159,17 @@ int player_model_is_players(uint64_t c) {
 // runtime/avatar_hair.c learns the player's models from the facial-hair loop (tests/avatar_hair_check.c covers it)
 static uint64_t hair_field_ctl;
 void avatar_hair_field_ctl(uint64_t ctl) { hair_field_ctl = ctl; }
+static uint32_t worn_face, worn_res;   // the avatar's face and hairstyle; no hairstyle: 0
+int avatar_hair_worn(uint32_t *face, uint32_t *res) {
+    *face = worn_face, *res = worn_res;
+    return worn_res != 0;
+}
+static uint64_t cursor_ui;
+static uint32_t cursor_res;   // what the plan line "hair" asked the grid for; the grid holds hairstyle 232 only
+int avatar_hair_test_cursor(uint64_t ui, uint32_t res) {
+    cursor_ui = ui, cursor_res = res;
+    return res == 232;
+}
 PlayerModelCounts player_model_counts(void) {
     PlayerModelCounts c;
     memset(&c, 0, sizeof c);
@@ -169,11 +182,13 @@ int mem_alias_read(uint64_t a, void *out, size_t n) {
     return 1;
 }
 
-// runtime/test_avatar.c's two plan lines, as runtime/test_hooks.c would keep them; the build of the game has the hooks
-static TestPlanOp face_line, facialhair_line;
+// runtime/test_avatar.c's plan lines, as runtime/test_hooks.c would keep them; the build of the game has the hooks
+static TestPlanOp face_line, facialhair_line, hair_line, modify_line;
 void test_plan_op(const char *name, TestPlanOp run) {
     if (!strcmp(name, "face")) face_line = run;
     if (!strcmp(name, "facialhair")) facialhair_line = run;
+    if (!strcmp(name, "hair")) hair_line = run;
+    if (!strcmp(name, "modify")) modify_line = run;
 }
 int dev_warp_available(void) { return 1; }
 static int in_field;   // dev_warp_player_pos: the player stands in the field
@@ -184,11 +199,12 @@ int dev_warp_player_pos(float p[3]) {
 int avatar_beard_hooks_built(void) { return 1; }
 // The game's function "face" calls on the game thread: kept here, and it clobbers registers as a real one may.
 static int applies;
-static uint64_t apply_fn, apply_slot;
+static uint64_t apply_fn, apply_slot, apply_args[2];
 uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
     va_list ap;
     va_start(ap, n);
-    apply_slot = n == 1 ? va_arg(ap, uint64_t) : ~0ull;
+    for (int i = 0; i < n && i < 2; i++) apply_args[i] = va_arg(ap, uint64_t);
+    apply_slot = n == 1 ? apply_args[0] : ~0ull;
     va_end(ap);
     apply_fn = fn, applies++;
     c->x[0] = c->x[8] = c->x[30] = 0xdead;
@@ -963,6 +979,47 @@ static void face(const char *args) {
     CHECK(applies == before + 1, "face %s: the game was asked twice", args);
     CHECK(plan(face_line, args) == 0 && strstr(logbuf, "took the record"), "face %s never finished: %s", args, logbuf);
 }
+// The "hair" line picks through the game's own handler on the game's thread; "modify hair" sets the values of the face and
+// hairstyle the avatar has.
+static void check_plan_hair(void) {
+    Cpu c;
+    memset(&c, 0, sizeof c);
+    c.x[0] = 1, c.x[8] = 2, c.x[30] = 3, c.v[0] = 4;
+    int before = applies;
+    ticks += 1000;
+    CHECK(plan(hair_line, "232") == 0 && strstr(logbuf, "creator is not open"), "hair with no creator: %s", logbuf);
+    creator_ui_seen(addr(ui));
+    CHECK(plan(hair_line, "232") == -1 && plan(hair_line, "232") == -1 && applies == before, "hair 232 did not wait for the game");
+    test_avatar_frame(&c);
+    CHECK(applies == before + 1 && apply_fn == MAIN_BASE + 0x778b90 && apply_args[0] == addr(ui) && apply_args[1] == 6, "hair 232: %d calls, %#llx",
+          applies - before, (unsigned long long)apply_fn);
+    CHECK(cursor_ui == addr(ui) && cursor_res == 232, "hair 232: the grid was asked for %u", cursor_res);
+    CHECK(c.x[0] == 1 && c.x[8] == 2 && c.x[30] == 3 && c.v[0] == 4, "hair 232: the frame's registers changed");
+    CHECK(plan(hair_line, "232") == 0 && strstr(logbuf, "picked"), "hair 232 never finished: %s", logbuf);
+    CHECK(plan(hair_line, "100") == -1, "hair 100 did not wait for the game");
+    test_avatar_frame(&c);
+    CHECK(applies == before + 1 && plan(hair_line, "100") == 0 && strstr(logbuf, "NOT set"), "a hairstyle the grid does not hold: %s", logbuf);
+    // the creator closes while the line waits
+    CHECK(plan(hair_line, "232") == -1, "hair 232 again did not wait");
+    ticks += 1000;
+    test_avatar_frame(&c);
+    CHECK(applies == before + 1 && plan(hair_line, "232") == 0 && strstr(logbuf, "NOT set"), "hair with the creator closed meanwhile: %s", logbuf);
+    CHECK(plan(hair_line, "x") == 0 && plan(hair_line, "1 2") == 0 && applies == before + 1, "a bad hair line was taken");
+
+    CreatorFit v;
+    CHECK(plan(modify_line, "hair 120 0 10 -5 3") == 0 && strstr(logbuf, "NOT set") && !creator_fit_changes(), "modify with no avatar: %s", logbuf);
+    worn_face = 9, worn_res = 80;
+    CHECK(plan(modify_line, "hair 120 0 10 -5 3") == 0 && creator_fit_get(9, 80, &v) && v.size == 120 && v.x == 0 && v.y == 10 && v.z == -5 && v.tilt == 3,
+          "modify hair: %s", logbuf);
+    static const char *const bad[] = {"", "hair", "hair 120", "hair 120 0 10 -5", "hair 120 0 10 -5 3 1", "hair 160 0 0 0 0", "hair 100 0 101 0 0", "beard 100 1 0 0 0", "hair a 0 0 0 0"};
+    uint32_t was = creator_fit_changes();
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        plan(modify_line, bad[i]);
+        CHECK(creator_fit_changes() == was && (strstr(logbuf, "not hair") || strstr(logbuf, "NOT set")), "modify \"%s\" was taken: %s", bad[i], logbuf);
+    }
+    plan(modify_line, "hair 100 0 0 0 0");
+    CHECK(!creator_fit_get(9, 80, &v), "modify hair 100 0 0 0 0 left the values");
+}
 static void check_plan(void) {
     put32(players + 0x2bc, 0xc);
     put32(party + 0x2bc, 0xc);
@@ -975,8 +1032,8 @@ static void check_plan(void) {
     ticks = 5000;
     g_test_hooks = 1;
     test_avatar_init();
-    CHECK(face_line && facialhair_line, "the plan lines were not added");
-    if (!face_line || !facialhair_line) return;
+    CHECK(face_line && facialhair_line && hair_line && modify_line, "the plan lines were not added");
+    if (!face_line || !facialhair_line || !hair_line || !modify_line) return;
 
     // face: with no player in the field nothing is written or asked (at the title the record holds a placeholder and there
     // is no party member); in the field, the row of the record's own gender
@@ -1044,6 +1101,7 @@ static void check_plan(void) {
     CHECK(strstr(logbuf, "NOT set"), "no mod: %s", logbuf);
     set_comp(players, C_UA, 1.0f);
     CHECK(comp(C_UA) == UNSET, "no mod: the game's own were set");
+    check_plan_hair();
 }
 
 // ---- the style pictures
