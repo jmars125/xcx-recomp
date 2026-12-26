@@ -156,6 +156,8 @@ TESTS = [
     (['tests/sim_online_saves_test.py', '-v'], BOTH, [], 'simulated online writes its own files only, none in saves'),
     (['tests/vk_commit_probe_test.py', '-v'], BOTH, [r'^Vulkan headers unavailable$'],
      'Host commit readings around a Vulkan allocation'),
+    (['tests/render_list_frees_test.py', '-v'], BOTH, [],
+     "frees from another thread stay out of the render job's open command list"),
     (['tests/headroom_reserve_test.py', '-v'], BOTH, [], 'System memory reserve for spare Vulkan blocks'),
     (['tests/mem_readable_test.py', '-v'], BOTH, [], "plat_mem_readable on the real platform file: owned memory, the null "
      "page, ranges that wrap past the top"),

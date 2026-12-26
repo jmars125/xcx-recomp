@@ -102,6 +102,17 @@ Every guest thread is a host thread. XCX assumes Horizon's scheduler: three appl
   that meet a running job; `XCX_RENDER_LIST_DELAY_MS=<ms>` (at most 1500) makes the first five list closes on another
   thread than the render thread, once it has flipped, wait that long first. With either key the log names lists that
   close in another slot than they opened in; together they bring the crash out in some boots.
+  The same module keeps a second thread out of an open list. The recorders write at the slot's write pointer without a
+  lock when the caller is not the graphics thread and a list is open; they don't check that the caller is the job. One
+  of them, the free of a graphics resource (`main+0x2a1520`), is also called by the game's main thread for the buffers
+  of a character's model that it drops (`main+0x284e40`). The game's online controller drops the models of other
+  players' characters in the middle of play, so in an online or co-op session a free can land in the list the job is
+  recording: the replay then never ends (a record of size 0) or crashes in `main+0x2a2c60`, or the job crashes while it
+  records (`main+0x2a2670` clears a pointer in the list, takes it back and calls through it unless it is null). An
+  entry hook queues such a free while a list is open, and the job records it at the end of that list. With no list open
+  the free is made at once, as the game does itself. The cost is a short lock at each list open and close, at most ten
+  a frame. Only this recorder is covered. By the code, the drop of a model can also reach `main+0x2a1ab0`, which no run
+  has seen.
   The same module guards the map objects' frame step (`main+0x28ac40`, run every frame through a frame listener). It
   reads the map object manager that the render thread makes in the graphics setup queued for it at start, without the
   null check that the game's direct readers of that manager's pointer make. When the render thread is slow to start (a
