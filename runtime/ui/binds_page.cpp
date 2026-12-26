@@ -19,10 +19,10 @@ extern "C" {
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 }
 
-static_assert(UI_BIND_RSTICK_DOWN - UI_BIND_A == ACTION_COUNT - 1, "UI_BIND_* follow the actions");
+static_assert(UI_BIND_SCREENSHOT - UI_BIND_A == ACTION_COUNT - 1, "UI_BIND_* follow the actions");
 static_assert(UI_BIND_DESC_MINUS - UI_BIND_DESC_A == B_MINUS, "UI_BIND_DESC_* follow the actions");
 static_assert(UI_KEY_PAGEDOWN - UI_KEY_SPACE == KEY_PAGEDOWN - KEY_SPACE, "UI_KEY_* follow the key ids");
-static_assert(UI_PAD_ZR - UI_PAD_SOUTH == PAD_ZR - PAD_SOUTH, "UI_PAD_* follow the pad ids");
+static_assert(UI_PAD_TOUCHPAD - UI_PAD_SOUTH == PAD_COUNT - 1 - PAD_SOUTH, "UI_PAD_* follow the pad ids");
 
 enum { CAPTURE_SECONDS = 5 };
 // The capture window stays this long after the press: the press and its click reach ImGui a frame or two later and must
@@ -47,6 +47,7 @@ static uint64_t g_note_until;
 static const char *action_label(int a) { return menu_text((UiTextId)(UI_BIND_A + a)); }
 
 static UiTextId action_desc(int a) {
+    if (a == B_SCREENSHOT) return UI_BIND_DESC_SCREENSHOT;
     if (a <= B_MINUS) return (UiTextId)(UI_BIND_DESC_A + a);
     if (a <= B_DOWN) return UI_BIND_DESC_DPAD;
     return a <= B_SL_DOWN ? UI_BIND_DESC_MOVE : UI_BIND_DESC_CAMERA;
@@ -154,7 +155,14 @@ static void change(int action, int cell, int id) {
         if (lost >= 0) set_note(action, false, UI_BINDS_TAKEN, key_label(id, buf, sizeof buf), action_label(lost));
     } else {
         int other = input_map_set_pad(&m, action, shown_layout(), id);
-        if (other >= 0) set_note(action, true, UI_BINDS_SWAPPED, action_label(action), action_label(other));
+        if (other == INPUT_PAD_NEEDED) {
+            set_note(action, true, UI_BINDS_NEEDED, pad_label(id), "");
+            return;
+        }
+        uint8_t p[INPUT_PAD_BINDING_MAX];
+        if (other >= 0 && !input_map_pads_of(&m, other, shown_layout(), p, INPUT_PAD_BINDING_MAX))   // nothing to give it
+            set_note(action, true, UI_BINDS_TAKEN, pad_label(id), action_label(other));
+        else if (other >= 0) set_note(action, true, UI_BINDS_SWAPPED, action_label(action), action_label(other));
     }
     write_lines(&m);
 }
@@ -173,7 +181,7 @@ static void reset_binds(bool pad) {
 static void row_action(int a, const InputMap &m, int layout, bool pad) {
     uint8_t k[INPUT_BINDING_MAX], p[INPUT_PAD_BINDING_MAX];
     int nk = input_map_keys_of(&m, a, k, INPUT_BINDING_MAX);
-    int np = a < B_SL_LEFT ? input_map_pads_of(&m, a, layout, p, INPUT_PAD_BINDING_MAX) : 0;
+    int np = input_action_takes_pad(a) ? input_map_pads_of(&m, a, layout, p, INPUT_PAD_BINDING_MAX) : 0;
     char b0[48], b1[48];
     const char *cells[3] = {nk > 0 ? key_label(k[0], b0, sizeof b0) : "", nk > 1 ? key_label(k[1], b1, sizeof b1) : "",
                             np ? pad_label(p[0]) : ""};
@@ -282,6 +290,8 @@ void binds_rows(float scale, bool pad) {
         opt_group(UI_BINDS_GROUP_CAMERA);
         for (int a : kCamera) row_action(a, m, layout, pad);
     }
+    opt_group(UI_BINDS_GROUP_OTHER);
+    row_action(B_SCREENSHOT, m, layout, pad);
     ImGui::Dummy(ImVec2(0, roundf(6 * scale)));
     reset_row(pad);
 }

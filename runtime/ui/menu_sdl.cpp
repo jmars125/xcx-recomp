@@ -74,6 +74,10 @@ extern "C" void menu_sdl_event(const SDL_Event *e) {
             menu_toggle();
             return;
         }
+        // the Screenshot binding; Ctrl+F12 is the frame dump's (vk_dump.c)
+        if (!e->key.repeat && !menu_keys_off() && !(e->key.scancode == SDL_SCANCODE_F12 && (e->key.mod & SDL_KMOD_CTRL)) &&
+            input_shot_key(input_key_of_scancode(e->key.scancode)))
+            menu_hotkey(MENU_KEY_SHOT);
         if (!menu_keys_off() &&
             (e->key.scancode == SDL_SCANCODE_F10 || (e->key.scancode == SDL_SCANCODE_F2 && input_key_free(KEY_F2)))) {
             if (!e->key.repeat) menu_perf_cycle();

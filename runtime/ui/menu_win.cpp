@@ -53,6 +53,11 @@ extern "C" int menu_window_msg(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT *res)
             *res = 0;
             return 1;
         }
+        // the Screenshot binding; Ctrl+F12 is the frame dump's (vk_dump.c)
+        if (!(l & (1 << 30)) && !menu_keys_off()) {
+            const int key = input_key_of_msg(w, l);
+            if (input_shot_key(key) && !(key == KEY_F12 && GetKeyState(VK_CONTROL) < 0)) menu_hotkey(MENU_KEY_SHOT);
+        }
         // F10, and F2 while no button is bound to it; F10 also kept from opening the window menu
         if (!menu_keys_off() && (w == VK_F10 || (w == VK_F2 && input_key_free(KEY_F2)))) {
             if (!(l & (1 << 30))) menu_perf_cycle();

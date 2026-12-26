@@ -139,34 +139,36 @@ typedef enum {
 
     // Controls tab: the remapping rows (ui/binds_page.cpp)
     UI_BINDS_HELP, UI_BINDS_COL_KEY1, UI_BINDS_COL_KEY2, UI_BINDS_COL_PAD,
-    UI_BINDS_GROUP_BUTTONS, UI_BINDS_GROUP_MOVE, UI_BINDS_GROUP_CAMERA,
+    UI_BINDS_GROUP_BUTTONS, UI_BINDS_GROUP_MOVE, UI_BINDS_GROUP_CAMERA, UI_BINDS_GROUP_OTHER,
     UI_BINDS_PRESS_KEY,       // "Press a key or mouse button for %s"
     UI_BINDS_PRESS_PAD,       // "Press a controller button for %s"
     UI_BINDS_CANCEL_HINT,     // "Esc cancels, or wait %d s"
     UI_BINDS_TAKEN,           // "%s was taken from %s": the key, the action that lost it
+    UI_BINDS_NEEDED,          // "This menu needs %s, ...": the controller button that stays where it is
     UI_BINDS_SWAPPED,         // "%s swapped with %s": the two actions
     UI_BINDS_RESET_KEYS, UI_BINDS_RESET_KEYS_DESC, UI_BINDS_RESET_PAD, UI_BINDS_RESET_PAD_DESC,
     UI_BINDS_RESET_SURE, UI_BINDS_NO_PAD,
     UI_BINDS_GROUP_PAD, UI_BINDS_HELP_PAD,   // %s: the controller button that clears a cell
-    // the actions, in action order (input_map.h B_A .. B_SR_DOWN)
+    // the actions, in action order (input_map.h B_A .. B_SCREENSHOT)
     UI_BIND_A, UI_BIND_B, UI_BIND_X, UI_BIND_Y, UI_BIND_LCLICK, UI_BIND_RCLICK, UI_BIND_L, UI_BIND_R, UI_BIND_ZL,
     UI_BIND_ZR, UI_BIND_PLUS, UI_BIND_MINUS, UI_BIND_LEFT, UI_BIND_UP, UI_BIND_RIGHT, UI_BIND_DOWN,
     UI_BIND_LSTICK_LEFT, UI_BIND_LSTICK_UP, UI_BIND_LSTICK_RIGHT, UI_BIND_LSTICK_DOWN,
     UI_BIND_RSTICK_LEFT, UI_BIND_RSTICK_UP, UI_BIND_RSTICK_RIGHT, UI_BIND_RSTICK_DOWN,
+    UI_BIND_SCREENSHOT,
     // what an action does in the world, in action order up to Minus
     UI_BIND_DESC_A, UI_BIND_DESC_B, UI_BIND_DESC_X, UI_BIND_DESC_Y, UI_BIND_DESC_LCLICK, UI_BIND_DESC_RCLICK,
     UI_BIND_DESC_L, UI_BIND_DESC_R, UI_BIND_DESC_ZL, UI_BIND_DESC_ZR, UI_BIND_DESC_PLUS, UI_BIND_DESC_MINUS,
-    UI_BIND_DESC_DPAD, UI_BIND_DESC_MOVE, UI_BIND_DESC_CAMERA,
+    UI_BIND_DESC_DPAD, UI_BIND_DESC_MOVE, UI_BIND_DESC_CAMERA, UI_BIND_DESC_SCREENSHOT,
     // key names, in key id order KEY_SPACE .. KEY_PAGEDOWN (letters, digits, F keys and punctuation show as themselves)
     UI_KEY_SPACE, UI_KEY_TAB, UI_KEY_LSHIFT, UI_KEY_LCTRL, UI_KEY_UP, UI_KEY_DOWN, UI_KEY_LEFT, UI_KEY_RIGHT,
     UI_KEY_MOUSE_L, UI_KEY_MOUSE_R, UI_KEY_MOUSE_M, UI_KEY_MOUSE_X1, UI_KEY_MOUSE_X2,
     UI_KEY_ENTER, UI_KEY_BACKSPACE, UI_KEY_RSHIFT, UI_KEY_RCTRL, UI_KEY_LALT, UI_KEY_CAPSLOCK, UI_KEY_INSERT,
     UI_KEY_DELETE, UI_KEY_HOME, UI_KEY_END, UI_KEY_PAGEUP, UI_KEY_PAGEDOWN,
     UI_KEY_NUM_FMT,           // "Num %s": a numpad key
-    // gamepad buttons, in pad id order PAD_SOUTH .. PAD_ZR, then the PlayStation face labels
+    // gamepad buttons, in pad id order PAD_SOUTH .. PAD_TOUCHPAD, then the PlayStation face labels
     UI_PAD_SOUTH, UI_PAD_EAST, UI_PAD_WEST, UI_PAD_NORTH, UI_PAD_LSTICK, UI_PAD_RSTICK, UI_PAD_L, UI_PAD_R,
     UI_PAD_START, UI_PAD_BACK, UI_PAD_DPAD_LEFT, UI_PAD_DPAD_UP, UI_PAD_DPAD_RIGHT, UI_PAD_DPAD_DOWN, UI_PAD_ZL,
-    UI_PAD_ZR,
+    UI_PAD_ZR, UI_PAD_SHARE, UI_PAD_PADDLE_R1, UI_PAD_PADDLE_L1, UI_PAD_PADDLE_R2, UI_PAD_PADDLE_L2, UI_PAD_TOUCHPAD,
     UI_PAD_CROSS, UI_PAD_CIRCLE, UI_PAD_SQUARE, UI_PAD_TRIANGLE,
 
     // Game tab, Language group: its heading, then the menu's own language (the game and voice language ids are above)
@@ -237,6 +239,7 @@ typedef enum {
     UI_MENU_BUG_REPORT_BUSY,  // beside the button while the zip is written
     UI_MENU_BUG_REPORT_DONE,  // "Saved to %s": the zip's path, under the button after it was written
     UI_MENU_BUG_REPORT_SAVE, UI_MENU_BUG_REPORT_SAVE_DESC,   // the opt-in row: the save goes into the zip too
+    UI_MENU_SHOT_SAVED, UI_MENU_SHOT_FAILED,   // the F12 note: "%s" the file's name
     UI_MENU_RESET, UI_MENU_RESET_DESC, UI_MENU_RESET_CONFIRM, UI_MENU_RESET_YES, UI_MENU_RESET_NO,
 
     // Performance overlay

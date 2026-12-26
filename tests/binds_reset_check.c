@@ -7,7 +7,8 @@
 #include "input.h"
 #include "input_map.h"
 
-const char *cfg_get(const char *key) { (void)key; return NULL; }
+static const char *set_key, *set_value;   // the one setting that is set
+const char *cfg_get(const char *key) { return set_key && !strcmp(key, set_key) ? set_value : NULL; }
 void rt_log(const char *fmt, ...) { (void)fmt; }
 
 static int fails;
@@ -19,7 +20,72 @@ static void line_is(const InputMap *m, int action, const char *want, const char 
     printf("%s: the line is '%s', expected '%s'\n", what, got, want);
 }
 
+static void ok(int cond, const char *what) {
+    if (cond) return;
+    fails++;
+    printf("failed: %s\n", what);
+}
+
+// The screenshot: a key and a gamepad button like any other, which the game never sees.
+static void screenshot(void) {
+    uint8_t k[8], p[8], keys[KEY_COUNT] = {0}, pads[PAD_COUNT] = {0};
+    input_map_reset();
+    InputMap m = input_map;
+    line_is(&m, B_SCREENSHOT, "", "screenshot at its default");
+    ok(input_map_keys_of(&m, B_SCREENSHOT, k, 8) == 1 && k[0] == KEY_F12, "F12 is the screenshot's key");
+    ok(!input_map_pads_of(&m, B_SCREENSHOT, PAD_LAYOUT_XBOX, p, 8), "no gamepad button is");
+
+    ok(input_map_set_pad(&m, B_SCREENSHOT, PAD_LAYOUT_XBOX, PAD_SHARE) == -1, "Share is taken from no one");
+    line_is(&m, B_SCREENSHOT, "key:default, pad:default, pad:share", "screenshot on Share");
+    line_is(&m, B_A, "", "the face buttons keep following the layout");
+    InputMap back = m;
+    input_map_set_pad(&back, B_SCREENSHOT, PAD_LAYOUT_XBOX, PAD_NONE);
+    line_is(&back, B_SCREENSHOT, "", "screenshot's button cleared");
+    input_map_reset_pads(&m);
+    line_is(&m, B_SCREENSHOT, "", "pads reset, screenshot");
+
+    ok(input_map_set_pad(&m, B_SCREENSHOT, PAD_LAYOUT_XBOX, PAD_LSTICK) == B_STICK_L, "the left stick's click is taken");
+    ok(!input_map_pads_of(&m, B_STICK_L, PAD_LAYOUT_XBOX, p, 8) && !input_map_pads_of(&m, B_STICK_L, PAD_LAYOUT_NINTENDO, p, 8),
+       "and its action has none left, in either layout");
+    line_is(&m, B_A, "", "the face buttons still follow the layout");
+    ok(input_map_set_pad(&m, B_SCREENSHOT, PAD_LAYOUT_XBOX, PAD_SOUTH) == B_A, "a face button is taken");
+    ok(input_map_pads_of(&m, B_A, PAD_LAYOUT_NINTENDO, p, 8) == 1 && p[0] == PAD_LSTICK, "A gets the old one, in both layouts");
+
+    static const int needed[] = {PAD_SOUTH, PAD_EAST, PAD_START, PAD_BACK};   // A, B, Plus and Minus
+    for (int i = 0; i < 4; i++) {
+        InputMap n = input_map, was = n;
+        ok(input_map_set_pad(&n, B_SCREENSHOT, PAD_LAYOUT_XBOX, needed[i]) == INPUT_PAD_NEEDED && !memcmp(&n, &was, sizeof n),
+           "a button our menu needs is not taken when there is none to give back");
+    }
+
+    m = input_map;
+    input_map_set_pad(&m, B_X, PAD_LAYOUT_XBOX, PAD_NONE);
+    ok(input_map_set_pad(&m, B_X, PAD_LAYOUT_XBOX, PAD_SOUTH) == B_A, "a game button without one still takes any");
+    input_map_bind("A", "pad:default, pad:south");
+    m = input_map;
+    ok(input_map_set_pad(&m, B_SCREENSHOT, PAD_LAYOUT_XBOX, PAD_SOUTH) == INPUT_PAD_NEEDED, "one button named twice is one");
+    input_map_reset();
+    input_map_bind("SCREENSHOT", "pad:south");
+    m = input_map;
+    ok(input_map_set_pad(&m, B_SCREENSHOT, PAD_LAYOUT_XBOX, PAD_SOUTH) == INPUT_PAD_NEEDED, "nor when a line gave it to both");
+    input_map_reset();
+
+    ok(input_map_bind("SCREENSHOT", "key:p, pad:share"), "a screenshot line");
+    keys[KEY_P] = pads[PAD_SHARE] = 1;
+    ok(!input_map_buttons(keys) && !input_map_pad_buttons(pads, PAD_LAYOUT_XBOX), "the game sees neither press");
+
+    set_key = "XCX_BIND_A", set_value = "key:f12, pad:default";
+    input_map_configure();
+    ok(!input_map_keys_of(&input_map, B_SCREENSHOT, k, 8), "a button bound to F12 keeps it from the screenshot");
+    set_key = "XCX_BIND_SCREENSHOT", set_value = "key:e";
+    input_map_configure();
+    ok(input_map_keys_of(&input_map, B_SCREENSHOT, k, 8) == 1 && k[0] == KEY_E, "its own line stands");
+    set_key = NULL;
+    input_map_configure();
+}
+
 int main(void) {
+    screenshot();
     input_map_reset();
     InputMap m = input_map;
     line_is(&m, B_Y, "", "untouched");

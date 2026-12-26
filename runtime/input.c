@@ -47,7 +47,7 @@ static SDL_JoystickID sensor_pad;    // the gamepad whose sensors the motion thr
 static int sensor_ok;                // ... and it has both sensors, enabled
 static int motion_thread;            // 0 not started, 1 running, -1 off (XCX_MOTION=0, no SDL)
 
-// SDL buttons of the gamepad inputs (input_map.h PAD_*), by position; PAD_ZL and PAD_ZR are the triggers (axes).
+// SDL buttons of the gamepad inputs (input_map.h PAD_*), by position; PAD_ZL and PAD_ZR are the triggers (axes) and have none.
 static const SDL_GamepadButton pad_sdl[PAD_COUNT] = {
     [PAD_SOUTH] = SDL_GAMEPAD_BUTTON_SOUTH, [PAD_EAST] = SDL_GAMEPAD_BUTTON_EAST, [PAD_WEST] = SDL_GAMEPAD_BUTTON_WEST,
     [PAD_NORTH] = SDL_GAMEPAD_BUTTON_NORTH, [PAD_LSTICK] = SDL_GAMEPAD_BUTTON_LEFT_STICK,
@@ -55,6 +55,9 @@ static const SDL_GamepadButton pad_sdl[PAD_COUNT] = {
     [PAD_R] = SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, [PAD_START] = SDL_GAMEPAD_BUTTON_START, [PAD_BACK] = SDL_GAMEPAD_BUTTON_BACK,
     [PAD_DPAD_LEFT] = SDL_GAMEPAD_BUTTON_DPAD_LEFT, [PAD_DPAD_UP] = SDL_GAMEPAD_BUTTON_DPAD_UP,
     [PAD_DPAD_RIGHT] = SDL_GAMEPAD_BUTTON_DPAD_RIGHT, [PAD_DPAD_DOWN] = SDL_GAMEPAD_BUTTON_DPAD_DOWN,
+    [PAD_SHARE] = SDL_GAMEPAD_BUTTON_MISC1, [PAD_PADDLE_R1] = SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1,
+    [PAD_PADDLE_L1] = SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, [PAD_PADDLE_R2] = SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2,
+    [PAD_PADDLE_L2] = SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, [PAD_TOUCHPAD] = SDL_GAMEPAD_BUTTON_TOUCHPAD,
 };
 
 // XCX_INPUT_SCRIPT=<file>: lines "<frame> <button> [hold]" or "<frame> LSTICK|RSTICK <x> <y> [hold]", ORed into the real input.
@@ -679,7 +682,8 @@ static int pad_physical(uint8_t pd[PAD_COUNT]) {
     if (TEST_HOOKS_ON()) fake_apply();   // XCX_FAKE_PAD
     SDL_UpdateGamepads();
     if (!pad || !SDL_GamepadConnected(pad)) return 0;
-    for (int p = PAD_SOUTH; p < PAD_ZL; p++) pd[p] = SDL_GetGamepadButton(pad, pad_sdl[p]);
+    for (int p = PAD_SOUTH; p < PAD_COUNT; p++)
+        if (p != PAD_ZL && p != PAD_ZR) pd[p] = SDL_GetGamepadButton(pad, pad_sdl[p]);
     pd[PAD_ZL] = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > TRIGGER_ON;
     pd[PAD_ZR] = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > TRIGGER_ON;
     return 1;
@@ -693,7 +697,8 @@ static int pad_read(uint64_t *b, int32_t sl[2], int32_t sr[2]) {
     memset(glyph_sample.axes, 0, sizeof glyph_sample.axes);
     if (!pad_physical(pd)) return 0;
     glyph_sample.device = SDL_GetJoystickID(SDL_GetGamepadJoystick(pad));
-    for (int i = 1; i < PAD_ZL; i++) if (pd[i]) glyph_sample.buttons |= 1u << i;
+    for (int i = 1; i < PAD_COUNT; i++)
+        if (pd[i] && i != PAD_ZL && i != PAD_ZR) glyph_sample.buttons |= 1u << i;   // the triggers are axes below
     static const SDL_GamepadAxis ax[6] = {SDL_GAMEPAD_AXIS_LEFTX,SDL_GAMEPAD_AXIS_LEFTY,
         SDL_GAMEPAD_AXIS_RIGHTX,SDL_GAMEPAD_AXIS_RIGHTY,SDL_GAMEPAD_AXIS_LEFT_TRIGGER,SDL_GAMEPAD_AXIS_RIGHT_TRIGGER};
     for (int i = 0; i < 6; i++) glyph_sample.axes[i] = SDL_GetGamepadAxis(pad,ax[i]);
@@ -866,7 +871,8 @@ int input_pads_see(InputPad *out, int max) {
             SDL_Gamepad *g = watched[at].g;
             memset(p, 0, sizeof *p);
             p->dev = ids[i];
-            for (int b = PAD_SOUTH; b < PAD_ZL; b++) p->held |= SDL_GetGamepadButton(g, pad_sdl[b]);
+            for (int b = PAD_SOUTH; b < PAD_COUNT; b++)
+                if (b != PAD_ZL && b != PAD_ZR) p->held |= SDL_GetGamepadButton(g, pad_sdl[b]);
             p->held |= SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > TRIGGER_ON ||
                        SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > TRIGGER_ON;
             p->back = SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_BACK);
@@ -933,14 +939,12 @@ static int fake_press(int bit, int down) {
     if (fake_state != 1 || !fake_joy || state <= 0) return 0;
     binds_refresh();
     int layout = pad_layout_get();
-    for (int p = PAD_SOUTH; p <= PAD_ZR; p++) {
-        uint8_t pd[PAD_COUNT] = {0};
-        pd[p] = 1;
-        if (!(input_map_pad_buttons(pd, layout) & (1ull << bit))) continue;
-        fake_write(p, down);
-        return p;
-    }
-    return 0;
+    uint8_t have[INPUT_PAD_BINDING_MAX];
+    int n = input_map_pads_of(&input_map, bit, layout, have, INPUT_PAD_BINDING_MAX), p = 0;
+    for (int i = 0; i < n; i++)
+        if (!p || have[i] < p) p = have[i];
+    if (p) fake_write(p, down);
+    return p;
 }
 
 // Test hook: fake_press for the plan's button line and the other hooks, so a press takes the whole path a player's
@@ -989,6 +993,53 @@ void input_map_snapshot(InputMap *m) {
     if (state > 0) binds_refresh();
     *m = input_map;
     plat_mutex_unlock(&lock);
+}
+
+// The keys bound to the screenshot, for the window thread, which must not wait for the lock.
+static volatile uint8_t shot_keys[KEY_COUNT];
+
+int input_shot_key(int key) {
+    return key > KEY_NONE && key < KEY_COUNT && shot_keys[key];
+}
+
+int input_shot_pressed(void) {
+    static unsigned seen = ~0u;
+    static int was, was_captured;
+    static uint8_t mouse[INPUT_BINDING_MAX];   // the mouse buttons bound to it
+    static uint8_t pads[INPUT_PAD_BINDING_MAX];   // and its gamepad buttons, the same in every layout: it has no defaults
+    static int nmouse, npads;
+    uint8_t pd[PAD_COUNT] = {0};
+    int np = 0, down = 0;
+    plat_mutex_lock(&lock);
+    if (!state) start();
+    if (state > 0) {
+        binds_refresh();
+        if (seen != binds_seen) {
+            seen = binds_seen;
+            uint8_t keys[INPUT_BINDING_MAX], on[KEY_COUNT] = {0};
+            const int n = input_map_keys_of(&input_map, B_SCREENSHOT, keys, INPUT_BINDING_MAX);
+            nmouse = 0;
+            for (int i = 0; i < n; i++) {
+                if (keys[i] >= KEY_MOUSE_L && keys[i] <= KEY_MOUSE_X2) mouse[nmouse++] = keys[i];
+                else on[keys[i]] = 1;
+            }
+            for (int k = 0; k < KEY_COUNT; k++) shot_keys[k] = on[k];
+            // not pad_layout_get(): that tells the menu a gamepad is connected
+            npads = input_map_pads_of(&input_map, B_SCREENSHOT, PAD_LAYOUT_XBOX, pads, INPUT_PAD_BINDING_MAX);
+        }
+        if (state == 1 && npads && pad_physical(pd)) np = npads;   // the gamepad is read only when a button of it is bound
+    }
+    const int fake = TEST_HOOKS_ON() && fake_state == 1;
+    plat_mutex_unlock(&lock);
+    for (int i = 0; i < np; i++) down |= pd[pads[i]];
+    // A mouse button counts as the game's own do: while the cursor is captured, and not the click that captured it.
+    const int captured = ikb_captured(), pad_down = down;
+    if (nmouse && !fake && ikb_foreground())
+        for (int i = 0; i < nmouse; i++) down |= ikb_down(mouse[i]);
+    const int pressed = down && !was && (pad_down || (captured && was_captured));
+    was = down;
+    was_captured = captured;
+    return pressed;
 }
 
 int input_capture(int reset, int *id) {

@@ -63,6 +63,7 @@ extern "C" {
 #include "target_lines.h"
 #include "test_hooks.h"
 #include "bug_report.h"
+#include "screenshot.h"
 #include "ui/menu.h"
 #include "ui_text.h"
 #include "shader_prepare.h"
@@ -3757,7 +3758,8 @@ static void plan_parse(void) {
         else if (!strcmp(op, "hideui") && *rest) c.op = 'Z';
         else if (!strcmp(op, "tab") && *rest) c.op = 'T';
         else if (!strcmp(op, "focus") && *rest) c.op = 'F';
-        else if (!strcmp(op, "key") && (!strcmp(rest, "F3") || !strcmp(rest, "F5") || !strcmp(rest, "F6"))) c.op = 'K';
+        else if (!strcmp(op, "key") && (!strcmp(rest, "F3") || !strcmp(rest, "F5") || !strcmp(rest, "F6") || !strcmp(rest, "F12")))
+            c.op = 'K';
         else if (!strcmp(op, "button") && *rest) c.op = 'B', g_plan.pad_input = 1;
         else if (!strcmp(op, "until") && plan_closed_ok('1', rest)) c.op = '1';
         else if (!strcmp(op, "press") && plan_closed_ok('2', rest)) c.op = '2', g_plan.pad_input = 1;
@@ -3841,7 +3843,7 @@ static int plan_button_bit(const char *name) {
     static const struct { const char *name; int bit; } names[] = {
         {"A", B_A}, {"B", B_B}, {"X", B_X}, {"Y", B_Y}, {"LCLICK", B_STICK_L}, {"RCLICK", B_STICK_R}, {"L", B_L},
         {"R", B_R}, {"ZL", B_ZL}, {"ZR", B_ZR}, {"PLUS", B_PLUS}, {"MINUS", B_MINUS}, {"LEFT", B_LEFT}, {"UP", B_UP},
-        {"RIGHT", B_RIGHT}, {"DOWN", B_DOWN},
+        {"RIGHT", B_RIGHT}, {"DOWN", B_DOWN}, {"SCREENSHOT", B_SCREENSHOT},
     };
     for (const auto &n : names) if (!strcasecmp(n.name, name)) return n.bit;
     return -1;
@@ -4288,8 +4290,8 @@ static void plan_frame(uint64_t frame) {
             g_plan.resume = frame + 4;   // the row draws its new value before the next line
             return;
         }
-        case 'K':   // key F3|F5|F6: as the window layers hand the key over
-            menu_hotkey(c.text[1] == '3' ? MENU_KEY_CHEATS : c.text[1] == '5' ? MENU_KEY_WINDOW : MENU_KEY_PRESENT);
+        case 'K':   // key F3|F5|F6|F12: as the window layers hand the key over; F12 stands for the Screenshot binding
+            menu_hotkey(c.text[1] == '1' ? MENU_KEY_SHOT : c.text[1] == '3' ? MENU_KEY_CHEATS : c.text[1] == '5' ? MENU_KEY_WINDOW : MENU_KEY_PRESENT);
             break;
         case 'F': {   // focus <XCX_KEY>: the cursor on that row, scrolled into view (its description shows). The open tab
                       // first; a row it doesn't have is looked for on the next tabs in turn, so a plan written before a
@@ -4421,11 +4423,12 @@ static bool mod_toast_live(void) {
     return mod_toast_now(NULL, 0, &at) && now_ms >= at && now_ms - at <= MOD_TOAST_MS;
 }
 
-// ---- the menu's own keys F3, F5 and F6 (menu_hotkey). F5 and F6 step a setting that nothing on the screen shows, so
+// ---- the menu's own keys F3, F5 and F6 and the Screenshot binding (menu_hotkey). F5 and F6 step a setting that nothing on the screen shows, so
 // the new value comes up on the same card as a mod's toast, one row lower while such a toast is up.
 #define KEY_NOTE_MS 2500
 static uint64_t g_key_note_at;   // plat_now_ns()/1e6 when the note came up, 0 none
-static UiTextId g_key_note_name, g_key_note_value;
+static char g_key_note[192];
+static uint64_t g_shot_frame;    // the frame a screenshot is taken of: no note in it
 static uint64_t g_cheats_focus;  // F3: the frame that puts the cursor on the Cheats tab's first row or, with cheats off, their switch; 0 none
 
 static bool key_note_live(void) {
@@ -4433,11 +4436,9 @@ static bool key_note_live(void) {
     return g_key_note_at != 0;
 }
 
-static void key_note_draw(const MenuTarget *t) {
-    if (!key_note_live()) return;
-    char text[192];
-    snprintf(text, sizeof text, "%s: %s", menu_text(g_key_note_name), menu_text(g_key_note_value));
-    toast_card(t, text, (float)(plat_now_ns() / 1000000 - g_key_note_at) / 1000.0f, KEY_NOTE_MS / 1000.0f,
+static void key_note_draw(const MenuTarget *t, uint64_t frame) {
+    if (!key_note_live() || frame == g_shot_frame) return;
+    toast_card(t, g_key_note, (float)(plat_now_ns() / 1000000 - g_key_note_at) / 1000.0f, KEY_NOTE_MS / 1000.0f,
                mod_toast_live());
 }
 
@@ -4452,8 +4453,7 @@ static void hotkey_step(const char *key, UiTextId name, const char *const values
         cfg_save();
     }
     rt_log("menu: key: %s = %s", key, values[i]);
-    g_key_note_name = name;
-    g_key_note_value = labels[i];
+    snprintf(g_key_note, sizeof g_key_note, "%s: %s", menu_text(name), menu_text(labels[i]));
     g_key_note_at = plat_now_ns() / 1000000;
 }
 
@@ -4463,8 +4463,19 @@ static void hotkey_tick(uint64_t frame, bool &open, bool text) {
         else if (open && g_tab == TAB_CHEATS) g_focus_page = TAB_CHEATS;
         g_cheats_focus = 0;
     }
+    char shot[128];
+    if (const int r = screenshot_result(shot, sizeof shot)) {
+        if (r > 0) snprintf(g_key_note, sizeof g_key_note, menu_text(UI_MENU_SHOT_SAVED), shot);
+        else snprintf(g_key_note, sizeof g_key_note, "%s", menu_text(UI_MENU_SHOT_FAILED));
+        g_key_note_at = plat_now_ns() / 1000000;
+    }
+    if (input_shot_pressed()) menu_hotkey(MENU_KEY_SHOT);
     const int key = g_hotkey.exchange(0);
     if (!key || text || g_failed_flag()) return;
+    if (key == MENU_KEY_SHOT) {   // this very present, whatever is on the screen; not while a key is being bound
+        if (!(open && binds_modal()) && screenshot_ask()) g_shot_frame = frame;
+        return;
+    }
     // a prompt, a list or a key being bound has the input: the press may be the key to bind
     if (open && (g_quit.load() || g_pads.load() || g_modal || binds_modal() || popup_open_last || upd_ui_window_up())) return;
     if (key == MENU_KEY_WINDOW && coop_couch_half()) {   // a half of the split screen keeps its place, as for F11
@@ -4817,7 +4828,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     }
     spoils_panel_draw((int)t->width, (int)t->height, open);
     mod_toast_draw(t);
-    key_note_draw(t);
+    key_note_draw(t, frame);
     perf_draw(t, scale);
     prep_draw(scale, prep_pct);
     notice_draw(scale, (float)t->width, prep_pct >= 0);

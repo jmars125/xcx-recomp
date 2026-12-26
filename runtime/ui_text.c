@@ -587,9 +587,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_BINDS_NO_PAD] = "No controller connected. Connect one to change its buttons.",
     [UI_BINDS_COL_KEY1] = "Key 1", [UI_BINDS_COL_KEY2] = "Key 2", [UI_BINDS_COL_PAD] = "Controller",
     [UI_BINDS_GROUP_BUTTONS] = "Keybindings", [UI_BINDS_GROUP_MOVE] = "Movement", [UI_BINDS_GROUP_CAMERA] = "Camera",
+    [UI_BINDS_GROUP_OTHER] = "Other",
     [UI_BINDS_PRESS_KEY] = "Press a key or mouse button for %s",
     [UI_BINDS_PRESS_PAD] = "Press a controller button for %s",
     [UI_BINDS_CANCEL_HINT] = "Esc cancels, or wait %d s",
+    [UI_BINDS_NEEDED] = "This menu needs %s, so it stays where it is.",
     [UI_BINDS_TAKEN] = "%s was taken from %s", [UI_BINDS_SWAPPED] = "%s swapped with %s",
     [UI_BIND_A] = "A", [UI_BIND_B] = "B", [UI_BIND_X] = "X", [UI_BIND_Y] = "Y",
     [UI_BIND_LCLICK] = "Left stick click", [UI_BIND_RCLICK] = "Right stick click", [UI_BIND_L] = "L",
@@ -600,6 +602,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_BIND_LSTICK_DOWN] = "Move back",
     [UI_BIND_RSTICK_LEFT] = "Camera left", [UI_BIND_RSTICK_UP] = "Camera up", [UI_BIND_RSTICK_RIGHT] = "Camera right",
     [UI_BIND_RSTICK_DOWN] = "Camera down",
+    [UI_BIND_SCREENSHOT] = "Screenshot",
     [UI_BIND_DESC_A] = "Interact. In battle: draw weapon, use an Art.",
     [UI_BIND_DESC_B] = "Disengage target. In battle: sheathe weapon, Button Challenge.",
     [UI_BIND_DESC_X] = "Switch weapon.", [UI_BIND_DESC_Y] = "Open the map. In battle: Quick Cooldown.",
@@ -610,6 +613,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_BIND_DESC_PLUS] = "Main menu. In battle: battle commands.",
     [UI_BIND_DESC_MINUS] = "Show Overdrive guidance (during Overdrive).",
     [UI_BIND_DESC_DPAD] = "Toggle auto-camera, switch navigation tabs. In battle: toggle the target-locked camera, select an Art.",
+    [UI_BIND_DESC_SCREENSHOT] = "Saves a picture of the window in the screenshots folder beside the game. A key or button "
+                                "you choose here stops doing anything else.",
     [UI_BIND_DESC_MOVE] = "Moves your character like the left stick. The controller's left stick always works too.",
     [UI_BIND_DESC_CAMERA] = "Turns the camera like the right stick. The mouse and the controller's right stick always "
                             "work too.",
@@ -627,6 +632,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_PAD_L] = "Left bumper", [UI_PAD_R] = "Right bumper", [UI_PAD_START] = "Start", [UI_PAD_BACK] = "Back",
     [UI_PAD_DPAD_LEFT] = "D-pad left", [UI_PAD_DPAD_UP] = "D-pad up", [UI_PAD_DPAD_RIGHT] = "D-pad right",
     [UI_PAD_DPAD_DOWN] = "D-pad down", [UI_PAD_ZL] = "Left trigger", [UI_PAD_ZR] = "Right trigger",
+    [UI_PAD_SHARE] = "Share / Capture", [UI_PAD_PADDLE_R1] = "Right paddle 1", [UI_PAD_PADDLE_L1] = "Left paddle 1",
+    [UI_PAD_PADDLE_R2] = "Right paddle 2", [UI_PAD_PADDLE_L2] = "Left paddle 2", [UI_PAD_TOUCHPAD] = "Touchpad",
     [UI_PAD_CROSS] = "Cross", [UI_PAD_CIRCLE] = "Circle", [UI_PAD_SQUARE] = "Square", [UI_PAD_TRIANGLE] = "Triangle",
 
     [UI_MENU_LANG_GROUP] = "Language",
@@ -755,13 +762,15 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_BUG_REPORT] = "Make a bug report",
     [UI_MENU_BUG_REPORT_DESC] = "Packs the logs, xcx.ini, the crash reports, system info and the mod lists into one "
                                 "zip in the bug-reports folder and opens it. Your folders, names and network "
-                                "addresses are replaced by placeholders. Attach the zip to your report.",
+                                "addresses are replaced by placeholders. Attach the zip to your report. The Screenshot "
+                                "key (F12, or what you bound on the Controls tab) saves a picture to go with it.",
     [UI_MENU_BUG_REPORT_BUSY] = "writing...", [UI_MENU_BUG_REPORT_DONE] = "Saved to %s",
     [UI_MENU_BUG_REPORT_SAVE] = "Add the save to the bug report",
     [UI_MENU_BUG_REPORT_SAVE_DESC] = "Puts your save files into the zip as well, for bugs that depend on where you are "
                                      "in the game. The log always records your story and mission progress as numbers, "
                                      "without names or text. This switch goes back to Off every time you start the "
                                      "game.",
+    [UI_MENU_SHOT_SAVED] = "Screenshot saved: %s", [UI_MENU_SHOT_FAILED] = "The screenshot could not be saved",
     [UI_MENU_RESET] = "Reset all settings to defaults", [UI_MENU_RESET_DESC] = "Applies to every tab.",
     [UI_MENU_RESET_CONFIRM] = "Reset every setting to its default?", [UI_MENU_RESET_YES] = "Reset",
     [UI_MENU_RESET_NO] = "Cancel",

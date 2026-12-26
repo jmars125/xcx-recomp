@@ -22,7 +22,7 @@ test hooks: on (XCX_FAKE_PAD XCX_MENU_TEST_CAL)
 | Key | What it does |
 |---|---|
 | `XCX_INI=<file>` | Read and write that file instead of `xcx.ini` next to `xcx.exe`, so a test that changes settings leaves the player's file alone. Without it, a run with the test hooks on writes no settings file at all: whatever changes a setting (a plan line, a menu row, F11's window size), the change holds for that run only, and the log says so once. |
-| `XCX_FAKE_PAD=1` | An SDL virtual gamepad stands in for a controller. Real controllers are ignored, and so are the keyboard and the mouse, by the game's controls and by the menu (F1, Esc, F10, F2, F3, F5 and F6 do nothing), so a person at the machine does not steer the run. F11 still switches the window mode, typing still reaches the game's own text entry, and with `XCX_DUMP_HOTKEY` Ctrl+F12 still starts a capture. Its sticks rest until the plan moves them. Its presses and stick moves reach the game without the window focus; the button prompts and the menu's text entry still need the focus. |
+| `XCX_FAKE_PAD=1` | An SDL virtual gamepad stands in for a controller. Real controllers are ignored, and so are the keyboard and the mouse, by the game's controls and by the menu (F1, Esc, F10, F2, F3, F5, F6 and F12 do nothing), so a person at the machine does not steer the run. F11 still switches the window mode, typing still reaches the game's own text entry, and with `XCX_DUMP_HOTKEY` Ctrl+F12 still starts a capture. Its sticks rest until the plan moves them. Its presses and stick moves reach the game without the window focus; the button prompts and the menu's text entry still need the focus. |
 | `XCX_FAKE_PAD=<file>` | The same, with stick positions from a file: lines `<frame> <lx> <ly> <rx> <ry>` (raw SDL axes, -32768..32767, y down), each from that presented frame on, in any order. |
 | `XCX_MENU_TEST_CAL=<file>` | A test plan (below). |
 | `XCX_MENU_TEST_CAL_AT=<frame>` | The presented frame the plan starts at (default 600). |
@@ -104,7 +104,7 @@ shot result
 | `enter` | The Enter key pressed on the selected item while the menu is open: works without a controller. |
 | `click <XCX_KEY> left\|right` | A mouse click on that row's arrow (needs `XCX_MENU_GEOM=1`). |
 | `tab <name>\|off`, `focus <XCX_KEY>`, `close` | Open the menu on a tab (display, graphics, game, sound, controls, advanced, mods, credits, cheats; another name is logged and opens Controls), put the cursor on a row, close the menu. |
-| `key F3\|F5\|F6` | That menu key (Cheats, display mode, presentation), after the window's own check that no button is bound to it. |
+| `key F3\|F5\|F6\|F12` | That menu key (Cheats, display mode, presentation, screenshot). F3, F5 and F6 do nothing while a button is bound to them, as in the window. `F12` stands for the *Screenshot* binding, whatever key that is; `button SCREENSHOT` presses its controller button once one is bound (`set XCX_BIND_SCREENSHOT=key:default, pad:share`). |
 | `cal [nowait]`, `calwait`, `clear` | The Controls tab's Calibrate and Clear buttons (on its Controller page, which every `step` line opens; `tab controls` opens the tab's two panes); each calibration also saves `menu-cal-<step>-<name>-<n>.png`. |
 | `world <seconds>`, `scriptdone <seconds>`, `wait <frames>` | Wait until that long after the game starts loading a save (the title first), until that long after the input script's last press, or a number of frames. |
 | `probe <label>` | Log the pad's raw and shaped sticks. |

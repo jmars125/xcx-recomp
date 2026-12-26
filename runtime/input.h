@@ -68,6 +68,16 @@ enum { INPUT_CAPTURE_NONE, INPUT_CAPTURE_KEY, INPUT_CAPTURE_PAD, INPUT_CAPTURE_C
 struct InputMap;   // input_map.h (not included here: swkbd_win.c has button names of its own)
 void input_map_snapshot(struct InputMap *m);
 int input_capture(int reset, int *id);
+// The Screenshot binding (B_SCREENSHOT). input_shot_key: 1 for a key bound to it, asked by the window layers at each key
+// press, so a tap shorter than a frame counts; takes no lock. input_shot_pressed: 1 in the first call that finds its
+// gamepad or mouse button down, and passes changed bindings on to input_shot_key. One caller, once a present (ui/menu.cpp),
+// so it works while the game reads no input.
+int input_shot_key(int key);
+int input_shot_pressed(void);
+// The key id (input_map.h) of a WM_KEYDOWN's or WM_SYSKEYDOWN's wParam and lParam (input_win.c) or of an SDL scancode
+// (input_sdl.c); 0 for none.
+int input_key_of_msg(uintptr_t wparam, intptr_t lparam);
+int input_key_of_scancode(int scancode);
 // The character on a punctuation key (KEY_MINUS..KEY_GRAVE) in the keyboard layout in use, 0 for another key.
 uint32_t input_key_char(int key);
 // F8, the flight recorder's key (no KEY_ id), held while the game window is in front.
