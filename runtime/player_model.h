@@ -1,6 +1,6 @@
 // Which models in the field are the player's own avatar (docs/character-creator-beards.md, "The field"). The one place
-// the facial hair hooks (runtime/avatar_beard.c) ask; built in every build, called only by builds lifted with gen.py
-// --avatar-hair-hook.
+// the facial hair hooks (runtime/avatar_beard.c) ask; built in every build, called only by builds of the
+// 2.0.0 main.
 #pragma once
 #include <stdint.h>
 

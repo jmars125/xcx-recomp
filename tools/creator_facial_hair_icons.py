@@ -5,7 +5,7 @@ photographed in the running game. It also packs them into mustache.bc7 and beard
     python tools/creator_facial_hair_icons.py build/upd --mod-dir <mods folder> --profile <profile>
 
 It needs, besides tools/requirements-py314.txt (numpy and Pillow):
-- the 2.0.0 game, built with the test hooks (not --no-test-hooks) and with gen.py --avatar-hair-hook, on a machine that
+- the 2.0.0 game, built with the test hooks (not --no-test-hooks), on a machine that
   holds 60 frames a second at 3840x2160 (the plans count frames);
 - the facial hair head mod of tools/beard_mod.py, enabled in --mod-dir (default <build>/mods);
 - a profile whose first save slot loads into the field with a male avatar that wears no headgear. tools/run_game.py

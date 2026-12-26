@@ -2,7 +2,7 @@
 
 `tools/beard_mod.py` builds a loose RomFS mod from your own game files. It rewrites the head models of the seven male creator faces so that every face carries the same list of mustache and beard styles: 4 mustaches and 8 beards. Without it, faces 0 to 2 have no (or only half) facial hair, and faces 3 to 6 have one shape of each.
 
-The mod only adds the styles to the models. Something has to switch them: each style is a component of the head that the game draws only while the component is on, and the numbered ones start on. Builds lifted with `gen.py --avatar-hair-hook` control them and give the creator's Mustache and Beard rows one item per style ([character-creator-beards.md](character-creator-beards.md)); release builds do not pass that flag. On a build lifted without `--avatar-hair-hook` the game reads its own heads instead of the mod's: the mod stays in the enabled list, its other files are served, and the log says why ([character-creator-beards.md](character-creator-beards.md), "A mod without the hooks").
+The mod only adds the styles to the models. Something has to switch them: each style is a component of the head that the game draws only while the component is on, and the numbered ones start on. Builds of the 2.0.0 game control them and give the creator's Mustache and Beard rows one item per style ([character-creator-beards.md](character-creator-beards.md)). On a build without those hooks the game reads its own heads instead of the mod's: the mod stays in the enabled list, its other files are served, and the log says why ([character-creator-beards.md](character-creator-beards.md), "A mod without the hooks").
 
 The tool never switches the mod on. It writes the mod folder and stops; the mod stays inactive until you add its name to `mods/romfs-enabled.txt` (see "Installing it").
 
@@ -26,7 +26,7 @@ The output holds parts of the game's models, so it stays on your machine. Don't 
 python tools/beard_mod.py --romfs build/extracted/<version>/romfs --out mods/beards
 ```
 
-`--out` is the mod folder. Each head file pair comes to about 650 KB, so the seven take about 4.5 MB, and building all seven takes one to two minutes (measured on an i7-12700K, one thread), mostly in the placement of borrowed shapes. A CPU without AVX2 can place a few vertices differently (up to a few millimetres), because numpy's maths library uses other code there. You'll see one line per head with the number of added draws, aliases, materials and textures.
+`--out` is the mod folder. Each head file pair comes to about 650 KB, so the seven take about 4.5 MB, and building all seven takes one to two minutes (measured on an i7-12700K, one thread), mostly in the placement of borrowed shapes. A CPU without AVX2 can place a few vertices differently (up to a few millimeters), because numpy's math library uses other code there. You'll see one line per head with the number of added draws, aliases, materials and textures.
 
 To build only some heads, or fewer styles, while you're trying things:
 
@@ -50,13 +50,13 @@ The defaults are the ones the styles were tuned with. `python tools/beard_mod.py
 
 | Option | Default | What it does |
 |---|---|---|
-| `--wrap` | 0.0012 | Lays a borrowed shape on the recipient's skin at the distance it had from the donor's skin plus this many metres (0 to 0.01). |
+| `--wrap` | 0.0012 | Lays a borrowed shape on the recipient's skin at the distance it had from the donor's skin plus this many meters (0 to 0.01). |
 | `--smooth` | 1e-5 | Smoothing of the field that carries a shape to another face (0 to 1). 0 moves the vertices to their own places; borrowed beards can then come out stretched into streaks behind the jaw with cracks along their lower rim. |
 | `--subdivide` | 2 | Cuts every borrowed triangle into 4 to the power n (0 to 3) so the shape follows the curve of the face. At 2 each head grows by about 600 KB. |
 | `--beard-shrink` | 0.98 | Multiplies a beard's height above the chin (0.5 to 1.5). |
-| `--end-trim` | 0.004 | Cuts this many metres off the rear end of every beard (0 to 0.05). |
-| `--rear-rise` | 0.014 | Lifts the rear end of the strip beards (1, 2 and 6) up the jaw by up to this many metres (0 to 0.05). 0 turns it off. |
-| `--wrap-clear`, `--smooth-fix`, `--beard-drop` | 0.0003, 0.006, 0 | The least distance a triangle keeps from the skin, the most a vertex moves along the skin's normal after the field, and an extra drop of every beard, all in metres. |
+| `--end-trim` | 0.004 | Cuts this many meters off the rear end of every beard (0 to 0.05). |
+| `--rear-rise` | 0.014 | Lifts the rear end of the strip beards (1, 2 and 6) up the jaw by up to this many meters (0 to 0.05). 0 turns it off. |
+| `--wrap-clear`, `--smooth-fix`, `--beard-drop` | 0.0003, 0.006, 0 | The least distance a triangle keeps from the skin, the most a vertex moves along the skin's normal after the field, and an extra drop of every beard, all in meters. |
 | `--no-stretch`, `--no-mouth` | off | Move a beard as a whole instead of stretching it from the chin, and skip the correction for the faces' different mouth heights. |
 
 ## Installing it
@@ -108,7 +108,7 @@ The head model is a pair of files, `chr/fc/<head>.wimdo` (the model) and `.wismt
 
 1. **Components.** A facial-hair draw is an ordinary mesh whose `flags1` has bit `0x100` and whose extended component names an entry of the model's extended component table. The game's own entries are `higeUA` to `higeUD` (mustaches, attached to `JU_head`) and `higeDA` to `higeDD` (beards, attached to `FC_jaw`). The tool adds `higeU<n>` and `higeD<n>` for each style. A head that has no native draw of a kind gets style 1 under the game's own name too, so the game's own switch still finds a component. NPC heads (`fc18xxxx`) keep their facial hair in a plain, always drawn mesh with a `hige` material and no component.
 2. **Aliases and added draws.** On the donor's own head a style is an alias: a second mesh entry on the same buffers and material. On any other head the donor's draw is added with new vertex and index buffers. Every mesh needs an index buffer of its own, and the model's index buffer count is raised to match. The donor's weights come along, with each bone found by name on the recipient.
-3. **Material.** The recipient gets one new material per donor material: a copy of its eyebrow material (`mayu*`, whose shader takes the hair colour; face 6 has none and copies its beard material), with the donor's textures. The donor's small texture is appended to the recipient's low-resolution region and the three tables that list textures grow. The draw keeps the donor's texture coordinates and the donor's own colour.
+3. **Material.** The recipient gets one new material per donor material: a copy of its eyebrow material (`mayu*`, whose shader takes the hair color; face 6 has none and copies its beard material), with the donor's textures. The donor's small texture is appended to the recipient's low-resolution region and the three tables that list textures grow. The draw keeps the donor's texture coordinates and the donor's own color.
 4. **Laying a shape on another face.** The faces differ, so each vertex goes through a smooth field (a thin-plate spline through the original places) to the same distance from the skin that it had on the donor, plus `--wrap`. It is then moved at most 6 mm along the skin's normal (`--smooth-fix`) to that exact distance, and triangles are cut first (`--subdivide`) so the shape follows the skin. Vertices whose triangle dips under the skin are lifted (`--wrap-clear`). Where a beard is moved in height, its vertices also move in depth with the front of the face; on nine borrowed beards of faces 2, 4 and 5 the rules that use that depth are left out under the chin, where they pushed vertices back to the neck as a dark flap.
 5. **Height.** A mustache moves by the difference of the two faces' mouth heights. A beard hangs from the lower lip and ends on the chin, so it is stretched between the recipient's chin tip and lower lip, then scaled by `--beard-shrink`. The rear 4 mm of every beard is cut.
 6. **Strip beards.** The rear end of beards 1, 2 and 6 would stand straight out behind the jaw, so it's lifted up the jaw by up to `--rear-rise` along a smooth ramp and put back on the skin.

@@ -1,5 +1,5 @@
 // Mustache and Beard styles in the character creator (docs/character-creator-beards.md; the sites are in
-// recomp/avatar_beard.py). Built in every build; only builds lifted with gen.py --avatar-hair-hook call it, and it does
+// recomp/avatar_beard.py). Built in every build; only builds of the 2.0.0 main call it, and it does
 // nothing until the head mod of tools/beard_mod.py is installed.
 #pragma once
 #include <stdint.h>

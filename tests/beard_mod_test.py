@@ -546,7 +546,7 @@ class Command(unittest.TestCase):
         self.assertIn('mods/beards', note)
         self.assertIn('not switched on', note)
         self.assertIn('romfs-enabled.txt', note)
-        self.assertIn('--avatar-hair-hook', note)
+        self.assertIn('character creator hooks', note)
         self.assertIn('ignores the heads', note)
 
     def test_a_file_that_is_not_a_model_is_named(self):

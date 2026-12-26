@@ -28,6 +28,7 @@
 // game's files, not about other mods.
 #include "mod_whole.h"
 #include "dev_warp.h"
+#include "avatar_hair.h"
 #include "bdat_merge.h"
 #include "builtin_mods.h"
 #include "file_patch.h"
@@ -675,6 +676,8 @@ int mod_whole_check_all(void) {
     mod_capability_set("mod-rules", dev_warp_available());
     // the questions the game asks mods ("tables" and "answers" in "logic", host.answer.set)
     mod_rules_capabilities(dev_warp_available());
+    // the runtime's feature for every hairstyle in the character creator, in a build with its hooks (docs/character-creator.md)
+    mod_capability_set(AVATAR_HAIR_FEATURE, avatar_beard_hooks_built());
     // the mods that are on, as a start judges them: an off mod gets no numbers, so its names couldn't be checked
     static char ids[ROMFS_MODS_MAX][65];
     int n = romfs_mods_priority(ids, ROMFS_MODS_MAX), checked = 0, bad = 0, untold = 0;

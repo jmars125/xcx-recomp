@@ -144,7 +144,7 @@ These pages cover experimental features and features in development builds only,
 
 | Page | What it covers |
 |---|---|
-| [Beards in the character creator](character-creator-beards.md) | Mustache and Beard rows, with the [facial hair mod](facial-hair-mod.md) (development builds) |
+| [Beards in the character creator](character-creator-beards.md) | Mustache and Beard rows, with the [facial hair mod](facial-hair-mod.md) |
 | [Name entry](naming-and-controller-keyboard.md) | typing your character's name with a keyboard or a controller |
 | [HUD button styles](input-glyph-styles.md) | button icons that match your controller ([review guide](input-glyph-review.md), [coverage](prompt-coverage.md)) |
 | [Lua mod support review](review/lua-mod-support.md) | how the Lua mod work was tested ([release checks](review/release-mod-validation.md), [Windows checks](review/windows-mod-validation.md)) |

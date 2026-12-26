@@ -10,8 +10,8 @@ those components can then show exactly one mustache and one beard on any of the 
     <out>/facial-hair-styles.txt          the style counts and the vertex ranges of every style (docs/facial-hair-mod.md, "The manifest")
 
 The numbered components start visible and nothing in the game switches them, so a build that doesn't hide them shows every style at once on
-every male head that uses these seven files. Install the mod only on a build that controls them. That is a build lifted with
-`--avatar-hair-hook`; without it the game ignores the heads (the runtime guard drops them).
+every male head that uses these seven files. Install the mod only on a build that controls them. Every build of the
+2.0.0 game does; one without the hooks ignores the heads (the runtime guard drops them).
 
 Everything is derived from your own game files, read from an extracted RomFS folder (the one with `index.json` and `romfs.bin`, made by
 tools/extract.py). The output holds parts of the game's models: keep it for your own use and out of the repository.
@@ -1162,7 +1162,7 @@ def finish_note(out):
     """What the tool says when a mod is written: it is not switched on, and what has to control the numbered components."""
     return ('wrote %s. It is not switched on: add its folder name to mods/romfs-enabled.txt on a game build that controls the numbered facial hair components '
             '(higeU1.., higeD1..); without one every style shows at once (docs/facial-hair-mod.md). '
-            'The mod needs a build lifted with --avatar-hair-hook; without it the game ignores the heads (the runtime guard drops them).' % out)
+            'The mod needs a build of the 2.0.0 game that has the character creator hooks; a build without them ignores the heads (the runtime guard drops them).' % out)
 
 
 def other_heads(folder, heads):

@@ -1,5 +1,5 @@
 """Mustache and Beard styles in the character creator, for the verified XCX DE 2.0.0 main
-(docs/character-creator-beards.md). Only builds lifted with gen.py --avatar-hair-hook get these hooks, and
+(docs/character-creator-beards.md). Every lift of that main gets these hooks, and
 runtime/avatar_beard.c leaves the game's values alone until the head mod of tools/beard_mod.py is installed.
 
 The creator's Mustache and Beard grids have two items (none, the face's own). These hooks give them one item per style of
@@ -85,7 +85,7 @@ def after(mod, address):
     return None
 
 
-# Written into main_table.c of a build that has these hooks (gen.py table_text), which the install step compiles next to
+# Written into main_table.c of a build that has these hooks and the hairstyles' (avatar_hair.py: same main; gen.py table_text), which the install step compiles next to
 # the generated code: runtime/romfs_mods.c asks it at start-up, and its weak copy in the runtime library, built before
 # any game is lifted, answers 0 for every other build.
 TABLE_TEXT = ('\n// runtime/romfs_mods.c: this build has the Mustache and Beard hooks, so facial hair head mods are served\n'
