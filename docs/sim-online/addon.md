@@ -55,9 +55,9 @@ owner.
 | | the seat comes | the details screen, as above; the members already there follow as joins, and the count they make reaches the screen once it is open |
 | | the room does not answer, or is full | the game's failure window: its own "squad not found" message for no answer, "The squad is full." for a full room; no session |
 | | another game joins or leaves | the count on the details screen changes; `coop: peer 2 joined at station 2 ...`; `coop: the details screen shows 2 / 2` |
-| presses Leave on the details screen | leaves the room (`coop_session_leave`); the creator's leaving ends it for everyone | `online_ext_session(0)`; `coop: session ended: left (reason 1) ...` |
+| presses Leave on the details screen | leaves the room (`coop_session_leave`); when the creator leaves with two or more others, they get a new room (below) | `online_ext_session(0)`; `coop: session ended: left (reason 1) ...` |
 | presses Start | nothing yet: a room has nothing to start | `coop: Start pressed with 2 in the room (members 0x3)`; the screen closes as the game's own does |
-| | the room ends from the other side | a toast ("The squad has ended."), `online_ext_session(0)`, the end and its reason in the log. If the details screen is up, the game also shows its own window for a squad that ended and closes the screen |
+| | the room ends from the other side | when the creator went and two or more games are left, the room starts again (below). Otherwise a toast ("The squad has ended."), `online_ext_session(0)`, the end and its reason in the log. If the details screen is up, the game also shows its own window for a squad that ended and closes the screen |
 
 A passcode that names no room (neither a port, 1 to 65535, nor an invite) is refused at once with a log line and the
 game's own failure window. While this game is in a room a second create or join is refused; the join card then asks
@@ -81,13 +81,15 @@ until someone joins; the game's screens see a squad from the start.
 `runtime/sim_online.c` where it notices the title), with the toast of a room that ended.
 
 **The words.** A room that does not answer, or a create or join that fails any other way, reports no text, so the
-failure window shows the game's own message in the game's language. Five texts are the add-on's: "The squad is full.",
-the two toasts ("The squad has ended.", "You were removed from the squad."), the details screen's label "Players:" and
-its "Copied". They are in the text catalog (`UI_COOP_*` in `runtime/ui_text.c` and `runtime/i18n/`) and follow the
+failure window shows the game's own message in the game's language. Seven texts are the add-on's: "The squad is full.",
+the toasts ("The squad has ended.", "You were removed from the squad.", "The squad is restarting.", "The squad is now
+yours."), the details screen's label "Players:" and its "Copied". They are in the text catalog (`UI_COOP_*` in `runtime/ui_text.c` and `runtime/i18n/`) and follow the
 game's language like the menu's own texts, with the game's own word for a squad in each (machine-assisted, as the README
 says of the menu's translations). The label, the toasts and "The squad is full." are written into rows of the game's
 tables, which hold the text of the language the game runs in ([05-native-ui-hooks.md](../mods/05-native-ui-hooks.md),
-"The details screen"); `tests/coop_addon_text_test.py` checks that every language's text fits its rows. "Copied" goes
+"The details screen"); `tests/coop_addon_text_test.py` checks that every language's text fits its rows. The two toasts
+of a room that starts again are the recomp's own toasts instead (`mod_action_toast`), which show in the field; the
+overlay's font takes their glyphs for the game's language (`fonts_up` in `runtime/ui/menu.cpp`). "Copied" goes
 into the passcode field, whose numeral font has ASCII and Latin-1 only, so it stays English in Japanese, Korean and both
 Chinese scripts. A modified table is not touched: the details screen then shows the player count with no label beside
 it, a toast is not shown, and a full room gets the game's own message for a squad that was not found.
@@ -96,9 +98,11 @@ it, a toast is not shown, and a full room gets the game's own message for a squa
 
 `coop_start = create` makes a room at the first controller read, `coop_start = <passcode>` joins one, as the cards
 would, with no card answered. It is for a second copy started beside the first and for runs with no player. It applies
-only in Online mode Co-op or Hybrid with this add-on registered, and it is read once: a room that ended is not made
-again. The one exception is the [split screen](../split-screen.md), which both games start this way: a room that ended
-without its player leaving is made again on the same port, and joined again, every five seconds until it works. With `coop_network = 1` no screen shows the invite of such a room, so it is put on the clipboard.
+only in Online mode Co-op or Hybrid with this add-on registered, and it is read once: after a room that ended, the
+setting is not used again (a room whose creator went is made again, below). The one exception is the
+[split screen](../split-screen.md), which both games start this way: a room that ended without its player leaving is
+made again on the same port, and joined again, every five seconds until it works. With `coop_network = 1` no screen
+shows the invite of such a room, so it is put on the clipboard.
 
 Two copies on one computer, each with its own `xcx.ini` or environment:
 
@@ -116,6 +120,47 @@ copy 1: coop: coop_start: creating a room on port 24872
 copy 2: coop: coop_start: joining the room on port 24872
         coop: session started: room on port 24872, generation 40218, this game is peer 2 at station 2, the owner is peer 1, 2 seats
         coop: peer 1 joined at station 1 (arrival 2): 2 in the room
+```
+
+## The room starts again
+
+When the creator leaves or is lost and two or more games are left, they get a new room without anyone typing a
+passcode. With one game left, the room ends as it always did; so it does for a kick, for this game's own leave and at
+the title.
+
+**Who creates it.** The member with the lowest peer id besides the creator's (`coop_next_creator`, [session.md](session.md)).
+Every member works that out from the roster it had, so they agree with nothing sent. The new room has the same seats,
+the next generation, and the new creator is its peer 1 at station 1. If that creator goes too, the same happens again.
+
+**How the others find it.** A step of its own (`again_room`), apart from who creates and from making or joining the
+room, so another way to meet (a relay's room) goes there.
+
+- A room on this computer: the same port.
+- A room between computers: the next in line tells the other members where it would listen, its addresses as an invite
+  would hold them ([invite.md](invite.md)), over the links of the room. It tells them again when the roster changes and
+  every 5 seconds. Nobody else's addresses are sent. The others keep them until the session ends, never log them, and
+  join with the room's secret. The new creator listens on its `coop_port`, or without one on the port the room had.
+  A game that never got the addresses says so in the log and its squad ends.
+
+**What the player sees.** The squad stays on for the screens (`online_ext_session` is not turned off), and a toast says
+"The squad is restarting.". The game's own play session is ended and started again under the new room
+([provider.md](provider.md)). The new creator gets "The squad is now yours." when the first member is back. The details
+screen shows the new room's passcode from then on (`online_addon_session_passcode`); for a room between computers that
+is a new invite, which the screen puts on the clipboard when it is opened, not before. A room made with `coop_start`
+has no card to open, so the new creator's invite goes on the clipboard by itself.
+
+**When it fails.** A restart has 30 seconds, from the end this game saw, to be up with another member in it: ending the
+old play session alone can take close to 20 of them. Until then a join that does not get there is tried again. After
+that the squad ends as it would have, with its toast. While the restart runs a create or a second join is refused, the
+join card answers as in a squad, and Leave ends it.
+
+```text
+coop: session ended: the room closed (reason 4), room on port 24880
+coop: the room starts again: this game creates it
+coop: session started: room on port 24880, generation 20298, this game is peer 1 at station 1, the owner is peer 1, 3 seats
+coop: the room is up again
+coop: peer 2 joined at station 2 (arrival 2): 2 in the room
+coop: the room is this game's now
 ```
 
 ## Threads and cost
@@ -162,6 +207,9 @@ a room are sessions the test opens beside the add-on's. No game files.
 - a wait that timed out is answered nothing, and a room that came up after its wait closed is on and can be left;
 - `coop_start`: create and join, read once, ignored with a log line outside Co-op and Hybrid, when the add-on was let
   go and for a value that is neither;
+- a room that starts again: the next in line creates it and the others join it, twice in a row, after a creator that
+  left and one that was lost, after another member had left before, and by invite with the addresses the next in line
+  sent; an end with one game left, a kick and a restart that fails or is left end the squad as before;
 - the game adapter's side: it is told of the room, the members and their messages, sends by station, and the return to
   the title leaves the room;
 - the split screen's room: made again on its port after the return to the title, and not after a leave;

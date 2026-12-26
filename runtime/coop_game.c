@@ -37,7 +37,7 @@ enum {
 
 // An adapter message (COOP_WIRE_STATE): domain, type, two bytes of 0, a sequence number, then its fields. All go to
 // one station, and each is repeated until it is answered or out of date.
-enum { HEADER = 8, DOMAIN_SESSION = 0, DOMAIN_WORLD = 1 };
+enum { HEADER = 8, DOMAIN_SESSION = 0, DOMAIN_WORLD = 1 };     // 2 is the add-on's own (coop_addon.c)
 enum {
     TYPE_STATUS = 1,        // u8: the flags below, as they are now; repeated for as long as the room is there
     TYPE_TOPIC = 2,         // three u8: the session messages' value (coop_topic.h); repeated until its answer
@@ -78,6 +78,7 @@ typedef struct Message {
 
 static atomic_int range_now, return_asked;   // the range (9c), for the menu's thread: see range_update
 static atomic_int joined_now;                // a joined game in a running session: the menu row is shown (9c)
+static atomic_uint room_now, room_played;    // the room's number (0: none), and the one the play session was begun for
 
 // The room as the add-on tells it. Under the lock.
 typedef struct {
@@ -251,6 +252,7 @@ void coop_game_room(int on, unsigned station) {
     plat_mutex_lock(&lock);
     unsigned number = told.number + (on ? 1 : 0);
     told = (Room){.number = number, .on = on, .self = station};
+    atomic_store(&room_now, on ? number : 0);
     Message *list = inbox;
     inbox = NULL;
     inbox_end = &inbox;
@@ -327,8 +329,11 @@ static void status_tell(uint8_t flags, uint64_t now) {
         if (g.room.arrival[s]) state_send(s, TYPE_STATUS, g.sequence, &flags, 1);
 }
 
+// Only into the room the play session was begun for: it still says goodbye while it closes, and in a room that started
+// again another player may be at that station.
 static int link_send(void *context, unsigned station, const void *packet, size_t size) {
     (void)context;
+    if (atomic_load(&room_now) != atomic_load(&room_played)) return 0;
     return coop_addon_send(station, COOP_WIRE_CARRIER, packet, size);
 }
 static unsigned link_budget(void *context, unsigned station) {
@@ -382,6 +387,7 @@ static void begin(Cpu *c, uint64_t controller, uint64_t now) {
         coop_addon_give_up("no memory for the play session");
         return;
     }
+    atomic_store(&room_played, g.room.number);
     g.state = RUNNING;
     session_answers_hold(1);
     g.since = now;
@@ -894,7 +900,8 @@ static void run(Cpu *c, uint64_t now) {
 // the provider and the game's own close; then, once the game has let go, our objects. That can take until the title, so
 // everything the hooks need for this session stays until then.
 static void finish(Cpu *c, uint64_t now) {
-    int late = now - g.since > END_MS;
+    // end() reads the clock after the update did: `since` can be a millisecond ahead of `now`
+    int late = now > g.since && now - g.since > END_MS;
     if (!g.players_gone) {
         uint64_t actor = world_up(now) ? player_actor() : 0;
         if (!coop_players_end(c, actor, coop_start_attached(), late) || !coop_enemies_end(c, coop_start_attached()))

@@ -95,6 +95,14 @@ int mod_native_ui_details_status(const char *owner,const char *status){
 }
 int online_addon_details_status(const char *status){return message_text_short_valid(status,ONLINE_ADDON_STATUS_MAX)&&has_details_screen()&&set_status(status);}
 void mod_native_ui_details(ModNativeDetails *out){lock();*out=details_now;unlock();}
+static char session_passcode[ONLINE_ADDON_PASSCODE_MAX+1];static unsigned session_passcodes; // the add-on's, and how many it gave
+void online_addon_session_passcode(const char *passcode){
+    if(!passcode||(*passcode&&!mod_native_ui_passcode_valid(passcode)))return;
+    lock();snprintf(session_passcode,sizeof session_passcode,"%s",passcode);++session_passcodes;unlock();
+}
+unsigned mod_native_ui_session_passcode(char *out,size_t cap){
+    if(!cap)return 0;lock();snprintf(out,cap,"%s",session_passcode);unsigned n=session_passcodes;unlock();return n;
+}
 static char toast[MESSAGE_TOAST_BYTES+1]; // a mod's ASCII text or the add-on's UTF-8 one
 int mod_native_ui_toast_valid(const char *text){return message_text_toast_valid(text);}
 int mod_native_ui_toast(const char *owner,const char *text){

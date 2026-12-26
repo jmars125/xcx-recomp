@@ -22,6 +22,8 @@ static const char *const text_zh_hant[UI_TEXT_COUNT] = {
     [UI_COOP_PLAYERS] = "玩家：",
     // the passcode field draws with the game's numeral font (ASCII and Latin-1 only): the English word stays
     [UI_COOP_COPIED] = "Copied",
+    [UI_COOP_RESTARTING] = "特遣隊正在重新建立。",
+    [UI_COOP_YOURS] = "特遣隊現在由你主持。",
     [UI_MODS_NEEDS] = "已啟用但未載入。需要 %s",
     [UI_MODS_NEEDS_BAD] = "已啟用但未載入。mod.json 的 requires 必須是名稱清單。",
     [UI_MODS_NUMBERED] = "已啟用但未載入。新增項目使用編號而非名稱。%s",

@@ -48,6 +48,9 @@ After a close the game may still hold parts of the session for a moment. They ar
 until then every hook goes on answering for the session, however long that takes: the game may end it as late as at the
 title. After ten seconds a log line says so, and a new room is left with the toast until the old session is gone.
 
+A play session sends only into the room it was begun for. It still says goodbye while it closes, and in a room that
+started again another player may be at that station: their new session would take the old packet and never complete.
+
 Messages the game cannot take yet, from a member it has not been shown, wait in memory: up to 512 for each station, so
 one station cannot use up another's place. Of a repeated session message only the latest waits.
 
@@ -113,6 +116,7 @@ has one call that returns at once. No site is in a path that runs per draw or pe
 for the add-on, and up to three other members whose messages the test hands in. It covers the start's conditions as host
 and as joiner, stations that come, leave and come back, the order of packets, sends and budgets per station, the session
 messages with repeats and a late member, a start that is refused or never up, a session the game closes or does not let
-go of, the bound on each station's waiting packets, the hooks on another thread, and that what was allocated is freed.
+go of, that a session sends nothing into a later room, the bound on each station's waiting packets, the hooks on another
+thread, and that what was allocated is freed.
 
 It does not show that the game accepts the session. That needs two copies of the game.
