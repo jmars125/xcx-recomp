@@ -26,6 +26,7 @@ PlatUdp *plat_udp_open(uint32_t ip4, uint16_t port, size_t buffer) {
     return udp_open_any(ip4 ? ip4 : PLAT_UDP_LOCALHOST, port, buffer);
 }
 uint32_t plat_udp_own_ip4(void) { return 0xc0000201u; }   // 192.0.2.1
+#include "coop_relay_server.h"
 
 // the game adapter, as this file plays it: what the add-on told it
 static int game_registered, game_rooms, game_station, game_members, game_messages, game_message_from, game_message_kind;
@@ -83,6 +84,7 @@ static char clipboard[128];
 int test_clipboard_set(const char *utf8) { return snprintf(clipboard, sizeof clipboard, "%s", utf8) > 0; }
 
 static const char *set_addon, *set_port, *set_start, *set_network, *set_address, *set_secret, *set_players;
+static const char *set_relay, *set_relay_key;
 const char *cfg_get(const char *name) {
     if (!strcmp(name, "XCX_COOP_ADDON")) return set_addon;
     if (!strcmp(name, "XCX_COOP_PORT")) return set_port;
@@ -90,6 +92,8 @@ const char *cfg_get(const char *name) {
     if (!strcmp(name, "XCX_COOP_NETWORK")) return set_network;
     if (!strcmp(name, "XCX_COOP_ADDRESS")) return set_address;
     if (!strcmp(name, "XCX_COOP_SECRET")) return set_secret;
+    if (!strcmp(name, "XCX_COOP_RELAY")) return set_relay;
+    if (!strcmp(name, "XCX_COOP_RELAY_KEY")) return set_relay_key;
     return NULL;
 }
 // The one setting the add-on reads with its default: NULL here stands for the row's "2".
@@ -201,6 +205,7 @@ static void new_run(const char *addon, const char *port, const char *start) {
     details_open = details_later = session_on = sessions_begun = 0;
     set_addon = addon, set_port = port, set_start = start, set_network = set_address = set_secret = NULL;
     set_players = "4";  // most cases fill a room of four; test_capacity takes the default
+    set_relay = set_relay_key = NULL;
     clipboard[0] = 0;
     // short periods, so a member that is lost and a room that never answers are seen in a second
     addon_times = (CoopTpConfig){.alive_ms = 50, .loss_ms = 700, .hold_ms = 100};
@@ -234,6 +239,7 @@ static int until(int (*done)(void)) {
     for (uint64_t t0 = plat_now_ms(); plat_now_ms() - t0 < 5000; plat_sleep_ms(2)) {
         coop_addon_poll();
         others_poll();
+        server_pump();
         if (done()) return 1;
     }
     return 0;
@@ -694,7 +700,7 @@ static void test_invite(void) {
     host_clear();
     wait_now = 64;
     CHECK(kept.join(passcode) == 2 && until(addon_idle) && !strcmp(told, "F64:(the game's) ") &&
-              log_has("another secret than the room's (reason 7)"), "another secret: %s|%s", told, logged);
+              log_has("another secret than the room's, or another version of the game (reason 7)"), "another secret: %s|%s", told, logged);
     others_free();
 
     // From the settings, with a secret of the player's own: the invite is the same every time.
@@ -725,6 +731,94 @@ static void test_invite(void) {
     coop_addon_init();
     CHECK(until(addon_active) && count_is(2) && !clipboard[0] && !log_has(passcode), "coop_start with an invite joins");
     others_free();
+}
+
+// A room at a relay server: created with coop_network = 2, joined with its invite.
+static char relay_text[32];
+static void relay_run(const char *relay, const char *key, const char *start) {
+    new_run("1", NULL, start);
+    set_network = "2", set_relay = relay, set_relay_key = key;
+    addon_times.loss_ms = 2000;             // two links one after the other, and time for a second try
+    coop_addon_init();
+}
+static void test_relay(void) {
+    char passcode[ONLINE_ADDON_PASSCODE_MAX + 1] = "x", want[256];
+    // Without a server or its key there is no room, and none of another kind instead.
+    static const char *const bad[][2] = {{NULL, SERVER_KEY}, {"", SERVER_KEY}, {"203.0.113.7", SERVER_KEY},
+                                         {"203.0.113.7:26900 x", SERVER_KEY}, {"relay.example:26900", SERVER_KEY},
+                                         {"203.0.113.7:26900", NULL}, {"203.0.113.7:26900", "short"}};
+    for (unsigned i = 0; i < sizeof bad / sizeof *bad; i++) {
+        relay_run(bad[i][0], bad[i][1], NULL);
+        wait_now = 70;
+        CHECK(!kept.create(passcode, sizeof passcode) && !passcode[0] && !g.session &&
+                  log_has(i < 5 ? "coop_relay is not" : "coop_relay_key is not") &&
+                  log_has("the settings make no room"),
+              "bad settings %u: %s", i, logged);
+        CHECK(!log_has("203.0.113.7") && !log_has("relay.example") && !log_has("short"), "which the log does not show");
+    }
+    relay_run(NULL, NULL, "create");
+    coop_addon_poll();
+    CHECK(!g.session && log_has("coop_start: create failed: the settings make no room"), "nor by coop_start: %s",
+          logged);
+
+    unsigned port = server_open(PLAT_UDP_LOCALHOST, 2000);
+    snprintf(relay_text, sizeof relay_text, "127.0.0.1:%u", port);
+    relay_run(relay_text, SERVER_KEY, NULL);
+    set_secret = "7q2m9xkd", set_address = "203.0.113.9";
+    wait_now = 71;
+    CHECK(kept.create(passcode, sizeof passcode) == 2 && until(addon_active), "a room at a relay: %s", logged);
+    CoopInvite invite;
+    CHECK(passcode[0] == 'R' && coop_invite_get(passcode, &invite) && invite.count == 1 &&
+              invite.address[0] == plat_udp_address(PLAT_UDP_LOCALHOST, (uint16_t)port) && strlen(invite.room) == 16 &&
+              !strcmp(invite.secret, "7Q2M9XKD"),
+          "its invite has the server's address, a room id and the secret, and no address of this computer: %s",
+          passcode);
+    snprintf(want, sizeof want, "D71:%s:%d:Players::1 / 4 E1 ", passcode, ONLINE_ADDON_MODE_DEFAULT);
+    CHECK(!strcmp(told, want), "the card gets the invite: %s", told);
+    CHECK(log_has(" of a relay server, by invite") && !log_has(passcode) && !log_has(invite.secret) &&
+              !log_has(invite.room) && !log_has("127.0.0.1") && !log_has(SERVER_KEY),
+          "the log has none of it: %s", logged);
+    CoopTpConfig c = by_invite(&invite, 0);
+    c.backend = COOP_TP_RELAY, c.room_id = invite.room, c.loss_ms = 2000;
+    CHECK(coop_session_join(other_new(0), &c) && count_is(2) && until(other0_active), "another game joins by it");
+    others_free();
+    kept.leave();
+    char before[sizeof invite.room];
+    strcpy(before, invite.room);
+    wait_now = 72, set_players = "3";
+    CHECK(kept.create(passcode, sizeof passcode) == 2 && coop_invite_get(passcode, &invite) &&
+              strcmp(before, invite.room) && until(addon_active), "the next room has another id");
+    CHECK(coop_session_capacity(g.session) == 3, "and the seats of coop_players (%u)", coop_session_capacity(g.session));
+    kept.leave();
+
+    // Another key than the server's.
+    host_clear();
+    set_relay_key = "another key";
+    wait_now = 73;
+    CHECK(kept.create(passcode, sizeof passcode) == 2 && until(addon_idle) && !strcmp(told, "F73:(the game's) ") &&
+              log_has("the relay server has another key (coop_relay_key) (reason 21)"), "%s|%s", told, logged);
+
+    // The join card takes such an invite without any setting for relays. Then with a room id the server does not have.
+    CoopInvite theirs = {.count = 1, .secret = "7Q2M9XKD", .room = SERVER_ROOM_ID,
+                         .address = {plat_udp_address(PLAT_UDP_LOCALHOST, (uint16_t)port)}};
+    c = by_invite(&theirs, 0);
+    c.backend = COOP_TP_RELAY, c.room_id = SERVER_ROOM_ID, c.relay_key = SERVER_KEY, c.loss_ms = 2000;
+    CHECK(coop_session_create(other_new(0), &c) && until(other0_active), "another game's room");
+    for (int there = 1; there >= 0; there--) {
+        if (!there) theirs.room[0] = 'Z';
+        coop_invite_put(&theirs, passcode);
+        relay_run(NULL, NULL, NULL);
+        set_network = NULL;
+        wait_now = 74;
+        CHECK(kept.join(passcode) == 2, "the join card takes the invite");
+        if (there) CHECK(count_is(2) && strstr(told, "E1 "), "and the game is in: %s|%s", told, logged);
+        else CHECK(until(addon_idle) && !strcmp(told, "F74:(the game's) ") &&
+                       log_has("the relay server has no such room (reason 19)"), "no such room: %s|%s", told, logged);
+        CHECK(!log_has(theirs.room) && !log_has(theirs.secret), "the log has none of it: %s", logged);
+        kept.leave();
+    }
+    others_free();
+    server_close();
 }
 
 // The game ends with a room up: the members are told.
@@ -794,6 +888,7 @@ static void test_game_side(void) {
 static void test_split(void) {
     plat_setenv("XCX_COUCH_SPLIT", "1280x360");
     new_run("1", NULL, "create");
+    set_network = "2";   // the player's own setting, for their other rooms: the second game needs one on this computer
     couch_port = 0;
     coop_addon_init();
     CHECK(until(addon_active) && couch_port, "a room");
@@ -828,6 +923,7 @@ static void test_split(void) {
     CHECK(addon_create(passcode, sizeof passcode) == 2 && until(addon_active) && couch_port == port,
           "the card's room keeps the port: %u", couch_port);
     plat_setenv("XCX_COUCH_SPLIT", NULL);
+    set_network = NULL;
 }
 
 static void exit_thread(void *unused) {
@@ -930,6 +1026,7 @@ int main(int argc, char **argv) {
     test_wait_closed();
     test_start_setting();
     test_invite();
+    test_relay();
     test_split();
     test_game_side();
     test_close();

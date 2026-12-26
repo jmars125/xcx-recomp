@@ -49,7 +49,7 @@ class CoopSession(unittest.TestCase):
         # the check includes coop_session.c itself
         sources = [ROOT / 'tests' / 'coop_session_check.c', rt / 'coop_transport.c', rt / 'coop_hub.c',
                    rt / 'coop_wire.c', rt / 'platform' / 'udp.c', rt / 'platform' / plat, rt / 'platform' / 'common.c']
-        sources.append(rt / 'coop_link.c')
+        sources += [rt / 'coop_link.c', rt / 'coop_relay.c']
         library = mbedtls_units.build(cc, work, env)
         include = [f'-I{d}' for d in mbedtls_units.INCLUDES]
         for opt in ('-O0', '-O2'):

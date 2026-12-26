@@ -4,7 +4,8 @@ The encrypted connection between two members of a room. It is the part of the `d
 that needs no socket: the two prove to each other that they hold the room's secret, and from then on what one sends
 only the other can read, and nobody can change it or send it twice. The code is `runtime/coop_link.c`
 (`coop_link.h`); the cryptography is all Mbed TLS ([deps/mbedtls](../../deps/mbedtls/README.md)). Its user is
-the transport's `dtls` backend ([transport.md](transport.md)), which the add-on opens for a room between computers.
+the transport's `dtls` and `relay` backends ([transport.md](transport.md), [relay.md](relay.md)), which the add-on opens
+for a room between computers.
 
 ## What it is
 
@@ -16,17 +17,19 @@ as the backend limits failed exchanges per source.
 | | |
 |---|---|
 | Roles | The lower peer id waits (DTLS server), the higher one calls |
-| Password of the exchange | SHA-256 of a label, the two peer ids, the room's generation and the secret |
+| Password of the exchange | SHA-256 of a label, the two peer ids, the creator's, the room's generation and the secret |
 | One datagram | at most 1,184 bytes: the transport's 1,200 less the 16-byte header in front |
 | One message | at most 1,155 bytes; protecting it adds 29 (record header 13, nonce 8, tag 8) |
 | Replay | DTLS's own window: a datagram seen before is dropped |
 | Loss | messages are not repeated; only the exchange at the start is |
 | Cost | 6 ms for both ends of one exchange, 1.5 µs to protect a full message (one Windows computer, -O2) |
 
-**Why the ids and the generation are in the password.** Every pair of a room has the same secret. Without the ids,
-someone between the members could connect A's link for B with A's link for C, or with C's link for A, and both ends
+**Why the ids, the creator and the generation are in the password.** Every pair of a room has the same secret. Without
+the ids, someone between the members could connect A's link for B with A's link for C, or with C's link for A, and both ends
 would come up believing the wrong name. With them such a pair derives different keys and is refused. A link of one
-generation cannot meet one of the next, for the same reason.
+generation cannot meet one of the next, for the same reason. The creator's id is there because a joiner learns from the
+hub who the creator is, and takes its seat once the link with that member is up. A false hub outside the creator's game
+could tell two joiners that the other one is the creator; with the id in the password their link is refused.
 
 **What the ids do not do.** They keep a link from being taken for another pair's, not a member from posing as another:
 anyone with the secret can derive every pair's password. The links keep out outsiders, not members; what that means
@@ -42,7 +45,7 @@ random source and a function that sends a datagram, so a link can be tested with
 |---|---|---|
 | `CONNECTING` | the exchange is under way. The waiting end stays here until someone calls | gives it a time limit (the hub's `seat_ms`) |
 | `UP` | messages of the full size can be sent | |
-| `REFUSED` | the other end holds another secret, or another view of who the two are | ends the join, and counts it against the source |
+| `REFUSED` | the other end holds another secret, or another view of who the two or the creator are | ends the join, and counts it against the source |
 | `BROKEN` | no answer in 7.5 s, or an exchange that could not be finished | opens another link |
 
 The calling end repeats an unanswered step after 0.5, 1, 2 and 4 seconds.
@@ -70,7 +73,7 @@ seat may wait, and the protected copy of the datagram's header: [transport.md](t
 ## Test
 
 `tests/coop_link_test.py` builds `tests/coop_link_check.c` at `-O0` and `-O2`, with two ends in one process and a
-network of its own. Messages of every size from 1 byte to the longest; another secret, generation or pair refused at
+network of its own. Messages of every size from 1 byte to the longest; another secret, generation, creator or pair refused at
 both ends; a datagram with each of its bytes altered, cut short at every length, repeated, or sent back; two messages
 in one datagram; 40,000 forged datagrams against a link that is up; no answer; the last step lost; 150 links over
 networks that lose, repeat, alter and shuffle up to 30% of the datagrams, where every message arrives as it was sent

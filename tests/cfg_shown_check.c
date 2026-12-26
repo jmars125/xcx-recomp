@@ -1,8 +1,8 @@
-// cfg_each_shown, the settings "Copy system info" lists (runtime/sysinfo.c): the co-op room's secret, its addresses and
-// its start setting are "(set)", from xcx.ini and from the environment alike, and no value of theirs is in the text;
-// every other setting keeps its value. A line of xcx.ini without '=' is named in the log by its number alone, since it
-// may be a private setting's. Built against runtime/cfg.c (-DCFG_C="path") by tests/cfg_shown_test.py, which
-// sets the XCX_ variables this program expects.
+// cfg_each_shown, the settings "Copy system info" lists (runtime/sysinfo.c): the co-op room's secret, its addresses,
+// its start setting, the relay server and that one's key are "(set)", from xcx.ini and from the environment alike, and
+// no value of theirs is in the text; every other setting keeps its value. A line of xcx.ini without '=' is named in the
+// log by its number alone, since it may be a private setting's. Built against runtime/cfg.c (-DCFG_C="path") by
+// tests/cfg_shown_test.py, which sets the XCX_ variables this program expects.
 #include CFG_C
 
 #include <stdarg.h>
@@ -10,10 +10,13 @@
 static const char *INI = "coop_secret = SECRET77\n"
                          "COOP_ADDRESS = 198.51.100.23:5000, 203.0.113.9\n"
                          "coop_start = \"JOINCODE\"\n"
+                         "coop_relay = 198.51.100.77:26900\n"
+                         "coop_relay_key = \"SERVERKEY\"\n"
                          "coop_network = 1\n"
                          "coop_secret LINESECRET\n";
-static const char *PRIVATE[] = {"SECRET77", "198.51.100.23", "203.0.113.9", "JOINCODE",
-                                "ENVSECRET", "192.0.2.44", "ENVSTART",   // the values the environment sets, too
+static const char *PRIVATE[] = {"SECRET77", "198.51.100.23", "203.0.113.9", "JOINCODE", "198.51.100.77",
+                                "SERVERKEY", "ENVSECRET", "192.0.2.44", "ENVSTART", "192.0.2.55",
+                                "ENVKEY",       // the values the environment sets, too
                                 "LINESECRET"};
 
 static char logged[4096];
@@ -64,13 +67,15 @@ int main(void) {
     const char *want[] = {"  COOP_SECRET = (set)\n", "  COOP_ADDRESS = (set)\n", "  COOP_START = (set)\n",
                           "  COOP_NETWORK = 1\n", "  XCX_COOP_SECRET=(set) (environment)\n",
                           "  XCX_COOP_ADDRESS=(set) (environment)\n", "  XCX_COOP_START=(set) (environment)\n",
-                          "  XCX_COOP_NETWORK=1 (environment)\n"};
+                          "  XCX_COOP_NETWORK=1 (environment)\n", "  COOP_RELAY = (set)\n",
+                          "  COOP_RELAY_KEY = (set)\n", "  XCX_COOP_RELAY=(set) (environment)\n",
+                          "  XCX_COOP_RELAY_KEY=(set) (environment)\n"};
     for (size_t i = 0; i < sizeof want / sizeof *want; i++) CHECK(strstr(text, want[i]), "no '%.*s' in:\n%s",
                                                                   (int)strlen(want[i]) - 1, want[i], text);
     for (size_t i = 0; i < sizeof PRIVATE / sizeof *PRIVATE; i++)
         CHECK(!strstr(text, PRIVATE[i]), "'%s' is in the text:\n%s", PRIVATE[i], text);
 
-    CHECK(strstr(logged, "line 5"), "the log doesn't name the line without '=': '%s'", logged);
+    CHECK(strstr(logged, "line 7"), "the log doesn't name the line without '=': '%s'", logged);
     for (size_t i = 0; i < sizeof PRIVATE / sizeof *PRIVATE; i++)
         CHECK(!strstr(logged, PRIVATE[i]), "'%s' is in the log: '%s'", PRIVATE[i], logged);
 

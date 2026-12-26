@@ -1,6 +1,6 @@
-"""The settings "Copy system info" lists: tests/cfg_shown_check.c against runtime/cfg.c shows COOP_SECRET, COOP_ADDRESS
-and COOP_START as "(set)", from xcx.ini and from the environment, with none of their values in the text; and
-runtime/sysinfo.c takes its settings from cfg_each_shown. No game files.
+"""The settings "Copy system info" lists: tests/cfg_shown_check.c against runtime/cfg.c shows COOP_SECRET, COOP_ADDRESS,
+COOP_START, COOP_RELAY and COOP_RELAY_KEY as "(set)", from xcx.ini and from the environment, with none of their values
+in the text; and runtime/sysinfo.c takes its settings from cfg_each_shown. No game files.
 
     python tests/cfg_shown_test.py     (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>; it skips without one,
                                         unless XCX_REQUIRE_CLANG=1, as on CI, makes that a failure)
@@ -55,7 +55,7 @@ class SystemInfoSettings(unittest.TestCase):
                         f'-DCFG_C="{cfg_c}"', str(ROOT / 'tests' / 'cfg_shown_check.c'), '-o', str(exe)],
                        check=True, env=env)
         env.update(XCX_COOP_SECRET='ENVSECRET', XCX_COOP_ADDRESS='192.0.2.44', XCX_COOP_START='ENVSTART',
-                   XCX_COOP_NETWORK='1')
+                   XCX_COOP_NETWORK='1', XCX_COOP_RELAY='192.0.2.55:26900', XCX_COOP_RELAY_KEY='ENVKEY')
         r = subprocess.run([str(exe)], capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('cfg_shown_check: ok', r.stdout)

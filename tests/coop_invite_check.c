@@ -23,9 +23,12 @@ static uint32_t rnd(void) {
     return state;
 }
 
+// With `count` addresses, or with 0 for a room at a relay.
 static CoopInvite random_invite(unsigned count) {
-    CoopInvite in = {.count = count};
-    uint8_t r[5];
+    CoopInvite in = {.count = count ? count : 1};
+    uint8_t r[5], id[10];
+    for (int i = 0; i < 10; i++) id[i] = (uint8_t)rnd();
+    if (!count) coop_invite_room(id, in.room), count = 1;
     for (int i = 0; i < 5; i++) r[i] = (uint8_t)rnd();
     coop_invite_secret(r, in.secret);
     for (unsigned i = 0; i < count; i++)
@@ -36,14 +39,14 @@ static CoopInvite random_invite(unsigned count) {
 static int same(const CoopInvite *a, const CoopInvite *b) { return !memcmp(a, b, sizeof *a); }
 
 static void test_there_and_back(void) {
-    static const size_t lengths[] = {0, 21 + 4, 31 + 6, 40 + 7};
+    static const size_t lengths[] = {37 + 7, 21 + 4, 31 + 6, 40 + 7};
     for (int round = 0; round < 3000; round++) {
-        unsigned count = 1 + round % COOP_INVITE_ADDRESSES;
+        unsigned count = (unsigned)round % (COOP_INVITE_ADDRESSES + 1);
         CoopInvite in = random_invite(count), out;
         char text[COOP_INVITE_MAX + 1], typed[2 * COOP_INVITE_MAX + 1];
         CHECK(coop_invite_put(&in, text) && strlen(text) == lengths[count], "%u addresses: %s", count, text);
         CHECK(coop_invite_get(text, &out) && same(&in, &out), "%s read back", text);
-        CHECK(text[0] >= 'D' && text[0] <= 'F', "an invite begins with a letter: %s", text);
+        CHECK(text[0] == "RDEF"[count], "an invite begins with a letter: %s", text);
         // As a player may type it: lower case, the look-alikes, spaces for hyphens or neither.
         char *t = typed;
         for (const char *p = text; *p; p++) {
@@ -64,8 +67,8 @@ static void test_there_and_back(void) {
 
 static void test_mistakes(void) {
     CoopInvite out, none = {0};
-    for (unsigned round = 0; round < 60; round++) {
-        CoopInvite in = random_invite(1 + round % COOP_INVITE_ADDRESSES);
+    for (unsigned round = 0; round < 80; round++) {
+        CoopInvite in = random_invite(round % (COOP_INVITE_ADDRESSES + 1));
         char text[COOP_INVITE_MAX + 1], bad[COOP_INVITE_MAX + 2];
         coop_invite_put(&in, text);
         size_t n = strlen(text);
@@ -92,7 +95,7 @@ static void test_mistakes(void) {
             }
         }
     }
-    static const char *const no[] = {"", "-", "24872", "80", "D", "hello", "DDDDD-DDDDD-DDDDD-DDDDD-D",
+    static const char *const no[] = {"", "-", "24872", "80", "D", "hello", "DDDDD-DDDDD-DDDDD-DDDDD-D", "R",
                                      "D0000-00000-00000-00000-0", "D1234-5678U-00000-00000-0", "D\xc3\xa4"};
     for (unsigned i = 0; i < sizeof no / sizeof *no; i++) CHECK(!coop_invite_get(no[i], &out), "\"%s\" is none", no[i]);
     CHECK(!coop_invite_get(NULL, &out), "nor is nothing");
@@ -100,9 +103,9 @@ static void test_mistakes(void) {
     int taken = 0;
     for (int round = 0; round < 2000000; round++) {
         char text[COOP_INVITE_MAX + 8];
-        size_t n = round % 2 ? 21 : rnd() % sizeof text;
+        size_t n = round % 4 == 1 ? 21 : round % 4 == 3 ? 37 : rnd() % sizeof text;
         for (size_t i = 0; i < n; i++) text[i] = letters[rnd() % 32];
-        if (n) text[0] = "DEF"[rnd() % 3];
+        if (n) text[0] = "DEFR"[n == 37 ? 3 : rnd() % 4];
         text[n] = 0;
         if (!coop_invite_get(text, &out)) continue;
         taken++;
@@ -129,6 +132,26 @@ static void test_put_refuses(void) {
     CHECK(!coop_invite_put(&in, text), "a short secret");
     in = good, in.secret[0] = 'U';
     CHECK(!coop_invite_put(&in, text), "a character that is none");
+    good = random_invite(0);
+    in = good, in.room[15] = 0;
+    CHECK(!coop_invite_put(&in, text), "a short room id");
+    in = good, in.room[3] = '*';
+    CHECK(!coop_invite_put(&in, text), "a character in it that is none");
+    in = good, in.count = 2, in.address[1] = in.address[0];
+    CHECK(!coop_invite_put(&in, text), "a room at two relays");
+}
+
+// The texts written out in docs/sim-online/invite.md: an invite of today is read by the game of tomorrow.
+static void test_known(void) {
+    static const char *const texts[] = {"D7Q2M-9XKDS-C0722-B150Y-W",
+                                        "R7Q2M-9XKDS-C0722-B92G0-12345-6789A-BCDEF-AP"};
+    for (unsigned i = 0; i < 2; i++) {
+        CoopInvite in = {.count = 1, .address = {0xcb007109ull << 16 | (i ? 26900 : 24872)}, .secret = "7Q2M9XKD"}, out;
+        char text[COOP_INVITE_MAX + 1];
+        if (i) strcpy(in.room, "0123456789ABCDEF");
+        CHECK(coop_invite_put(&in, text) && !strcmp(text, texts[i]), "%s, not %s", text, texts[i]);
+        CHECK(coop_invite_get(texts[i], &out) && same(&in, &out), "%s read", texts[i]);
+    }
 }
 
 static void test_settings(void) {
@@ -151,11 +174,23 @@ static void test_settings(void) {
     CHECK(!strcmp(secret, "00000000"), "every bit counts: %s", secret);
     coop_invite_secret(high, secret);
     CHECK(!strcmp(secret, "ZZZZZZZZ"), "every bit counts: %s", secret);
+    uint8_t ten[10] = {0};
+    char room[COOP_INVITE_ROOM + 1], other[COOP_INVITE_ROOM + 1];
+    coop_invite_room(ten, room);
+    CHECK(!strcmp(room, "0000000000000000"), "a room id: %s", room);
+    for (int bit = 0; bit < 80; bit++) {
+        memset(ten, 0, sizeof ten), ten[bit / 8] = (uint8_t)(1 << bit % 8);
+        coop_invite_room(ten, other);
+        int differ = 0;
+        for (int i = 0; i < COOP_INVITE_ROOM; i++) differ += other[i] != room[i];
+        CHECK(differ == 1 && strlen(other) == COOP_INVITE_ROOM, "bit %d is one character's: %s", bit, other);
+    }
 }
 
 int main(void) {
     test_there_and_back();
     test_mistakes();
+    test_known();
     test_put_refuses();
     test_settings();
     printf("coop_invite: %d checks, %d failures\n", checks, failures);

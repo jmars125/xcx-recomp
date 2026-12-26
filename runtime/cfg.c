@@ -101,7 +101,7 @@ int cfg_known(const char *name) {
 }
 
 // The settings whose value must not be in text a player posts: a way into their room, their addresses.
-static const char *const PRIVATE_KEYS[] = {"COOP_SECRET", "COOP_ADDRESS", "COOP_START"};
+static const char *const PRIVATE_KEYS[] = {"COOP_SECRET", "COOP_ADDRESS", "COOP_START", "COOP_RELAY", "COOP_RELAY_KEY"};
 
 static int private_key(const char *key) {
     for (size_t i = 0; i < sizeof PRIVATE_KEYS / sizeof *PRIVATE_KEYS; i++)

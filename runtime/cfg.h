@@ -59,8 +59,9 @@ int cfg_last_save_ok(void);
 // Every setting with a value, for a bug report ("Copy system info"): the xcx.ini and cfg_set keys (name without
 // XCX_, upper case; from_env 0), then the known XCX_ variables the environment sets (from_env 1).
 void cfg_each_active(void (*cb)(const char *key, const char *value, int from_env, void *ctx), void *ctx);
-// The same for text a player posts: a value of COOP_SECRET, COOP_ADDRESS or COOP_START (a way into their room, their
-// addresses) is given as "(set)", from xcx.ini and from the environment alike.
+// The same for text a player posts: a value of COOP_SECRET, COOP_ADDRESS, COOP_START, COOP_RELAY or COOP_RELAY_KEY (a
+// way into their room, their addresses, somebody's server) is given as "(set)", from xcx.ini and from the environment
+// alike.
 void cfg_each_shown(void (*cb)(const char *key, const char *value, int from_env, void *ctx), void *ctx);
 // The text of an xcx.ini for the same use: those settings' values replaced, also in a line without '=' and in one that
 // is commented out. malloc'd, with a closing zero that *out_n leaves out; NULL without memory.

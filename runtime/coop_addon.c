@@ -4,8 +4,9 @@
 // online_ext_session, which is how the rest of the runtime learns that a squad of real players is on.
 //
 // Rooms. A passcode of digits is a port: a room between games on this computer, on the transport's `loopback` backend.
-// Any other is an invite (coop_invite.h): a room between computers, on `dtls`. The setting coop_network says which kind
-// this game creates; it joins either. Room, room_new and room_of are the places that know.
+// Any other is an invite (coop_invite.h): a room between computers, on `dtls`, or on `relay` when it has a room id. The
+// setting coop_network says which kind this game creates; it joins any. Room, room_new and room_of are the places that
+// know.
 //
 // Threads. The cards' handlers run on the game's UI thread and the poll on the thread that reads the controller; the
 // session takes calls from one thread at a time, so one lock is around every use of it. The session's callbacks run
@@ -23,6 +24,7 @@
 #include "coop_couch.h"
 #include "coop_game.h"
 #include "coop_invite.h"
+#include "coop_relay.h"
 #include "coop_session.h"
 #include "host.h"
 #include "platform/platform.h"
@@ -30,7 +32,10 @@
 
 static const char addon_name[] = "co-op";
 
-// What names a room: a port on this computer, or with a `count` in it an invite.
+_Static_assert(COOP_INVITE_ROOM == COOP_RELAY_ROOM_ID, "the invite holds a relay's room id");
+
+// What names a room: a port on this computer, or with a `count` in it an invite. Of a room at a relay the port is the
+// server's.
 typedef struct {
     unsigned port;
     unsigned capacity;      // a room this game creates: its seats
@@ -60,7 +65,8 @@ static struct {
 } g;
 
 // The leave at the game's end (coop_addon_exit). Not in `g`: the thread serves every room of the process.
-enum { EXIT_WAIT_MS = 500 };    // a leave takes the transport's two threads one receive wait each, about 20 ms
+enum { EXIT_WAIT_MS = 500 };    // a leave takes the transport's two threads one receive wait each, about 20 ms, and at a
+                                // relay also what is left of making the keys: 70 ms on a Steam Deck
 static atomic_int exit_asked;   // set with no lock held: the asker can be a signal handler on the waiting thread
 static PlatMutex exit_lock;     // the waiting thread's own, for exit_wake; nobody else takes it
 static PlatCond exit_wake;
@@ -77,10 +83,14 @@ static const char *reason_words(unsigned reason) {
     case COOP_HUB_CLOSED: return "the room closed";
     case COOP_HUB_NOT_MEMBER: return "not a member";
     case COOP_HUB_NOT_SEATED: return "the seat was not confirmed";
-    case COOP_HUB_REFUSED: return "another secret than the room's";
+    case COOP_HUB_REFUSED: return "another secret than the room's, or another version of the game";
     case COOP_TP_NO_ANSWER: return "no answer";
     case COOP_TP_FULL: return "the room is full";
     case COOP_TP_OVERRUN: return "the game fell behind the room";
+    case COOP_TP_NO_ROOM: return "the relay server has no such room";
+    case COOP_TP_RELAY_BUSY: return "the relay server is busy or full";
+    case COOP_TP_RELAY_KEY: return "the relay server has another key (coop_relay_key)";
+    case COOP_TP_RELAY_NO: return "the relay server opens no rooms, or is of another version";
     case COOP_SESSION_OWNER_LEFT: return "the owner left";
     default: return "no reason given";
     }
@@ -269,7 +279,9 @@ static int begin(int create, const Room *room, unsigned wait) {
     config.port = (uint16_t)room->port;
     if (*invite->secret) config.backend = COOP_TP_DTLS, config.secret = invite->secret,
                          config.secret_size = COOP_INVITE_SECRET;
-    if (*invite->secret && !create) {
+    if (*invite->room) config.backend = COOP_TP_RELAY, config.room_id = invite->room,
+                       config.relay_key = create ? cfg_get("XCX_COOP_RELAY_KEY") : NULL;
+    if (*invite->secret && (!create || *invite->room)) {
         config.ip4 = (uint32_t)(invite->address[0] >> 16), config.port = (uint16_t)invite->address[0];
         for (unsigned i = 1; i < invite->count; i++) config.also[i - 1] = invite->address[i];
     }
@@ -287,7 +299,7 @@ static int begin(int create, const Room *room, unsigned wait) {
     g.port = coop_session_port(g.session);
     g.room = *room;
     g.room.port = g.port;
-    if (create && *invite->secret) add_addresses(&g.room.invite, g.port);
+    if (create && *invite->secret && !*invite->room) add_addresses(&g.room.invite, g.port);
     if (!exit_ready) {
         exit_ready = plat_thread_spawn(exit_main, NULL, "coop exit", PLAT_STACK_MIN);
         if (!exit_ready) rt_log("coop: no thread for the leave at the game's end: the others would see a lost game");
@@ -298,7 +310,16 @@ static int begin(int create, const Room *room, unsigned wait) {
 }
 
 // Which kind of room it is, for the log. Never the invite itself: players post their logs.
-static const char *kind_words(void) { return g.room.invite.count ? ", by invite" : ""; }
+static const char *kind_words(void) {
+    return *g.room.invite.room ? " of a relay server, by invite" : g.room.invite.count ? ", by invite" : "";
+}
+
+// A room this game creates that could not be begun, and why. `asker` goes before the words: "coop_start: " or nothing.
+static void log_unopened(const char *asker, const Room *room) {
+    if (*room->invite.room) rt_log("coop: %screate failed: no socket for the relay server could be opened", asker);
+    else rt_log("coop: %screate failed: port %u (0: any free one) could not be opened (is it in use?)", asker,
+                room->port);
+}
 
 // The port a created room takes: the setting coop_port, 0 or unset for one the OS picks.
 static unsigned create_port(void) {
@@ -317,19 +338,48 @@ static unsigned create_capacity(void) {
     return 2;
 }
 
-// The room the settings have this game create, by the card too. The split screen's first game keeps one port, any free one
-// at first: its second game knows the room by it. The lock is held.
-static void room_new(Room *room) {
+// What a room at a relay takes besides the secret: the server, whose key has to be there, and an id of its own. 0, and
+// says why, without them: another kind of room than the settings ask for would be one nobody can join.
+static int room_at_relay(Room *room) {
+    const char *server = cfg_get("XCX_COOP_RELAY");
+    uint8_t random[10];
+    size_t used = 0;
+    room->invite.address[0] = server ? coop_invite_address(server, 0, &used) : 0;
+    if (!room->invite.address[0] || server[used]) {
+        rt_log("coop: coop_network = 2 needs a relay server: coop_relay is not a.b.c.d:port");
+        return 0;
+    }
+    if (!coop_relay_key_ok(cfg_get("XCX_COOP_RELAY_KEY"))) {
+        rt_log("coop: coop_network = 2 needs the relay server's key: coop_relay_key is not %d to %d characters",
+               COOP_RELAY_KEY_MIN, COOP_RELAY_KEY_MAX);
+        return 0;
+    }
+    if (!plat_random(random, sizeof random)) {
+        rt_log("coop: no random numbers for a room id");
+        return 0;
+    }
+    coop_invite_room(random, room->invite.room);
+    room->invite.count = 1;
+    return 1;
+}
+
+// The room the settings have this game create, by the card too. 0 when they make none. The split screen's first game
+// keeps one port, any free one at first: its second game knows the room by it, on this computer, whatever coop_network
+// says. The lock is held.
+static int room_new(Room *room) {
     memset(room, 0, sizeof *room);
-    room->port = coop_couch_split() ? g.couch_port : create_port();
     room->capacity = create_capacity();
-    const char *network = cfg_get("XCX_COOP_NETWORK"), *secret = cfg_get("XCX_COOP_SECRET");
-    if (!network || strcmp(network, "1")) return;
-    if (secret && *secret && coop_invite_secret_get(secret, room->invite.secret)) return;
+    const char *network = coop_couch_split() ? NULL : cfg_get("XCX_COOP_NETWORK"), *secret = cfg_get("XCX_COOP_SECRET");
+    int relay = network && !strcmp(network, "2");
+    if (relay && !room_at_relay(room)) return 0;
+    room->port = relay ? 0 : coop_couch_split() ? g.couch_port : create_port();
+    if (!relay && (!network || strcmp(network, "1"))) return 1;
+    if (secret && *secret && coop_invite_secret_get(secret, room->invite.secret)) return 1;
     if (secret && *secret) rt_log("coop: coop_secret is not %d letters and digits: a new one", COOP_INVITE_SECRET);
     uint8_t random[5];
     if (plat_random(random, sizeof random)) coop_invite_secret(random, room->invite.secret);
-    else rt_log("coop: no random numbers for a secret: the room is for this computer only");
+    else rt_log("coop: no random numbers for a secret: %s", relay ? "no room" : "the room is for this computer only");
+    return !relay || *room->invite.secret;
 }
 
 // The Create Private Squad card. 2: the room is being made, and on_session answers the card's wait.
@@ -337,12 +387,14 @@ static int addon_create(char *passcode, int passcode_cap) {
     Room room;
     if (passcode && passcode_cap > 0) passcode[0] = 0;
     plat_mutex_lock(&g.lock);
-    room_new(&room);
+    int made = room_new(&room);
     int ok = 0;
     if (g.session && coop_session_state(g.session) != COOP_SESSION_IDLE) {
         rt_log("coop: create refused: this game is already in the room on port %u", g.port);
+    } else if (!made) {
+        rt_log("coop: create failed: the settings make no room");
     } else if (!begin(1, &room, online_addon_wait())) {
-        rt_log("coop: create failed: port %u (0: any free one) could not be opened (is it in use?)", room.port);
+        log_unopened("", &room);
     } else {
         // the same passcode the answer carries, for a caller that reads the buffer
         if (passcode && passcode_cap > 0) passcode_of(&g.room, passcode, (size_t)passcode_cap);
@@ -436,12 +488,9 @@ static void start_from_settings(void) {
     }
     Room room;
     if (!strcmp(set, "create")) {
-        room_new(&room);
-        if (begin(1, &room, 0)) rt_log("coop: coop_start: creating a room on port %u%s", g.port, kind_words());
-        else {
-            rt_log("coop: coop_start: create failed: the room's port %u could not be opened (is it in use?)", room.port);
-            couch_again();
-        }
+        if (!room_new(&room)) rt_log("coop: coop_start: create failed: the settings make no room");
+        else if (begin(1, &room, 0)) rt_log("coop: coop_start: creating a room on port %u%s", g.port, kind_words());
+        else log_unopened("coop_start: ", &room), couch_again();
     } else if (room_of(set, &room)) {
         if (begin(0, &room, 0)) rt_log("coop: coop_start: joining the room on port %u%s", g.port, kind_words());
         else rt_log("coop: coop_start: join failed: no socket could be opened"), couch_again();

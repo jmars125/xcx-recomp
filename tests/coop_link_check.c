@@ -52,8 +52,9 @@ static void sent(void *context, const uint8_t *datagram, size_t size) {
 }
 
 static CoopLinkConfig config(End *e, unsigned self, unsigned peer) {
-    return (CoopLinkConfig){.self = (uint8_t)self, .peer = (uint8_t)peer, .generation = GENERATION, .secret = secret,
-                            .secret_size = sizeof secret - 1, .send = sent, .random = test_random, .context = e};
+    return (CoopLinkConfig){.self = (uint8_t)self, .peer = (uint8_t)peer, .creator = 1, .generation = GENERATION,
+                            .secret = secret, .secret_size = sizeof secret - 1, .send = sent, .random = test_random,
+                            .context = e};
 }
 
 static void open_end(End *e, const CoopLinkConfig *c) {
@@ -106,6 +107,8 @@ static void configs(void) {
     CHECK((c = good, c.self = 0, !coop_link_open(&c, 0)));
     CHECK((c = good, c.peer = COOP_MAX_PEERS + 1, !coop_link_open(&c, 0)));
     CHECK((c = good, c.peer = 1, !coop_link_open(&c, 0)));
+    CHECK((c = good, c.creator = 0, !coop_link_open(&c, 0)));
+    CHECK((c = good, c.creator = COOP_MAX_PEERS + 1, !coop_link_open(&c, 0)));
     CHECK((c = good, c.secret = NULL, !coop_link_open(&c, 0)));
     CHECK((c = good, c.secret_size = 0, !coop_link_open(&c, 0)));
     CHECK((c = good, c.secret_size = COOP_LINK_SECRET_MAX + 1, !coop_link_open(&c, 0)));
@@ -147,6 +150,10 @@ static void refusals(void) {
     // The same secret and another pair: peer 3's call to peer 2 led to peer 1, and to peer 3's own waiting end.
     c = config(&b, 3, 2), mismatch(one, c);
     one = config(&a, 3, 4), mismatch(one, config(&b, 3, 1));
+    // Two joiners that a false hub told that the other one is the creator, and two that know another one.
+    one = config(&a, 2, 3), two = config(&b, 3, 2);
+    one.creator = 3, two.creator = 2, mismatch(one, two);
+    one.creator = 1, two.creator = 4, mismatch(one, two);
 }
 
 static void altered_and_repeated(void) {

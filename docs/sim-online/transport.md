@@ -23,8 +23,8 @@ The functions take a handle because a test runs four transports in one process; 
 
 | Event | Meaning |
 |---|---|
-| `COOP_TP_JOINED` | this game has its seat: its peer id and the creator's (the room's generation is `coop_tp_generation` from then on). The first event, unless the join fails: then `ENDED` (`FULL`, `NO_ANSWER`, or the hub's reason) is the only one |
-| `COOP_TP_PEER_JOINED` | another member, by peer id. The members that were there before this game follow its `JOINED`; on `dtls` each once the link with it is up |
+| `COOP_TP_JOINED` | this game has its seat: its peer id and the creator's (the room's generation is `coop_tp_generation` from then on). The first event, unless the join fails: then `ENDED` (`FULL`, `NO_ANSWER`, the hub's reason, or one of `relay`'s) is the only one |
+| `COOP_TP_PEER_JOINED` | another member, by peer id. The members that were there before this game follow its `JOINED`; on `dtls` and `relay` each once the link with it is up |
 | `COOP_TP_PEER_LEFT` | a member left, with the hub's reason (left, lost, kicked); 0 when the hub's notice was lost and the keep-alive's answer showed it |
 | `COOP_TP_MESSAGE` | a whole message: sender, kind, bytes, and whether it was sent to all |
 | `COOP_TP_ENDED` | the room is over for this game, with the reason. It comes after everything received before the end; nothing follows it, and the poll that reports it returns |
@@ -84,7 +84,7 @@ frees what the poll is reading; the game closes after the poll that reported `EN
    address that it does not take is not a word from its hub; the next room on the same port answers an old room's
    member too. After 10 s (`loss_ms`) without, the room has ended for this game with `COOP_TP_NO_ANSWER`. A join has
    the same time from its beginning, whatever the hub said meanwhile: one that is never answered, or is answered
-   `CHALLENGE` each time and never gets a seat, ends the same way. The hub gives up a member it has not heard for the
+   `CHALLENGE` each time and never gets a seat, ends the same way (on `relay` after 9/5 of it, [relay.md](relay.md)). The hub gives up a member it has not heard for the
    same time. Both are well under the roughly 30 s at which the game's reliable channel closes a session by itself.
    `alive_ms` must be less than `loss_ms`; `coop_tp_open` refuses a config where it is not.
 5. Closing: a member says `END`; if that is lost the hub notices the silence. The creator's hub says `END` to every
@@ -138,7 +138,8 @@ movement from being sent when the answer is too small (issue #396, "Budget"). `c
 counts once: the budget is in the game's packets, not in datagrams. `STATE` and `LINK` do not count. For a peer id
 that is no member the answer is 0.
 
-A backend with a real limit (a relay's rate, a congested link) answers less; the interface does not change.
+All three backends answer the same. One with a limit of its own (a congested link) could answer less; the interface
+does not change.
 
 ## The `loopback` backend
 
@@ -239,12 +240,19 @@ twice and hold as many back, 40 rooms of three each: 0.7 s on average until ever
 waits for none of it (its longest poll in the test went from 4.2 ms to 0.6 ms when the two stopped sharing a lock).
 Sending a full datagram costs the game's thread 1.5 µs more than `loopback` ([link.md](link.md)).
 
+## The `relay` backend
+
+The same pairs as on `dtls`, with the hub on a server that everyone can reach, the creator included. The config has the
+server's address in `ip4` and `port`, the room's id there in `room_id`, and to create `relay_key`. No game runs a hub
+thread. What a game and the hub say to each other goes through one more link, between that game and the server, which
+only the transport's thread uses. [relay.md](relay.md) has the messages, who confirms a seat, what a game does when the
+server refuses, and what a server that lies can't do.
+
 ## What is not here yet
 
 - The game does not call it. The backend object the game talks to (capacity, send, the packet count per pass) is
   connected in the adapter's pull requests.
 - Help for a creator behind a router: the port is passed on by hand ([invite.md](invite.md)).
-- `relay`, another backend below the same five functions.
 - A kick. The hub has it; the transport gets a call for it when the session layer has a use.
 - A measured loss time and datagram size. 10 s and 1,200 are the plan's starting values.
 
@@ -259,13 +267,14 @@ leaves, one that falls silent, a hub that closes and one that never answers; a g
 loads; a queue that overflows; a second room on the same port with a given generation; a full budget of full packets
 in one pass.
 
-All but the bare sockets' part runs on both backends. `dtls` has its own in their place: another secret, which its
+All but the bare sockets' part runs on every backend. `dtls` has its own in their place: another secret, which its
 game hears and the room does not, and the wait after it; a seat that never gets a link; a member with the secret that
 speaks in another's name, in another generation, to another destination and openly; a relay on the way that looks for
 readable messages, sends every datagram of a session again in both directions, cut short and changed, and makes up
 the hub's and the joiner's words with the right ids, generation and token; six rooms of three over networks that lose,
 repeat and reorder 2 to 12% of the datagrams, where every message arrives as it was sent and at most once; a cut
-between two joiners that ends, and one that does not; a room on every network of the computer.
+between two joiners that ends, and one that does not; a room on every network of the computer. `relay`'s own cases are
+in [relay.md](relay.md).
 
 A second bare socket plays the hub for one joiner, to test what the hub would otherwise do first: `CHALLENGE` and the
 cookie; a `WELCOME` with a creator or seat that is none; the `ALIVE` answer making up for notices that were never

@@ -1,10 +1,11 @@
-"""runtime/coop_transport.c through tests/coop_transport_check.c: the co-op transport on its two backends, with real UDP
-sockets on 127.0.0.1 and real threads. Four games in one process join a room, send each other messages of every size
+"""runtime/coop_transport.c through tests/coop_transport_check.c: the co-op transport on its three backends, with real
+UDP sockets on 127.0.0.1 and real threads. Four games in one process join a room, send each other messages of every size
 class (split and joined), and leave; a message to all; the packet budget per pass; what the hub drops, seen from the
 receiving game; a member that leaves, one that falls silent and a hub that never answers; a game that does not poll
 while it loads; a queue that overflows; a second room on the same port. On dtls also another secret, a member that
 lies about who it is, someone on the way who reads, repeats and makes up datagrams, networks that lose and reorder,
-and a cut between two members. No game files.
+and a cut between two members. On relay, with the small server of tests/coop_relay_server.h, the same again and the
+server's answers, seats the creator refuses, and a server and a member that lie. No game files.
 
     python tests/coop_transport_test.py   (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>; it skips without
                                             one, unless XCX_REQUIRE_CLANG=1, as on CI, makes that a failure)
@@ -15,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -78,18 +80,26 @@ class CoopTransport(unittest.TestCase):
         # the game is left out: the check stubs the one call the platform file makes into it
         sources = [ROOT / 'tests' / 'coop_transport_check.c', rt / 'coop_transport.c', rt / 'coop_hub.c',
                    rt / 'coop_wire.c', rt / 'platform' / 'udp.c', rt / 'platform' / plat, rt / 'platform' / 'common.c']
-        sources.append(rt / 'coop_link.c')
+        sources += [rt / 'coop_link.c', rt / 'coop_relay.c']
         library = mbedtls_units.build(cc, work, env)
         include = [f'-I{d}' for d in mbedtls_units.INCLUDES]
+        exes = {}
         for opt in ('-O0', '-O2'):
+            exes[opt] = exe.with_name(exe.stem + opt + exe.suffix)
             # -g: a crash report names functions and lines (symbolized)
             subprocess.run([cc, opt, '-g', '-std=gnu11', '-Wall', '-Wno-unused-function', '-I', str(rt),
-                            *include, *map(str, sources), *library, '-o', str(exe), *libs],
+                            *include, *map(str, sources), *library, '-o', str(exes[opt]), *libs],
                            check=True, env=env, cwd=ROOT)
-            for backend in ('loopback', 'dtls'):
-                r = subprocess.run([str(exe), backend], capture_output=True, text=True, env=env, timeout=600)
-                self.assertEqual(r.returncode, 0, symbolized(cc, exe, r.stdout) + r.stderr)
-                print(opt, r.stdout.splitlines()[-1])
+
+        # They mostly wait, for time to pass: side by side they take as long as the longest one.
+        def run(job):
+            return subprocess.run([str(exes[job[0]]), job[1]], capture_output=True, text=True, env=env, timeout=600)
+        jobs = [(opt, backend) for opt in exes for backend in ('loopback', 'dtls', 'relay', 'relay-server')]
+        with ThreadPoolExecutor(len(jobs)) as pool:
+            results = list(pool.map(run, jobs))
+        for (opt, _), r in zip(jobs, results):
+            self.assertEqual(r.returncode, 0, symbolized(cc, exes[opt], r.stdout) + r.stderr)
+            print(opt, r.stdout.splitlines()[-1])
 
 
 if __name__ == '__main__':

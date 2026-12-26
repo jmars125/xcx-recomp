@@ -9,18 +9,29 @@
 // datagram, and inside it is what `loopback` sends openly: a whole co-op datagram with its own header, or a control
 // message between a joiner and the hub, which the creator's game passes on. docs/sim-online/transport.md, "The dtls
 // backend", has the rules. A pair's `lock` may be taken with `room_lock` held, `lock` with nothing.
+//
+// The relay backend has the same pairs, and its hub on a server: no game runs one. What a game and the hub say to each
+// other goes through a link of its own (coop_relay.h), which is the transport's thread's.
 #include "coop_transport.h"
 
 #include <stdlib.h>
 #include <string.h>
 
+#include "mbedtls/platform_util.h"
 #include "platform/platform.h"
 
-// WAITING: dtls, this game has a provisional seat, and the link with the creator has to come up.
+// WAITING: dtls and relay, this game has a provisional seat, and the link with the creator has to come up.
 enum { OPENING, WAITING, MEMBER, ENDED };
 enum { DATAGRAM = 0 };              // an Entry's type besides the COOP_TP_ events: a received datagram, not yet joined
 enum { HELLO_MS = 250, HUB_TICK_MS = 50, WAIT_MS = 10 };
 enum { REOPEN_MS = 500 };           // a link that failed is begun again this long after it was begun
+// relay: a creator repeats what it says of a seat that waits; a server reads only so many messages a second of
+// one game. A try that found the server busy is begun again after BUSY_MS. A second refusal in a row is believed: the
+// word of it comes openly, so the first may be somebody else's. A link that broke off is begun again REOPEN_MS after it
+// was begun, twice as long after each further one, BROKEN_DOUBLINGS times. Each pair link that is begun is one guess at
+// the pair secret for whoever is at its other end, and that may be the server: it says who is in the room. After
+// GUESSES of them that never came up a game begins one a GUESS_MS, whoever it is for.
+enum { SEAT_MS = 250, BUSY_MS = 2000, REFUSALS = 2, BROKEN_DOUBLINGS = 3, GUESSES = 8, GUESS_MS = 1000 };
 // An address whose joiner got no link up is not heard for PENALTY_MS, twice as long after each further time.
 enum { PENALTIES = 64, PENALTY_MS = 250, PENALTY_DOUBLINGS = 7 };
 
@@ -50,6 +61,7 @@ typedef struct {
     int was_up;
     uint64_t address;               // at the creator, while the seat waits: where the joiner's HELLO came from
     uint64_t opened, heard, spoke;
+    uint64_t decided;               // relay, at the creator: when it last said whether the seat counts
 } Pair;
 
 struct CoopTp {
@@ -76,7 +88,18 @@ struct CoopTp {
         uint64_t until;
     } penalty[PENALTIES];
 
-    Pair pair[COOP_MAX_PEERS];      // dtls: [peer - 1]
+    // relay: the transport's thread's, and coop_tp_close's once that has stopped.
+    CoopRelay relay;
+    CoopRelayKeys keys;
+    char room_id[COOP_RELAY_ROOM_ID + 1], relay_key[COOP_RELAY_KEY_MAX + 1];
+    uint64_t tried;                 // when this try began
+    unsigned refusals, broken;      // tries the server refused, and links to it that broke off
+    int busy;                       // the last try that got an answer found the server busy
+    int asked;                      // a creator's: it asked for the room, so that may be there and its name taken
+    unsigned guesses;               // pair links begun that did not come up (yet),
+    uint64_t guessed;               // and when the last one was begun
+
+    Pair pair[COOP_MAX_PEERS];      // dtls, relay: [peer - 1]
     uint8_t secret[COOP_LINK_SECRET_MAX];
     uint64_t looked;                // when the transport's thread last looked after the pairs
     uint32_t link_sequence;         // atomic: of the LINK datagrams
@@ -87,6 +110,8 @@ struct CoopTp {
         uint8_t self, creator, roster, seating[COOP_MAX_PEERS];
         uint8_t told;               // of the roster, the members the game was told of: on dtls once the link is up
         uint8_t capacity;           // the room's seats, from the WELCOME
+        uint8_t waits, waits_as[COOP_MAX_PEERS];    // relay, at the creator: the seats that wait for its word (a
+                                                    // roster), and every seat's seating number
         uint16_t generation;
         uint64_t token, nonce, cookie;
         // Times, ms. `opened`: the join began. `heard`: the hub last sent something this game took. `hello` and
@@ -132,9 +157,10 @@ static uint64_t random64(void *unused) {
 
 static uint64_t hub_of(const CoopTp *tp) { return __atomic_load_n(&tp->hub, __ATOMIC_ACQUIRE); }
 
-static int encrypted(const CoopTp *tp) { return tp->config.backend == COOP_TP_DTLS; }
+static int encrypted(const CoopTp *tp) { return tp->config.backend != COOP_TP_LOOPBACK; }   // it has pair links
+static int relayed(const CoopTp *tp) { return tp->config.backend == COOP_TP_RELAY; }        // and its hub elsewhere
 
-// ---- pairs: the links of the dtls backend
+// ---- pairs: the links of the dtls and relay backends
 
 // A link's datagram, on its way to the peer with a header for the hub in front.
 static void pair_out(void *context, const uint8_t *datagram, size_t size) {
@@ -174,18 +200,21 @@ static void pair_close(Pair *p) {
     plat_mutex_unlock(&p->lock);
 }
 
-// Begins the link with `peer`, in place of the one there was. The transport's thread, as all that changes a pair.
+// Begins the link with `peer`, in place of the one there was. On relay there may be none for now (GUESSES): whoever
+// looks after the pair finds it without a link and asks again. The transport's thread, as all that changes a pair.
 static void pair_open(CoopTp *tp, unsigned peer, unsigned seating, uint64_t now) {
     Pair *p = &tp->pair[peer - 1];
-    CoopLinkConfig c = {.self = tp->net.self, .peer = (uint8_t)peer, .generation = tp->net.generation,
-                        .secret = tp->secret, .secret_size = tp->config.secret_size, .send = pair_out,
-                        .random = plat_random, .context = p};
+    CoopLinkConfig c = {.self = tp->net.self, .peer = (uint8_t)peer, .creator = tp->net.creator,
+                        .generation = tp->net.generation, .secret = tp->secret,
+                        .secret_size = tp->config.secret_size, .send = pair_out, .random = plat_random, .context = p};
     plat_mutex_lock(&p->lock);
     coop_link_close(p->link);
     p->tp = tp, p->self = c.self, p->peer = c.peer, p->generation = c.generation;
-    p->link = coop_link_open(&c, now);      // NULL without memory: tried again
+    int wait = relayed(tp) && tp->guesses >= GUESSES && now - tp->guessed < GUESS_MS;
+    p->link = wait ? NULL : coop_link_open(&c, now);    // NULL without memory too: tried again
     plat_mutex_unlock(&p->lock);
-    p->seating = (uint8_t)seating, p->was_up = 0, p->address = 0;
+    if (relayed(tp) && !wait) tp->guesses++, tp->guessed = now;
+    p->seating = (uint8_t)seating, p->was_up = 0, p->address = 0, p->decided = 0;
     p->opened = p->heard = now, p->spoke = 0;
 }
 
@@ -310,6 +339,10 @@ static void say(CoopTp *tp, unsigned message, const uint8_t *rest, size_t rest_s
     out[n++] = (uint8_t)message;
     if (message != COOP_HUB_HELLO) put64(out + n, tp->net.token), n += 8;
     if (rest_size) memcpy(out + n, rest, rest_size);
+    if (relayed(tp)) {
+        coop_relay_send(&tp->relay, out, n + rest_size);
+        return;
+    }
     // A joiner on dtls says it through its link, or not at all; only a game that gives up without one says END openly.
     if (encrypted(tp) && message != COOP_HUB_HELLO && tp->net.self != tp->net.creator &&
         (pair_send(&tp->pair[tp->net.creator - 1], out, n + rest_size, 0) || tp->net.state != WAITING ||
@@ -452,7 +485,9 @@ static int control(CoopTp *tp, const CoopWireHeader *h, const uint8_t *body, siz
                    // the link: the layers above index by both.
                    seated(body[COOP_HUB_WELCOME_ROSTER], body[COOP_HUB_WELCOME_CREATOR]) &&
                    (seated(body[COOP_HUB_WELCOME_ROSTER], h->dst) ||
-                    (encrypted(tp) && h->dst != body[COOP_HUB_WELCOME_CREATOR]))) {
+                    (encrypted(tp) && h->dst != body[COOP_HUB_WELCOME_CREATOR])) &&
+                   // Whoever opened the room at a relay is its creator, and nobody else.
+                   (!relayed(tp) || (h->dst == body[COOP_HUB_WELCOME_CREATOR]) == !!tp->config.create)) {
             tp->net.self = h->dst, tp->net.creator = body[COOP_HUB_WELCOME_CREATOR];
             tp->net.generation = h->generation;     // a joiner learns the room's generation here
             tp->net.token = get64(body + COOP_HUB_WELCOME_TOKEN);
@@ -474,7 +509,10 @@ static int control(CoopTp *tp, const CoopWireHeader *h, const uint8_t *body, siz
     if (tp->net.state == WAITING) {
         // The seat is this game's once the answer to its ALIVE lists it: that has every seat's number.
         if (message == COOP_HUB_ALIVE && size == COOP_HUB_ALIVE_ANSWER_SIZE) {
-            if (seated(body[COOP_HUB_ALIVE_ROSTER], tp->net.self))
+            // On dtls it came through the link with the creator. A relay's word alone seats nobody: its hub could say
+            // it of anyone, so that link has to be up too.
+            if (seated(body[COOP_HUB_ALIVE_ROSTER], tp->net.self) &&
+                (!relayed(tp) || pair_state(&tp->pair[tp->net.creator - 1]) == COOP_LINK_UP))
                 seat_taken(tp, body[COOP_HUB_ALIVE_ROSTER], body + COOP_HUB_ALIVE_SEATINGS, now);
         } else if (message == COOP_HUB_PEER_JOINED && size == COOP_HUB_PEER_JOINED_SIZE) {
             say(tp, COOP_HUB_ALIVE, NULL, 0);
@@ -484,13 +522,26 @@ static int control(CoopTp *tp, const CoopWireHeader *h, const uint8_t *body, siz
     }
     if (message == COOP_HUB_ALIVE && size == COOP_HUB_ALIVE_ANSWER_SIZE) {
         membership(tp, body[COOP_HUB_ALIVE_ROSTER], body + COOP_HUB_ALIVE_SEATINGS, 0, 0, now);
+        if (relayed(tp) && tp->config.create) {
+            tp->net.waits = (uint8_t)(body[COOP_HUB_ALIVE_PROVISIONAL] & ~tp->net.roster);
+            memcpy(tp->net.waits_as, body + COOP_HUB_ALIVE_SEATINGS, COOP_MAX_PEERS);
+        }
     } else if (message == COOP_HUB_PEER_JOINED && size == COOP_HUB_PEER_JOINED_SIZE) {
         unsigned peer = body[COOP_HUB_PEER_JOINED_PEER];
-        if (peer >= 1 && peer <= COOP_MAX_PEERS && body[COOP_HUB_PEER_JOINED_SEATED])
+        if (peer >= 1 && peer <= COOP_MAX_PEERS && body[COOP_HUB_PEER_JOINED_SEATED]) {
+            tp->net.waits &= (uint8_t)~(1u << (peer - 1));
             membership(tp, tp->net.roster | 1u << (peer - 1), body + COOP_HUB_PEER_JOINED_SEATING, peer, 0,
                        now);
+        } else if (relayed(tp) && tp->config.create && peer >= 1 && peer <= COOP_MAX_PEERS && peer != tp->net.self) {
+            // A joiner whose seat waits for this game's word. Whoever had the seat before is gone.
+            membership(tp, tp->net.roster & ~(1u << (peer - 1)), body + COOP_HUB_PEER_JOINED_SEATING, peer, 0, now);
+            tp->net.waits |= (uint8_t)(1u << (peer - 1));
+            tp->net.waits_as[peer - 1] = body[COOP_HUB_PEER_JOINED_SEATING];
+        }
     } else if (message == COOP_HUB_PEER_LEFT && size == COOP_HUB_PEER_LEFT_SIZE) {
         unsigned peer = body[COOP_HUB_PEER_LEFT_PEER];
+        if (peer >= 1 && peer <= COOP_MAX_PEERS && body[COOP_HUB_PEER_LEFT_SEATING] == tp->net.waits_as[peer - 1])
+            tp->net.waits &= (uint8_t)~(1u << (peer - 1));
         // About the member this game knows in that seat, or a late notice about one before it.
         if (peer >= 1 && peer <= COOP_MAX_PEERS && body[COOP_HUB_PEER_LEFT_SEATING] == tp->net.seating[peer - 1])
             membership(tp, tp->net.roster & ~(1u << (peer - 1)), body + COOP_HUB_PEER_LEFT_SEATING, peer,
@@ -533,6 +584,29 @@ static void look_after_seats(CoopTp *tp, uint64_t now) {
     plat_mutex_unlock(&tp->room_lock);
 }
 
+// The same on relay, where the hub is elsewhere: which seats wait is what it last said, and what became of a link is
+// repeated to it until it says something else of that seat. pair_open limits the guesses at the secret (judge is
+// dtls's).
+static void look_after_waiting(CoopTp *tp, uint64_t now) {
+    for (unsigned k = 0; k < COOP_MAX_PEERS; k++) {
+        Pair *p = &tp->pair[k];
+        if (k + 1 == tp->net.self || tp->net.roster >> k & 1) continue;
+        if (!(tp->net.waits >> k & 1)) {
+            pair_close(p);
+            continue;
+        }
+        int state = pair_state(p);
+        if (!state || p->seating != tp->net.waits_as[k] ||
+            (state == COOP_LINK_BROKEN && now - p->opened >= REOPEN_MS)) {
+            pair_open(tp, k + 1, tp->net.waits_as[k], now);
+        } else if ((state == COOP_LINK_UP || state == COOP_LINK_REFUSED) &&
+                   (!p->decided || now - p->decided >= SEAT_MS)) {
+            coop_relay_seat(&tp->relay, k + 1, p->seating, tp->net.generation, state == COOP_LINK_UP);
+            p->decided = now;
+        }
+    }
+}
+
 // Looks after the links: repeats what was not answered, keeps each one alive, and begins again what failed or fell
 // silent.
 static void pairs_tick(CoopTp *tp, uint64_t now) {
@@ -546,7 +620,10 @@ static void pairs_tick(CoopTp *tp, uint64_t now) {
         plat_mutex_unlock(&p->lock);
         int state = pair_state(p);
         if (state == COOP_LINK_UP) {
-            if (!p->was_up) p->was_up = 1, p->heard = now;
+            if (!p->was_up) {
+                p->was_up = 1, p->heard = now;
+                if (tp->guesses) tp->guesses--;         // it had the secret: no guess
+            }
             // One byte, no datagram: the ends of a link that carries nothing else still hear of each other.
             if (now - p->spoke >= tp->config.alive_ms) pair_send(p, alive, sizeof alive, 0), p->spoke = now;
         }
@@ -565,7 +642,8 @@ static void pairs_tick(CoopTp *tp, uint64_t now) {
             ((!state || state >= COOP_LINK_REFUSED) && now - p->opened >= REOPEN_MS))
             pair_open(tp, k + 1, p->seating, now);
     }
-    if (tp->config.create) look_after_seats(tp, now);
+    if (relayed(tp) && tp->config.create) look_after_waiting(tp, now);
+    else if (tp->config.create) look_after_seats(tp, now);
     tell(tp);
 }
 
@@ -589,6 +667,7 @@ static int came_through(CoopTp *tp, unsigned peer, const uint8_t *datagram, size
     if (size == 1) return 1;
     if (!coop_wire_get(datagram, size, &h, &body, &body_size)) return 0;
     if (h.kind == COOP_WIRE_CONTROL) {
+        if (relayed(tp)) return 0;          // the hub is no member's
         if (peer == tp->net.creator) return control(tp, &h, body, body_size, now);
         if (tp->net.self != tp->net.creator) return 0;
         // The hub knows the joiner by its address, and reads what came through the link as if it came from there.
@@ -605,11 +684,14 @@ static int came_through(CoopTp *tp, unsigned peer, const uint8_t *datagram, size
     return 1;
 }
 
-// On dtls, what came from the hub over the network, and from the hub beside the creator all but its control messages.
+// On dtls and relay, what came from the hub over the network, and from the hub beside the creator all but its control
+// messages.
 static void received_encrypted(CoopTp *tp, const CoopWireHeader *h, const uint8_t *body, size_t size, uint64_t now) {
     uint8_t inside[COOP_LINK_MESSAGE];
     if (h->kind == COOP_WIRE_CONTROL) {
-        // Openly the hub says only what comes before a link. Once that is up, nothing said openly is taken.
+        // Openly the hub says only what comes before a link. Once that is up, nothing said openly is taken. On relay it
+        // says nothing openly.
+        if (relayed(tp)) return;
         if (tp->net.state == OPENING || (tp->net.state == WAITING && size && body[0] == COOP_HUB_END &&
                                          pair_state(&tp->pair[tp->net.creator - 1]) != COOP_LINK_UP))
             control(tp, h, body, size, now);
@@ -624,7 +706,9 @@ static void received_encrypted(CoopTp *tp, const CoopWireHeader *h, const uint8_
     plat_mutex_unlock(&p->lock);
     // Each step of a link that is coming up may be the last one: the seat is confirmed, and the game told, at once.
     if (!p->was_up) pairs_tick(tp, now);
-    if (n && came_through(tp, h->src, inside, n, now)) tp->net.heard = now;
+    // On relay only the server's own link counts as hearing from the hub (received_from_relay): without it a member
+    // still gets what the others send, but no word of who joins or leaves.
+    if (n && came_through(tp, h->src, inside, n, now) && !relayed(tp)) tp->net.heard = now;
 }
 
 // A joiner that was given several addresses heard from one of them. The first that answers its HELLO, which the nonce
@@ -646,6 +730,76 @@ static int settles(CoopTp *tp, uint64_t from, const uint8_t *datagram, size_t si
     return 1;
 }
 
+// ---- relay: the link with the server
+
+static void relay_out(void *context, const uint8_t *datagram, size_t size) {
+    CoopTp *tp = context;
+    plat_udp_send(tp->socket, hub_of(tp), datagram, size);
+}
+
+static void relay_try(CoopTp *tp, uint64_t now) {
+    CoopRelayConfig c = {.keys = &tp->keys, .key = tp->config.create ? tp->relay_key : NULL,
+                         .capacity = tp->config.capacity, .generation = tp->config.generation, .nonce = tp->net.nonce,
+                         .send = relay_out, .random = plat_random, .context = tp};
+    tp->tried = now;
+    if (!coop_relay_begin(&tp->relay, &c, now)) ended(tp, COOP_TP_NO_ANSWER);
+}
+
+// Another try from another port: at the old one the server may still hold what is left of the try before, and somebody
+// on the way knows it. Only while this game has no seat: the game's thread sends nothing before it has one, so nothing
+// else uses the socket.
+static void relay_again(CoopTp *tp, uint64_t now) {
+    PlatUdp *other = plat_udp_open((uint32_t)(hub_of(tp) >> 16) == PLAT_UDP_LOCALHOST ? PLAT_UDP_LOCALHOST : 0, 0,
+                                   COOP_TP_SOCKET_BUFFER);
+    if (other) plat_udp_close(tp->socket), tp->socket = other;
+    relay_try(tp, now);
+}
+
+static void relay_tick(CoopTp *tp, uint64_t now) {
+    if (tp->net.state == ENDED) return;
+    coop_relay_tick(&tp->relay, now);
+    int state = tp->relay.state;
+    if (state == COOP_RELAY_OPENING) tp->asked = 1;
+    if (state >= COOP_RELAY_LINKING && state <= COOP_RELAY_UP) tp->busy = 0;
+    if (tp->net.state != OPENING) return;       // a member whose link is gone hears nothing: NO_ANSWER
+    if (state == COOP_RELAY_DENIED) {
+        unsigned reason = tp->relay.reason;
+        if (reason == COOP_RELAY_BUSY) {
+            tp->busy = 1;       // the answer, if the time runs out (transport_main)
+            tp->asked = 0;      // said to an OPEN, it means there is no room
+            if (now - tp->tried >= BUSY_MS) relay_again(tp, now);
+        } else {
+            int none = reason == COOP_RELAY_NO_ROOM && !tp->config.create;
+            ended(tp, reason == COOP_RELAY_NO_SPACE ? COOP_TP_RELAY_BUSY : none ? COOP_TP_NO_ROOM : COOP_TP_RELAY_NO);
+        }
+    } else if (state == COOP_RELAY_REFUSED) {
+        if (++tp->refusals >= REFUSALS) ended(tp, tp->config.create ? COOP_TP_RELAY_KEY : COOP_HUB_REFUSED);
+        else relay_again(tp, now);
+    } else if (state == COOP_RELAY_BROKEN) {
+        if (tp->asked) {
+            ended(tp, COOP_TP_NO_ANSWER);
+            return;
+        }
+        if (now - tp->tried < (uint64_t)REOPEN_MS << tp->broken) return;
+        if (tp->broken < BROKEN_DOUBLINGS) tp->broken++;
+        relay_again(tp, now);
+    } else if (now - tp->tried >= tp->config.loss_ms && !tp->asked) {
+        relay_again(tp, now);
+    }
+}
+
+static void received_from_relay(CoopTp *tp, const uint8_t *body, size_t size, uint64_t now) {
+    uint8_t inside[COOP_LINK_MESSAGE];
+    CoopWireHeader h;
+    const uint8_t *said;
+    size_t said_size, n = coop_relay_receive(&tp->relay, body, size, now, inside);
+    if (n && coop_wire_get(inside, n, &h, &said, &said_size) && control(tp, &h, said, said_size, now)) {
+        tp->net.heard = now;
+        pairs_tick(tp, now);        // a seat that waits has its link before the joiner's first step arrives
+    }
+    relay_tick(tp, now);
+}
+
 static void received(CoopTp *tp, const uint8_t *datagram, size_t size, uint64_t now) {
     CoopWireHeader h;
     const uint8_t *body;
@@ -653,7 +807,11 @@ static void received(CoopTp *tp, const uint8_t *datagram, size_t size, uint64_t 
     if (size > COOP_TP_DATAGRAM || !coop_wire_get(datagram, size, &h, &body, &body_size)) return;
     // Only what is taken counts as hearing from the hub. Another room's hub on the same port answers a member of
     // the room before it too, and that must not keep the old room alive for this game.
-    if (encrypted(tp) && (!tp->config.create || h.kind != COOP_WIRE_CONTROL)) {
+    if (relayed(tp) && h.kind == COOP_WIRE_LINK && !h.src && !h.dst) {
+        if (h.parts == 1 && tp->net.state != ENDED) received_from_relay(tp, body, body_size, now);
+        return;
+    }
+    if (encrypted(tp) && (relayed(tp) || !tp->config.create || h.kind != COOP_WIRE_CONTROL)) {
         received_encrypted(tp, &h, body, body_size, now);
         return;
     }
@@ -677,6 +835,13 @@ static void transport_main(void *arg) {
     CoopTp *tp = arg;
     uint8_t buf[COOP_TP_DATAGRAM + 1];
     uint64_t from = 0;
+    if (relayed(tp)) {
+        // Here and not in coop_tp_open: it takes some frames' time.
+        int ok = coop_relay_keys(tp->room_id, &tp->keys);
+        tp->net.opened = tp->net.heard = plat_now_ms();
+        if (ok) relay_try(tp, tp->net.opened);
+        else ended(tp, COOP_TP_NO_ANSWER);
+    }
     while (!__atomic_load_n(&tp->stop, __ATOMIC_ACQUIRE)) {
         int n = plat_udp_recv(tp->socket, &from, buf, COOP_TP_DATAGRAM, WAIT_MS);
         uint64_t now = plat_now_ms();
@@ -685,11 +850,14 @@ static void transport_main(void *arg) {
         if (n > 0 && (tp->settled ? from == hub_of(tp) : settles(tp, from, buf, (size_t)n)))
             received(tp, buf, (size_t)n, now);
         // A join has loss_ms from its beginning, whatever the hub said meanwhile (a CHALLENGE each time and never a
-        // seat). A member has it from the last word of its hub.
+        // seat). A member has it from the last word of its hub. At a relay a join has time for a second try, still less
+        // than the 20 s after which the game's own screen gives up (docs/sim-online/coop.md, "The handlers").
         uint64_t since = tp->net.state == MEMBER ? tp->net.heard : tp->net.opened;
-        if (tp->net.state != ENDED && now - since >= tp->config.loss_ms) {
-            ended(tp, COOP_TP_NO_ANSWER);
-        } else if (tp->net.state == OPENING && now - tp->net.hello >= HELLO_MS) {
+        uint64_t most = relayed(tp) && tp->net.state != MEMBER ? tp->config.loss_ms * 9ull / 5 : tp->config.loss_ms;
+        if (tp->net.state != ENDED && now - since >= most) {
+            ended(tp, tp->busy && tp->net.state == OPENING ? COOP_TP_RELAY_BUSY : COOP_TP_NO_ANSWER);
+        } else if (tp->net.state == OPENING && (!relayed(tp) || tp->relay.state == COOP_RELAY_UP) &&
+                   now - tp->net.hello >= HELLO_MS) {     // the first one at a relay goes out as soon as it can
             say_hello(tp, now);
         } else if (tp->net.state == MEMBER && now - tp->net.alive >= tp->config.alive_ms) {
             say(tp, COOP_HUB_ALIVE, NULL, 0);
@@ -698,6 +866,7 @@ static void transport_main(void *arg) {
             say(tp, COOP_HUB_ALIVE, NULL, 0);       // goes out once the link is up; the answer shows the seat
             tp->net.alive = now;
         }
+        if (relayed(tp)) relay_tick(tp, now);
         if (encrypted(tp) && now - tp->looked >= WAIT_MS) pairs_tick(tp, now);
     }
 }
@@ -706,10 +875,15 @@ static void transport_main(void *arg) {
 
 CoopTp *coop_tp_open(const CoopTpConfig *config) {
     uint64_t probe;
-    int dtls = config->backend == COOP_TP_DTLS;
-    if ((!dtls && config->backend != COOP_TP_LOOPBACK) || (!config->create && !config->port) ||
-        (dtls && (!config->secret || !config->secret_size || config->secret_size > COOP_LINK_SECRET_MAX ||
-                  (!config->create && !config->ip4))) || !plat_random(&probe, sizeof probe))
+    int dtls = config->backend == COOP_TP_DTLS, relay = config->backend == COOP_TP_RELAY;
+    int hub = config->create && !relay;         // this game runs the hub
+    if ((!dtls && !relay && config->backend != COOP_TP_LOOPBACK) || (!hub && !config->port) ||
+        ((dtls || relay) && (!config->secret || !config->secret_size || config->secret_size > COOP_LINK_SECRET_MAX ||
+                             (!hub && !config->ip4))) || !plat_random(&probe, sizeof probe))
+        return NULL;
+    if (relay && (!config->room_id || strlen(config->room_id) != COOP_RELAY_ROOM_ID ||
+                  (config->create && (!coop_relay_key_ok(config->relay_key) || config->capacity < 2 ||
+                                      config->capacity > COOP_MAX_PEERS))))
         return NULL;
     CoopTp *tp = calloc(1, sizeof *tp);
     if (!tp) return NULL;
@@ -723,12 +897,15 @@ CoopTp *coop_tp_open(const CoopTpConfig *config) {
     }
     tp->queue = malloc(COOP_TP_QUEUE * sizeof *tp->queue);
     tp->join = calloc(COOP_MAX_PEERS * 2, sizeof *tp->join);
-    if (dtls) memcpy(tp->secret, config->secret, config->secret_size);
-    tp->config.secret = NULL;           // the caller's
-    // This game's own socket. The creator's talks only to the hub beside it; a joiner's reaches the network, unless
-    // the hub is on this computer.
-    uint32_t hub_ip4 = dtls && config->ip4 ? config->ip4 : PLAT_UDP_LOCALHOST;
-    uint32_t own_ip4 = config->create || hub_ip4 == PLAT_UDP_LOCALHOST ? hub_ip4 : 0;
+    if (dtls || relay) memcpy(tp->secret, config->secret, config->secret_size);
+    if (relay) memcpy(tp->room_id, config->room_id, COOP_RELAY_ROOM_ID);
+    if (relay && config->create) memcpy(tp->relay_key, config->relay_key, strlen(config->relay_key));
+    if (relay && !config->generation_set) tp->config.generation = (uint16_t)random64(NULL);
+    tp->config.secret = NULL, tp->config.room_id = tp->config.relay_key = NULL;     // the caller's
+    // This game's own socket. That of a game with the hub beside it talks only to that; any other reaches the network,
+    // unless the hub is on this computer.
+    uint32_t hub_ip4 = (dtls || relay) && config->ip4 ? config->ip4 : PLAT_UDP_LOCALHOST;
+    uint32_t own_ip4 = hub || hub_ip4 == PLAT_UDP_LOCALHOST ? hub_ip4 : 0;
     tp->settled = 1;
     for (int i = 0; i < COOP_TP_ALSO; i++) {
         if (!dtls || config->create) tp->config.also[i] = 0;
@@ -739,7 +916,7 @@ CoopTp *coop_tp_open(const CoopTpConfig *config) {
     tp->net.nonce = random64(NULL);
     tp->net.opened = tp->net.heard = now;
     int ok = tp->queue && tp->join && tp->socket;
-    if (ok && config->create) {
+    if (ok && hub) {
         // The room is opened for this game's own socket and nonce before the hub hears anyone: whatever arrives
         // first, this game is the creator.
         CoopHubConfig room = {.capacity = config->capacity, .datagram_max = COOP_TP_DATAGRAM,
@@ -756,7 +933,7 @@ CoopTp *coop_tp_open(const CoopTpConfig *config) {
         ok = ok && tp->room_thread;
     }
     if (ok) {
-        tp->hub = plat_udp_address(hub_ip4, config->create ? plat_udp_port(tp->room_socket) : config->port);
+        tp->hub = plat_udp_address(hub_ip4, hub ? plat_udp_port(tp->room_socket) : config->port);
         tp->thread = plat_thread_new(transport_main, tp, "coop transport");
     }
     if (!ok || !tp->thread) {
@@ -781,7 +958,11 @@ void coop_tp_close(CoopTp *tp) {
         plat_thread_join(tp->room_thread);
     }
     for (unsigned k = 0; k < COOP_MAX_PEERS; k++) pair_close(&tp->pair[k]);
-    for (size_t i = 0; i < sizeof tp->secret; i++) ((volatile uint8_t *)tp->secret)[i] = 0;
+    coop_relay_close(&tp->relay);
+    mbedtls_platform_zeroize(tp->secret, sizeof tp->secret);
+    mbedtls_platform_zeroize(&tp->keys, sizeof tp->keys);
+    mbedtls_platform_zeroize(tp->room_id, sizeof tp->room_id);
+    mbedtls_platform_zeroize(tp->relay_key, sizeof tp->relay_key);
     plat_udp_close(tp->room_socket);
     plat_udp_close(tp->socket);
     free(tp->join);

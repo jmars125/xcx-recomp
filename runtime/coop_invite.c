@@ -1,10 +1,12 @@
 // The invite's text (coop_invite.h). The alphabet has no I, L, O and U, so that no two of its characters look alike and
-// few words come out. First a character for the kind, then the secret, the addresses and a check:
+// few words come out. First a character for the kind, then the secret, the addresses, a room id and a check:
 //
-//   kind      1 character    D, E or F: a room in the creator's game at 1, 2 or 3 addresses. Always a letter, so an
-//                            invite is never mistaken for the port that names a room on one computer
+//   kind      1 character    D, E or F: a room in the creator's game at 1, 2 or 3 addresses. R: a room at a relay, with
+//                            that one's address. Always a letter, so an invite is never mistaken for the port that
+//                            names a room on one computer
 //   secret    8 characters   40 bits
 //   addresses 10, 20 or 29   48 bits each, the rest of the last character zero
+//   room id   16 characters  80 bits; only with R
 //   check     2 characters   10 bits over all before them: one wrong character, or two neighbours
 //                            swapped, is always noticed
 //
@@ -14,9 +16,10 @@
 #include <string.h>
 
 static const char alphabet[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-enum { KIND = 13, CHECK = 2, GROUP = 5, PLAIN_MAX = 1 + COOP_INVITE_SECRET + 29 + CHECK };
+enum { KIND = 13, KIND_RELAY = 24, CHECK = 2, GROUP = 5, PLAIN_MAX = 1 + COOP_INVITE_SECRET + 29 + CHECK };
 
 _Static_assert(COOP_INVITE_MAX == PLAIN_MAX + (PLAIN_MAX - 1) / GROUP, "the longest invite");
+_Static_assert(COOP_INVITE_ROOM == 2 * COOP_INVITE_SECRET, "coop_invite_room makes two halves");
 
 static int value_of(char c) {
     if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
@@ -46,8 +49,8 @@ int coop_invite_put(const CoopInvite *in, char out[COOP_INVITE_MAX + 1]) {
     uint8_t v[PLAIN_MAX];
     size_t n = 0;
     out[0] = 0;
-    if (in->count < 1 || in->count > COOP_INVITE_ADDRESSES) return 0;
-    v[n++] = (uint8_t)(KIND + in->count - 1);
+    if (in->count < 1 || in->count > (*in->room ? 1 : COOP_INVITE_ADDRESSES)) return 0;
+    v[n++] = (uint8_t)(*in->room ? KIND_RELAY : KIND + in->count - 1);
     for (int i = 0; i < COOP_INVITE_SECRET; i++) {
         int c = value_of(in->secret[i]);
         if (c < 0) return 0;
@@ -62,6 +65,11 @@ int coop_invite_put(const CoopInvite *in, char out[COOP_INVITE_MAX + 1]) {
         }
     }
     if (have) v[n++] = (uint8_t)(bits << (5 - have) & 31);
+    for (int i = 0; i < COOP_INVITE_ROOM && *in->room; i++) {
+        int c = value_of(in->room[i]);
+        if (c < 0) return 0;
+        v[n++] = (uint8_t)c;
+    }
     check_of(v, n, v + n);
     n += CHECK;
     for (size_t i = 0; i < n; i++) {
@@ -82,9 +90,10 @@ int coop_invite_get(const char *text, CoopInvite *out) {
         if (c < 0 || n == sizeof v) return 0;
         v[n++] = (uint8_t)c;
     }
-    if (!n || v[0] < KIND || v[0] >= KIND + COOP_INVITE_ADDRESSES) return 0;
-    unsigned count = v[0] - KIND + 1u;
-    size_t body = 1 + COOP_INVITE_SECRET + (count * 48 + 4) / 5;
+    int relay = n && v[0] == KIND_RELAY;
+    if (!n || (!relay && (v[0] < KIND || v[0] >= KIND + COOP_INVITE_ADDRESSES))) return 0;
+    unsigned count = relay ? 1 : v[0] - KIND + 1u;
+    size_t body = 1 + COOP_INVITE_SECRET + (count * 48 + 4) / 5 + (relay ? COOP_INVITE_ROOM : 0);
     if (n != body + CHECK) return 0;
     check_of(v, body, check);
     if (memcmp(check, v + body, CHECK)) return 0;
@@ -103,6 +112,7 @@ int coop_invite_get(const char *text, CoopInvite *out) {
     out->count = count;
     memcpy(out->address, address, count * sizeof *address);
     for (int i = 0; i < COOP_INVITE_SECRET; i++) out->secret[i] = alphabet[v[1 + i]];
+    for (int i = 0; i < COOP_INVITE_ROOM && relay; i++) out->room[i] = alphabet[v[at + (size_t)i]];
     return 1;
 }
 
@@ -111,6 +121,10 @@ void coop_invite_secret(const uint8_t random[5], char out[COOP_INVITE_SECRET + 1
     for (int i = 0; i < 5; i++) bits = bits << 8 | random[i];
     for (int i = 0; i < COOP_INVITE_SECRET; i++) out[i] = alphabet[bits >> (5 * i) & 31];
     out[COOP_INVITE_SECRET] = 0;
+}
+
+void coop_invite_room(const uint8_t random[10], char out[COOP_INVITE_ROOM + 1]) {
+    coop_invite_secret(random, out), coop_invite_secret(random + 5, out + COOP_INVITE_SECRET);
 }
 
 int coop_invite_secret_get(const char *text, char out[COOP_INVITE_SECRET + 1]) {

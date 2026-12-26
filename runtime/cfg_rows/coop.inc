@@ -5,12 +5,17 @@ CFG_ROW("COOP_ADDON", NULL, "0", "0|1", RESTART)   // 1: the built-in co-op add-
 CFG_CREDIT("COOP_ADDON", NULL, "m90403", NULL)
 CFG_ROW("COOP_PORT", NULL, "0", "0..65535", RESTART)   // the port of a room this game creates; 0: any free port
 CFG_CREDIT("COOP_PORT", NULL, "m90403", NULL)
-CFG_ROW("COOP_NETWORK", NULL, "0", "0|1", RESTART)   // 1: a room this game creates is open to other computers
+CFG_ROW("COOP_NETWORK", NULL, "0", "0|1|2", RESTART)   // a room this game creates is open to other computers:
+                                                       // 1: at this one, 2: at a relay server
 CFG_CREDIT("COOP_NETWORK", NULL, "m90403", NULL)
 CFG_ROW("COOP_ADDRESS", NULL, "", NULL, RESTART)   // more addresses for the invite: a.b.c.d[:port], ...
 CFG_CREDIT("COOP_ADDRESS", NULL, "m90403", NULL)
 CFG_ROW("COOP_SECRET", NULL, "", NULL, RESTART)   // the room's secret, 8 letters and digits; unset: a new one each time
 CFG_CREDIT("COOP_SECRET", NULL, "m90403", NULL)
+CFG_ROW("COOP_RELAY", NULL, "", NULL, RESTART)   // the relay server for coop_network = 2: a.b.c.d:port
+CFG_CREDIT("COOP_RELAY", NULL, "TechnoOerba", NULL)
+CFG_ROW("COOP_RELAY_KEY", NULL, "", NULL, RESTART)   // what that server asks of whoever opens a room
+CFG_CREDIT("COOP_RELAY_KEY", NULL, "TechnoOerba", NULL)
 CFG_ROW("COOP_START", NULL, "", NULL, RESTART)   // a room with no card: create, or a passcode to join
 CFG_CREDIT("COOP_START", NULL, "m90403", NULL)
 CFG_ROW("COUCH_PLAYER", NULL, "", NULL, RESTART)   // the second player's folder; unset: player2 beside the profile folder
