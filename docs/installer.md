@@ -183,8 +183,12 @@ what is in `mods/`:
   SHA-256, then compares every pinned file byte for byte. The mod tests workflow runs it. `--update VERSION --sha256
   HASH` moves to another release: it copies the same files from it and writes `pins.json` again. Take that hash from
   what libarchive publishes for the release (its release page or the signed `.asc`), never from the downloaded file,
-  since it is the one value the script trusts; the reviewer compares it with libarchive's.
-- An archive without a `romfs/` folder is read by `installer/mod_layout.py`: with the install's game files at hand
+  since it is the one value the script trusts; the reviewer compares it with libarchive's. `tools/xz_units.py` does the
+  same for the liblzma files in `deps/xz/`, and `tools/libarchive_units.py` lists what the game's own archive reader is
+  built from (both libraries).
+- An archive with one `mod.json` and no game files (a mod of settings or rules) goes to `mods/<id>/` as it is. Texts and
+  pictures beside it are left out; anything else beside it, or a `mod.json` that names a script, stops the install.
+- Any other archive without a `romfs/` folder is read by `installer/mod_layout.py`: with the install's game files at hand
   (`installer/game_paths.py`: the loose files of `romfs/index.json` and the path hashes of `sts.arh`, XXH64 of
   `/<path>` as the runtime looks them up), it tries each folder of the archive as the top of the game's folders and
   keeps the one under which most files are the game's ("tweaks mod/bdat/common.bdat" becomes `bdat/common.bdat`).
@@ -201,9 +205,8 @@ what is in `mods/`:
   to `mods/<id>/` first, never over a name already there; when that fails, the `romfs` folder stays where it was (a
   folder named after the mod also keeps its name), the line says so, and the next listing tries again. A mod already in
   `mods/<id>/romfs/` is left as it is, and so is a mod with a `mod.json` alone (data or rules, no game files;
-  [mod-logic.md](mod-logic.md)), which is copied into `mods/` by hand: Add archive needs game files. In both the names
-  must be spelled as the game opens them on Linux; a mod an older Setup or game moved keeps its `mod.json` where that
-  left it (`mods/<id>/<folder>/mod.json`): move it up by hand.
+  [mod-logic.md](mod-logic.md)). In both the names must be spelled as the game opens them on Linux; a mod an older
+  Setup or game moved keeps its `mod.json` where that left it (`mods/<id>/<folder>/mod.json`): move it up by hand.
   A folder neither manager can use (no `romfs` folder, `mod.json` or `mod.ini`, two `romfs` folders, another game's
   title ID, a Lua or `mod.json` mod with a folder name that is not an id, a zip) gets a line saying why, in the F1
   Mods tab and in Setup's Mods page.

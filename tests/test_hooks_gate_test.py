@@ -30,7 +30,7 @@ HOOK_API = re.compile(r'^(test_hooks_\w+|test_plan_\w+|test_world_loaded|input_f
                       r'|test_traces_init|test_fnrec_hit|test_romfs_trace|rt_watch_arm'
                       r'|test_avatar_init|test_avatar_frame|avatar_beard_test_\w+'
                       r'|test_dev_grant_init|dev_grant_frame|test_save_meta_init|save_meta_committed|save_meta_flush'
-                      r'|test_game_menu_init|game_menu_\w+)$')
+                      r'|test_game_menu_init|game_menu_\w+|mod_archive_probe_init)$')
 HOOK_LOCAL = {
     'input.c': re.compile(r'^fake_\w+$'),                                    # XCX_FAKE_PAD
     'menu.cpp': re.compile(r'^(plan_\w+|seen_\w+|ImGuiTestEngine\w*|perf_log_\w+|perf_step_draw)$'),   # the test plan,
@@ -51,6 +51,7 @@ HOOK_LOCAL = {
     'fight_lab.c': re.compile(r'^\w+$'),                                        # all of it: the plan line lab
     'save_meta.c': re.compile(r'^\w+$'),                                        # all of it: XCX_SAVE_META
     'game_menu.c': re.compile(r'^\w+$'),                                        # all of it: the game's main menu
+    'mod_archive_probe.c': re.compile(r'^\w+$'),                                # all of it: the plan line archive
 }
 # Calls outside the gate, each with why it costs nothing idle.
 ALLOWED = {

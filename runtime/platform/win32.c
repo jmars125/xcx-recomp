@@ -1,6 +1,7 @@
 #include "../mods.h"
 // Windows implementation of platform.h: CreateThread, QueryPerformanceCounter, high-resolution waitable timers,
 // SRW locks and condition variables.
+#include <fcntl.h>
 #include <io.h>
 #include <signal.h>
 #include <stdio.h>
@@ -2320,15 +2321,34 @@ void plat_child_stop(PlatChild *c) {
     CloseHandle(c->in);
     CloseHandle(c->out);
     TerminateProcess(c->proc, 1);
+    WaitForSingleObject(c->proc, 5000);   // it is gone a moment later, and only then are the files it had open free to delete
     CloseHandle(c->proc);
     free(c);
 }
+
+void plat_child_kill(PlatChild *c) { TerminateProcess(c->proc, 1); }
 
 // Nothing on Windows: its priority classes are strict, so a below-normal translator gets almost no CPU while the game
 // and anything else keep the cores busy (the background pass ran about ten times slower on a loaded PC), and a game
 // draw that needs the shader it holds would wait with it. The pass's own threads already run below the game's.
 void plat_child_lower(PlatChild *c) { (void)c; }
 int plat_child_lowers(void) { return 0; }
+
+int plat_child_finish(PlatChild *c, uint32_t ms) {
+    if (!c) return -1;
+    CloseHandle(c->in);
+    DWORD code = (DWORD)-1;
+    if (WaitForSingleObject(c->proc, ms) == WAIT_OBJECT_0) {
+        GetExitCodeProcess(c->proc, &code);
+    } else {
+        TerminateProcess(c->proc, 1);
+        WaitForSingleObject(c->proc, 5000);   // as in plat_child_stop
+    }
+    if (c->out != INVALID_HANDLE_VALUE) CloseHandle(c->out);
+    CloseHandle(c->proc);
+    free(c);
+    return (int)code;
+}
 
 int plat_child_write(PlatChild *c, const void *data, size_t n) {
     DWORD put = 0;
@@ -2339,6 +2359,28 @@ long plat_child_read(PlatChild *c, void *buf, size_t cap) {
     DWORD got = 0;
     if (!ReadFile(c->out, buf, (DWORD)cap, &got, NULL)) return -1;
     return (long)got;
+}
+
+// An anonymous pipe has no timed read: ask what is there, every 2 ms.
+long plat_child_read_for(PlatChild *c, void *buf, size_t cap, uint32_t ms) {
+    for (uint64_t end = GetTickCount64() + ms;;) {
+        DWORD there = 0;
+        if (!PeekNamedPipe(c->out, NULL, 0, NULL, &there, NULL)) return -1;   // closed, and all of it read
+        if (there) return plat_child_read(c, buf, cap);
+        if (GetTickCount64() >= end) return PLAT_CHILD_QUIET;
+        Sleep(2);
+    }
+}
+
+int plat_helper_process(uint64_t memory_bytes) {
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    _setmode(0, _O_BINARY);
+    _setmode(1, _O_BINARY);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+                                               .ProcessMemoryLimit = (SIZE_T)memory_bytes};
+    HANDLE job = CreateJobObjectW(NULL, NULL);   // kept until the process ends
+    return job && SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li) &&
+           AssignProcessToJobObject(job, GetCurrentProcess());
 }
 
 // Appends one argument to a command line, quoted the way CommandLineToArgvW and the C runtime split it: backslashes

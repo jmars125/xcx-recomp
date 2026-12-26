@@ -159,9 +159,15 @@ class PlanTest(unittest.TestCase):
             self.assertEqual((p.how, p.top, p.files), (how, 'tweaks mod', {names[0]: 'bdat/common.bdat'}))
             self.assertEqual(p.root_files, {names[1]: 'mod.json', names[2]: 'cheats/EC4E.txt'})
             self.assertEqual((p.added, p.left_out), ([], []))
-        # an archive of only such files holds no game files
+        # an archive of only such files is a mod with its mod.json, without questions; without one it holds nothing
+        for g in (self.G, None):
+            p = mod_layout.plan(members('read me.txt', 'm/mod.json', 'm/cheats/EC4E.txt'), g)
+            self.assertEqual((p.how, p.files, p.left_out), ('data', {}, [('read me.txt', 'doc')]))
+            self.assertEqual(p.root_files, {'m/mod.json': 'mod.json', 'm/cheats/EC4E.txt': 'cheats/EC4E.txt'})
+            self.assertFalse(mod_layout.needs_confirm(p))
+            self.assertEqual(mod_layout.describe(p, lambda i, **k: i)[0], 'layout.data')
         with self.assertRaises(mod_layout.LayoutError) as e:
-            mod_layout.plan(members('mod.json', 'cheats/EC4E.txt'), self.G)
+            mod_layout.plan(members('README.md', 'cheats/EC4E.txt'), self.G)
         self.assertEqual(e.exception.id, 'mods.zip_no_romfs')
         with self.assertRaises(mod_layout.LayoutError) as e:
             mod_layout.plan(members('romfs/bdat/common.bdat', 'cheats/a.txt', 'Cheats/A.txt'), self.G)
@@ -373,6 +379,25 @@ class ManualTest(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_a_mod_without_game_files(self):
+        # a mod.json with rules or settings alone installs; one that names a script does not, and leaves nothing behind
+        path = Path(self.tmp.name) / 'Rules.zip'
+        for card, script in ((b'{"rules": []}', False), (b'{"script": "a.lua"}', True)):
+            with zipfile.ZipFile(path, 'w') as z:
+                z.writestr('Rules/mod.json', card)
+                z.writestr('Rules/readme.txt', b'read me')
+            if script:
+                with self.assertRaises(mods.ModError) as e:
+                    mods.add_archive(self.dest, path)
+                self.assertEqual(e.exception.id, 'mods.zip_no_romfs')
+                self.assertEqual([p.name for p in (self.dest / 'mods').iterdir() if p.is_dir()], [])
+                continue
+            mid = mods.add_archive(self.dest, path)
+            folder = self.dest / 'mods' / mid
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), ['library.ini', 'mod.json'])
+            self.assertEqual(mods.kind_of(self.dest / 'mods', mid), 'romfs')
+            mods.remove(self.dest, mid)
 
     def test_install_from_the_players_download(self):
         with self.assertRaises(mods.ModError) as e:

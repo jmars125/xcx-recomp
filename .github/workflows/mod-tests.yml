@@ -122,6 +122,10 @@ jobs:
       - name: libarchive pins
         if: runner.os == 'Linux'
         run: python tools/check_libarchive_pins.py
+      # deps/xz against XZ Utils' own release archive, file by file
+      - name: liblzma pins
+        if: runner.os == 'Linux'
+        run: python tools/xz_units.py
       # deps/mbedtls against Mbed TLS's own release archive, file by file
       - name: Mbed TLS pins
         if: runner.os == 'Linux'

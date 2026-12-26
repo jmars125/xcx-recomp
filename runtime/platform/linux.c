@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <link.h>
+#include <poll.h>
 #include <locale.h>
 #include <pwd.h>
 #include <linux/fs.h>
@@ -2044,6 +2045,8 @@ void plat_child_stop(PlatChild *c) {
     free(c);
 }
 
+void plat_child_kill(PlatChild *c) { kill(c->pid, SIGKILL); }   // it stays a zombie, its id its own, until stop or finish
+
 // Raising a process's nice value needs no privilege; lowering it again would, so this is for good.
 void plat_child_lower(PlatChild *c) {
     if (c && c->pid > 0) setpriority(PRIO_PROCESS, (id_t)c->pid, nice_of(PLAT_PRIO_LOWEST));
@@ -2051,14 +2054,70 @@ void plat_child_lower(PlatChild *c) {
 
 int plat_child_lowers(void) { return 1; }
 
-// A child that died makes the write fail with EPIPE; SIGPIPE is ignored for the process (main.c), as Windows has none.
-int plat_child_write(PlatChild *c, const void *data, size_t n) { return write_all(c->in, data, n); }
+int plat_child_finish(PlatChild *c, uint32_t ms) {
+    if (!c) return -1;
+    close(c->in);
+    int st = 0, code = -1;
+    for (uint32_t waited = 0;; waited += 20) {
+        pid_t r = waitpid(c->pid, &st, WNOHANG);
+        if (r == c->pid) {
+            code = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+            break;
+        }
+        if (r < 0 && errno != EINTR) break;
+        if (waited >= ms) {
+            kill(c->pid, SIGKILL);
+            waitpid(c->pid, NULL, 0);
+            break;
+        }
+        plat_sleep_ms(20);
+    }
+    if (c->out >= 0) close(c->out);
+    free(c);
+    return code;
+}
+
+// A child that died makes the write fail with EPIPE. The SIGPIPE that comes with it would end the game: it is held back on
+// this thread and taken away, unless one was waiting before.
+int plat_child_write(PlatChild *c, const void *data, size_t n) {
+    sigset_t set, old, waiting;
+    sigemptyset(&set);
+    sigaddset(&set, SIGPIPE);
+    pthread_sigmask(SIG_BLOCK, &set, &old);
+    sigpending(&waiting);
+    int ok = write_all(c->in, data, n);
+    if (!ok && !sigismember(&waiting, SIGPIPE)) {
+        const struct timespec now = {0, 0};
+        while (sigtimedwait(&set, NULL, &now) < 0 && errno == EINTR) {}
+    }
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+    return ok;
+}
 
 long plat_child_read(PlatChild *c, void *buf, size_t cap) {
     ssize_t k;
     do k = read(c->out, buf, cap);
     while (k < 0 && errno == EINTR);
     return (long)k;
+}
+
+long plat_child_read_for(PlatChild *c, void *buf, size_t cap, uint32_t ms) {
+    const uint64_t end = plat_now_ms() + ms;
+    for (;;) {
+        const uint64_t now = plat_now_ms();
+        struct pollfd p = {.fd = c->out, .events = POLLIN};
+        int n = poll(&p, 1, now < end ? (int)(end - now) : 0);
+        if (n > 0) return plat_child_read(c, buf, cap);
+        if (n < 0 && errno != EINTR) return -1;
+        if (!n && plat_now_ms() >= end) return PLAT_CHILD_QUIET;
+    }
+}
+
+// RLIMIT_DATA counts what the process writes to (its data, the heap, private mappings), not the program's file.
+int plat_helper_process(uint64_t memory_bytes) {
+    const struct rlimit mem = {(rlim_t)memory_bytes, (rlim_t)memory_bytes};
+    prctl(PR_SET_DUMPABLE, 0);   // no dump at all: RLIMIT_CORE does not stop one that goes to a program (systemd-coredump)
+    return !setrlimit(RLIMIT_DATA, &mem);
 }
 
 // ---- local channel (platform.h plat_ipc_*): a Unix stream socket the other program listens on

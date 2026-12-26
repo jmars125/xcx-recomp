@@ -376,6 +376,7 @@
  "archive.too_many": "The archive has more entries than any mod needs; XCX Setup does not unpack it.",
  "layout.several": "The archive holds more than one version of the mod: {choices}. Install it with --top and one of them.",
  "layout.romfs": "{total} game files from the archive's romfs folder:",
+ "layout.data": "The archive holds a mod without game files: its mod.json with settings or rules.",
  "layout.loader": "{total} game files from the archive's romfs/mod folder (the layout of the XCXDE mod loader):",
  "layout.matched": "The archive has no romfs folder. In \"{top}\", {matched} of its {total} files match the game's files or bdat tables, so XCX Setup reads that folder as the game's folders and installs:",
  "layout.guessed": "The archive has no romfs folder. XCX Setup reads \"{top}\" as the game's folders and installs {total} files:",

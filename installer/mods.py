@@ -890,9 +890,12 @@ def unpack_romfs(path, folder, dest=None, plan=None, layout=None):
     try:
         if archive.kind_of(path) == 'rar' and layout is None:
             layout = setup_layout()
-        return archive.extract(path, layout, picks, Path(folder), UNPACK_LIMIT)
+        count = archive.extract(path, layout, picks, Path(folder), UNPACK_LIMIT)
     except archive.ArchiveError as e:
         raise ModError(e.id, **e.params) from e
+    if p.how == 'data' and not data_only(Path(folder)):   # its mod.json names a script, which only the library brings
+        raise ModError('mods.zip_no_romfs')
+    return count
 
 
 # ---- operations ----------------------------------------------------------------------------------------------------

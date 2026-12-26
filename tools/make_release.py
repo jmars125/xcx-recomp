@@ -449,7 +449,9 @@ def runtime_lib(out, llvm):
     the install-side sources into runtime/. The runtime compiles with the update's execution profile when there is one:
     the training build instrumented it as well."""
     import mbedtls_units
-    mbedtls_units.copy_license(out / 'licenses')   # the library holds Mbed TLS's code
+    import xz_units
+    mbedtls_units.copy_license(out / 'licenses')   # the library holds Mbed TLS's code, and liblzma's
+    xz_units.copy_license(out / 'licenses')
     rt = out / 'runtime'
     pgo = profile()
     for cpu, name in RUNTIME_LIBS:

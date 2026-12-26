@@ -572,8 +572,10 @@ def collect_licenses(out, sysroot):
     lic = out / 'licenses'
     import build_unpack
     import mbedtls_units
+    import xz_units
     build_unpack.copy_license(lic)
     mbedtls_units.copy_license(lic)
+    xz_units.copy_license(lic)
     lic.mkdir(parents=True, exist_ok=True)
     doc = sysroot / 'usr' / 'share' / 'doc'
     pairs = [

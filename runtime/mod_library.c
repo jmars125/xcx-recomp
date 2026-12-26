@@ -1005,6 +1005,10 @@ static const char *install_job(const Entry *e, const char *staged) {
             uint8_t *zip = plat_file_read(path, &size);
             err = !zip ? "the download could not be read back" : mod_zip_unpack_romfs(zip, (size_t)size, staged);
             free(zip);
+            char romfs[4300];
+            join(romfs, sizeof romfs, staged, "romfs");
+            if (!err && plat_fs_kind(romfs) != PLAT_FS_DIR && !data_only(staged))   // scripts come from the library itself
+                err = "the zip has a script and no game files";
         }
         plat_fs_unlink(path);
         return err;

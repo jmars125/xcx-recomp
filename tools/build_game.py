@@ -477,6 +477,9 @@ def runtime_object(out, src):
     rel = src.relative_to(RUNTIME) if src.is_relative_to(RUNTIME) else Path(src.name)
     if src.is_relative_to(ROOT / 'deps' / 'mbedtls'):   # its sha256.c and ours would be one member of libxcxrt.a
         rel = Path('mbedtls_' + src.name)
+    elif src.is_relative_to(ROOT / 'deps' / 'libarchive') or src.is_relative_to(ROOT / 'deps' / 'xz'):
+        import libarchive_units
+        rel = Path(libarchive_units.object_name(src))
     return out / 'obj' / 'runtime' / rel.with_suffix('.o')
 
 
@@ -559,6 +562,7 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
     except INSTALL_SIDE. make_lib: build only that library, from the runtime objects except INSTALL_SIDE."""
     lua = None
     if not runtime_lib:
+        import libarchive_units
         import mbedtls_units
         from prepare_lua import prepare
         lua = prepare(out / 'lua')
@@ -637,7 +641,7 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
     if lua:
         sources += sorted(p for p in lua.glob('*.c') if p.name not in {'lua.c', 'luac.c', 'linit.c'}
                           and (not p.name.endswith('lib.c') or p.name in lua_libs))
-        sources += mbedtls_units.units()
+        sources += mbedtls_units.units() + libarchive_units.units()
     if make_lib:
         sources = [p for p in sources if p.name not in INSTALL_SIDE]
     elif runtime_lib:
@@ -651,6 +655,10 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
                          f'{ninja_path(RUNTIME / "xcx.ico")}')
         else:
             lines.append(f'build {ninja_path(o)}: cc_rt {ninja_path(src)}{pgo_dep}')
+            if lua and libarchive_units.is_unit(src):   # its own config.h and headers, and none of ours
+                defines, includes = libarchive_units.options(src)
+                own = defines + [f'-I {cmd_path(d)}' for d in includes]
+                lines.append(f'  rtflags = {" ".join([*RT_FLAGS, *own, "-w"])}')
         rt.append(o)
     objs['runtime'] = rt
     # The cold parts link after every hot one, so the code that runs is close together; the runtime stays last, outside

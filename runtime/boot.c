@@ -27,6 +27,7 @@
 #include "minimap_tiles.h"
 #include "tutorials.h"
 #include "game_watch.h"
+#include "mod_archive.h"
 #include "mod_events.h"
 #include "mod_rules.h"
 #include "mod_state.h"
@@ -544,6 +545,7 @@ void rt_boot(void) {
         test_game_menu_init();     // the game's main menu: what it shows and where the cursor is
         test_perf_init();          // the perf stepper, plan lines "perf" and "perfstep"
         test_avatar_init();        // plan lines "face" and "facialhair"
+        mod_archive_probe_init();  // plan line "archive"
     }
     voice_lang_init();
     tutorials_init();   // tutorials of our features in the game's tip window (runtime/tutorials.c)

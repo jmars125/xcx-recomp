@@ -1,3 +1,4 @@
+#include "mod_archive.h"
 #include "mods.h"
 #include "mod_data_pages.h"
 // xcx.exe entry: reserves the guest address space, parses the command line and runs one mode.
@@ -1299,6 +1300,9 @@ int rt_restart_game(void) { return restart_game(NULL, NULL); }
 int rt_restart_split(const char *size, const char *at) { return restart_game(size, at); }
 
 int main(int argc, char **argv) {
+    // The archive reader (mod_archive.h): the game started this copy to open one archive. Before everything else: it
+    // needs no guest memory, settings, log or window, and it must not wait for a game that restarts.
+    if (argc == 2 && !strcmp(argv[1], MOD_ARCHIVE_ARG)) return mod_archive_serve();
     // A restart from the menu (rt_restart_game): wait for the game this replaces to close, before anything here
     // claims memory, files or the window.
     const char *after = getenv("XCX_RESTART_AFTER");

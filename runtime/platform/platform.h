@@ -565,7 +565,16 @@ typedef struct PlatChild PlatChild;
 // Children start one at a time so none inherits another pipe ends.
 PlatChild *plat_child_start(const char *exe, const char *arg, uint32_t *err);
 void plat_child_stop(PlatChild *c);                       // kills the child and frees c
+void plat_child_kill(PlatChild *c);                       // only kills it: a plat_child_write another thread waits in then fails
 void plat_child_lower(PlatChild *c);                      // Linux: nice 4 for good (background work); Windows: nothing
 int plat_child_lowers(void);                              // 1 when plat_child_lower changes anything (Linux), else 0
 int plat_child_write(PlatChild *c, const void *data, size_t n);   // 1 when all n bytes were written
 long plat_child_read(PlatChild *c, void *buf, size_t cap);        // bytes read (at least 1); 0 or negative: pipe broke
+#define PLAT_CHILD_QUIET (-2)
+long plat_child_read_for(PlatChild *c, void *buf, size_t cap, uint32_t ms);   // the same, PLAT_CHILD_QUIET when nothing came for ms
+// In a child of ours that does one risky job, first thing: at most memory_bytes of memory for good, a crash ends it at
+// once (no system dialog, no dump), stdin and stdout pass bytes as they are. 0 when the limit could not be set.
+int plat_helper_process(uint64_t memory_bytes);
+// Closes the child's stdin, waits up to ms for it to exit, kills it if it has not, frees c. Its exit code, or -1 when it
+// had to be killed.
+int plat_child_finish(PlatChild *c, uint32_t ms);
