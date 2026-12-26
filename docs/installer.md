@@ -340,7 +340,9 @@ Setup's look is described in "The window's look" above.
    step 7, a library there that neither this release nor the last run put there is the player's and is kept, with a
    warning, and a failed copy warns and is tried again on the next run. A deleted library comes back. Windows has no
    such step (step 7's DLLs hold FSR 3.1), and a repository has no library to copy.
-9. **Clean up** the temp folder (generated C and objects, about 1.3 GB).
+9. **Clean up** the temp folder (generated C and objects, about 1.3 GB). Every run also writes the language into
+   `xcx.ini` and leaves one line each of `lang`, `fps_limit` and `upscaler` there, with the value of the last one: the
+   game uses the last line, RecompLauncher edits the first (`installer/ini.py`).
 
 A canceled or failed setup resumes from the last finished step (`xcx-install.json`).
 

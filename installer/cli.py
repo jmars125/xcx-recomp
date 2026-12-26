@@ -61,7 +61,7 @@ def auto_language(dest, state):
     """--lang auto: the language already in the folder's xcx.ini, else the recorded one, else the window's default.
     A launcher passes it, so a language the player changed in xcx.ini survives an update."""
     path = dest / 'xcx.ini'
-    chosen = ini.get_language(path.read_text(encoding='utf-8-sig')) if path.is_file() else None
+    chosen = ini.get_language(ini.read(path)) if path.is_file() else None
     recorded = (state or {}).get('lang')   # a fresh folder has no state
     return ini.playable(chosen or recorded or guilogic.default_game_language(guilogic.windows_ui_language()))
 

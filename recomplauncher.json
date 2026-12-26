@@ -97,12 +97,12 @@
       "label": "Frame rate",
       "help": "The most frames per second the game draws. Above 60 is experimental.",
       "choices": [
-        { "label": "30", "set": { "frame rate/fps_limit": "30" } },
-        { "label": "60", "set": { "frame rate/fps_limit": "60" } },
-        { "label": "120", "set": { "frame rate/fps_limit": "120" } },
-        { "label": "Your screen's rate", "set": { "frame rate/fps_limit": "display" } }
+        { "label": "30", "set": { "fps_limit": "30" } },
+        { "label": "60", "set": { "fps_limit": "60" } },
+        { "label": "120", "set": { "fps_limit": "120" } },
+        { "label": "Your screen's rate", "set": { "fps_limit": "display" } }
       ],
-      "defaults": { "frame rate/fps_limit": "60" }
+      "defaults": { "fps_limit": "60" }
     },
     {
       "id": "resolution",
@@ -120,14 +120,14 @@
       "label": "Upscaling",
       "help": "FSR sharpens the picture on any card. Bilinear + sharpen costs less than FSR and also sharpens at the game resolution. DLSS needs an NVIDIA RTX card, AMD FSR 4 a Radeon RX 9000, 7000 or 6000 card; AMD FSR 3 runs on most cards. These three take effect after a restart.",
       "choices": [
-        { "label": "Bilinear", "set": { "display/upscaler": "bilinear" } },
-        { "label": "Bilinear + sharpen", "set": { "display/upscaler": "rcas" } },
-        { "label": "FSR", "set": { "display/upscaler": "fsr" } },
-        { "label": "DLSS", "set": { "display/upscaler": "dlss" } },
-        { "label": "AMD FSR 3", "set": { "display/upscaler": "fsr3" } },
-        { "label": "AMD FSR 4", "set": { "display/upscaler": "fsr4" } }
+        { "label": "Bilinear", "set": { "upscaler": "bilinear" } },
+        { "label": "Bilinear + sharpen", "set": { "upscaler": "rcas" } },
+        { "label": "FSR", "set": { "upscaler": "fsr" } },
+        { "label": "DLSS", "set": { "upscaler": "dlss" } },
+        { "label": "AMD FSR 3", "set": { "upscaler": "fsr3" } },
+        { "label": "AMD FSR 4", "set": { "upscaler": "fsr4" } }
       ],
-      "defaults": { "display/upscaler": "fsr" }
+      "defaults": { "upscaler": "fsr" }
     },
     {
       "id": "vsync",
@@ -155,20 +155,20 @@
       "label": "Game language",
       "help": "The language of the game's text. Takes effect the next time the game starts.",
       "choices": [
-        { "label": "English (US)", "set": { "language/lang": "en-US" } },
-        { "label": "English (UK)", "set": { "language/lang": "en-GB" } },
-        { "label": "Japanese", "set": { "language/lang": "ja" } },
-        { "label": "French", "set": { "language/lang": "fr" } },
-        { "label": "French (Canada)", "set": { "language/lang": "fr-CA" } },
-        { "label": "German", "set": { "language/lang": "de" } },
-        { "label": "Italian", "set": { "language/lang": "it" } },
-        { "label": "Spanish", "set": { "language/lang": "es" } },
-        { "label": "Spanish (Latin America)", "set": { "language/lang": "es-419" } },
-        { "label": "Dutch", "set": { "language/lang": "nl" } },
-        { "label": "Portuguese", "set": { "language/lang": "pt" } },
-        { "label": "Portuguese (Brazil)", "set": { "language/lang": "pt-BR" } }
+        { "label": "English (US)", "set": { "lang": "en-US" } },
+        { "label": "English (UK)", "set": { "lang": "en-GB" } },
+        { "label": "Japanese", "set": { "lang": "ja" } },
+        { "label": "French", "set": { "lang": "fr" } },
+        { "label": "French (Canada)", "set": { "lang": "fr-CA" } },
+        { "label": "German", "set": { "lang": "de" } },
+        { "label": "Italian", "set": { "lang": "it" } },
+        { "label": "Spanish", "set": { "lang": "es" } },
+        { "label": "Spanish (Latin America)", "set": { "lang": "es-419" } },
+        { "label": "Dutch", "set": { "lang": "nl" } },
+        { "label": "Portuguese", "set": { "lang": "pt" } },
+        { "label": "Portuguese (Brazil)", "set": { "lang": "pt-BR" } }
       ],
-      "defaults": { "language/lang": "en-US" }
+      "defaults": { "lang": "en-US" }
     }
   ],
   "actions": [
