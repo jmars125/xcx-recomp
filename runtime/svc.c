@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "avatar_beard.h"
+#include "creator_fit.h"
 #include "fs.h"
 #include "host.h"
 #include "kernel.h"
@@ -218,6 +219,7 @@ static void svc_body(Cpu *c, uint32_t imm, uint64_t pc) {
         rt_log("guest ExitProcess at %s; exiting", ldr_describe(pc, at, sizeof at));
         fs_save_flush();
         avatar_beard_flush();
+        creator_fit_flush();
         vk_pipeline_save();
         prof_write();
         fflush(NULL);

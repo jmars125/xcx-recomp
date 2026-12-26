@@ -2,7 +2,7 @@
 
 What the Mustache and Beard rows of the creator's Hair tab do with the facial hair head mod installed, how the game draws and stores facial hair, and what the hooks cost. The head mod itself is in [facial-hair-mod.md](facial-hair-mod.md); hairstyles and the creator's UI object are in [character-creator.md](character-creator.md). All addresses are offsets in the 2.0.0 `main`.
 
-The hooks (`recomp/avatar_beard.py`, `runtime/avatar_beard.c`) exist only in builds lifted with `gen.py --avatar-hair-hook` from the 2.0.0 `main`. They cover the creator and, in the field, the player's own avatar on foot and in a Skell's cockpit ("The field"). Party members, hired avatars and a cutscene's copy of the avatar show the game's own facial hair, with the mod's numbered styles off.
+The hooks (`recomp/avatar_beard.py`, `runtime/avatar_beard.c`, `runtime/avatar_beard_fit.c`) exist only in builds lifted with `gen.py --avatar-hair-hook` from the 2.0.0 `main`. They cover the creator and, in the field, the player's own avatar on foot and in a Skell's cockpit ("The field"). Party members, hired avatars and a cutscene's copy of the avatar show the game's own facial hair, with the mod's numbered styles off.
 
 ## What the player gets
 
@@ -90,6 +90,16 @@ Limits: the dirty bit cannot rerun the facial-hair loop from inside it, so a mod
 
 Nothing ties a holder to its model: a freed model's holder that a look meets on its own (the new model's holder not written yet) still answers for the model now at its controller's address, and gets a fresh second.
 
+## The player's own values
+
+A player can change how a mustache or a beard sits: a size, a shift and a tilt with the units and limits of a hairstyle's ([character-creator.md](character-creator.md), "The player's own values"). The values belong to one style on one male face (0 to 6), the mustache and the beard each have their own, and they show on the player's avatar in the creator and in the field. There is no menu for them yet: the test plan's lines `modify mustache` and `modify beard` set them ([testing.md](testing.md)). They need a head mod whose manifest has `fit` lines ([facial-hair-mod.md](facial-hair-mod.md), "The manifest"); with an older one everything else works as before, and the log says once a run that the mod must be built again for them.
+
+- They are lines of `creator-fit.txt` in the profile folder: `mustache <face> <style> <size> <left> <up> <forward> <tilt> <styles>`, and the same with `beard`. `<styles>` is the head mod's `styles` hash. A style number means another shape under another list, so values made with one list are kept and not used under another.
+- The head mod gives each head copies of the bones its mustaches hang on and copies of those of its beards. The game skins a vertex as the bone's pose times its inverse bind, so `avatar_beard_fit_ibind`, in the hook that hands over each bone's inverse bind (`main+0x9bca1c`), multiplies the bind of a copy by one matrix per kind: a scale and a tilt about the style's own point, then the shift. A larger or smaller style also goes 8 mm forward for each 100 % of change (1.2 mm at 115 %, `SIZE_FORWARD`): it is a shell 1 to 3 mm over a curved face, and without that skin shows through its middle. The style moves as one piece, still follows the face like the bones it copies, and nothing that hangs on the head's own bones moves. The hook tells a copy from its bone by the number of the skin bone (`x10` is this bone's pose and `x23` the first one's, 64 bytes each).
+- Which head: the component setter switches the styles on for one model controller at a time and knows whose it is, so it notes the controller with its face and styles (`avatar_beard_fit_dressed`; the eight dressed last are kept). Each present reads the skin of the controller's sixth part, the head, while one of those styles has values; the game puts the skin there some frames after it builds the model. Two controllers can name one skin when the game built a model again: the newest counts. A head whose number of bones is not the one of the `fit` line is left alone, with a line in the log: it was loaded before the mod was built again.
+- Whatever shows no numbered style takes no values either: party members, hired avatars and a cutscene's copy of the avatar.
+- `XCX_HAIR_FIT=0` turns them off with the hairstyles'.
+
 ## What the hooks cost
 
 | Hook | Runs | Cost |
@@ -103,6 +113,8 @@ Nothing ties a holder to its model: a freed model's holder that a look meets on 
 | Component setter, field | as above, outside the creator | without picks for the player's record: the feature check (`feature_on`), `frame_step_ticks` and two atomic loads, and at most once per 30 ticks a record hash and a lookup under a lock (`side_find`). With them: one question per facial-hair loop of a male avatar: a bsearch and a 112-byte read when the model's holder was found in the last second; else a scan of 16 entries, and one look (0.2 to 1.2 ms) unless the model was found not known in the last 100 ms |
 | Creator UI update `main+0x768d50` (`runtime/creator_ui.c` calls `avatar_beard_tick`) | each frame while the creator is up; never otherwise, since it is the creator's own update | without the mod: two atomic loads and a compare. With it: about twenty loads, and the picks file's write a second after a change |
 | Each present (`runtime/boot.c` `rt_frame_presented` calls `avatar_beard_present`) | every frame | one atomic load; the picks file's write once, at the first present after the creator closed with a change not written |
+
+Without values of the player's, `avatar_hair_ibind` costs one more atomic load per bone and each present three. With them, a bone of any other skin costs eight more loads and compares, a bone of the avatar's head a shared lock, a bone copy one matrix product, and each present up to six short reads of game memory per dressed model.
 
 The manifest is read once at start and again only when the enabled mods change (`romfs_mods_generation`).
 

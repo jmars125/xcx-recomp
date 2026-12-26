@@ -8,6 +8,7 @@ import ast
 import builtins
 import contextlib
 import io
+import itertools
 import json
 import subprocess
 import struct
@@ -21,7 +22,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 import beard_mod as bm  # noqa: E402
-from beard_manifest_test import mesh_line  # noqa: E402
+from beard_manifest_test import fit_line, mesh_line  # noqa: E402
 
 try:
     from compression import zstd
@@ -114,6 +115,12 @@ class CheckMod(unittest.TestCase):
         self.assertEqual((code, err), (0, ''))
         self.assertIn('format version 1, 2 mustache styles, 1 beard styles, 3 meshes on 1 heads', out)
 
+    def test_a_mod_built_before_the_fit_lines_passes_and_says_so(self):
+        for lines, old in (([mesh_line(tag='U1')], True), ([mesh_line(tag='U1'), fit_line(tag='U1')], False)):
+            self.write(bm.manifest_text(bm.DONORS_UPPER[:1], (), lines))
+            code, out, err = self.check()
+            self.assertEqual((code, err, 'built by an older version' in out), (0, '', old))
+
     def test_the_donor_list_of_the_manifest_is_compared_with_this_tools(self):
         lines = [mesh_line(tag='U1'), mesh_line(tag='U2'), mesh_line(tag='D1')]
         self.write(bm.manifest_text(bm.DONORS_UPPER[:2], bm.DONORS_LOWER[:1], lines))
@@ -168,6 +175,56 @@ class CheckMod(unittest.TestCase):
     def test_a_manifest_without_meshes_fails(self):
         self.write('xcx-facial-hair-styles 1\nupper 1\nlower 1\n')
         self.assertEqual(self.check()[0], 1)
+
+
+class BoneCopies(unittest.TestCase):
+    """The styles hang on copies of the head's bones, so that moving a style leaves the face."""
+    NAMES = ['JU_head', 'FC_lip', 'FC_jaw', 'FC_cheek']
+
+    def test_a_rounding_rest_of_the_fourth_weight_is_no_bone(self):
+        entry = struct.pack('<3f4B', 0.5, 0.3, 0.1999999, 1, 2, 3, 0)
+        self.assertEqual(bm.vertex_bones(entry), [1, 2, 3])
+        self.assertEqual(bm.vertex_bones(struct.pack('<3f4B', 0.5, 0.3, 0.1, 1, 2, 3, 0)), [1, 2, 3, 0])
+
+    def test_mustaches_and_beards_get_copies_of_their_own(self):
+        head = SimpleNamespace(bone_names=self.NAMES)
+        donor = SimpleNamespace(bone_names=['FC_jaw', 'FC_lip'])   # its numbers are other ones: bones are matched by name
+        with mock.patch.object(bm, 'draw_bones', lambda D, mesh: mesh):
+            copies = bm.bone_copies(head, [('U', head, {1, 2}), ('D', donor, {0}), ('D', head, {3, 2})])
+        self.assertEqual(copies, {'U': {1: 4, 2: 5}, 'D': {2: 6, 3: 7}})
+
+    def model(self, listed=range(4), groups=1):
+        """A model file of only what add_skin_bones reads: the models at 16, their bone radii, their one bone group and its list."""
+        w = bytearray(16 + 0x80)
+        for at, v in ((0x20, 0x80), (0x24, groups), (0x58, 0xa0)):
+            struct.pack_into('<I', w, 16 + at, v)
+        w += struct.pack('<2I', 0x88, 4) + struct.pack('<4H', *listed) + bytes(16) + struct.pack('<4f', 1.0, 2.0, 3.0, 4.0)
+        return w
+
+    def test_the_copies_are_added_to_the_names_the_radii_and_the_bone_list(self):
+        w = self.model()
+
+        def alloc(data, align):
+            w.extend(bytes(-len(w) % align))
+            w.extend(data)
+            return len(w) - len(data)
+        bm.add_skin_bones(w, SimpleNamespace(models=16, bone_names=self.NAMES), [2, 1], alloc)
+
+        def number(at):
+            return struct.unpack_from('<I', w, 16 + at)[0]
+        self.assertEqual(number(104), 6)
+        names = 16 + number(100)
+        got = [bytes(itertools.takewhile(bool, w[names + s:])).decode() for s in struct.unpack_from('<6I', w, names)]
+        self.assertEqual(got, self.NAMES + ['FC_jaw', 'FC_lip'])
+        self.assertEqual(struct.unpack_from('<6f', w, 16 + number(0x58)), (1.0, 2.0, 3.0, 4.0, 3.0, 2.0))
+        at, count = struct.unpack_from('<2I', w, 16 + number(0x20))
+        self.assertEqual(struct.unpack_from('<%dH' % count, w, 16 + at), (0, 1, 2, 3, 4, 5))
+
+    def test_a_head_built_another_way_is_refused(self):
+        head = SimpleNamespace(models=16, bone_names=self.NAMES)
+        for w in (self.model(groups=2), self.model(listed=(0, 2, 1, 3))):
+            with self.assertRaises(SystemExit):
+                bm.add_skin_bones(w, head, [1], None)
 
 
 def skin_head(points, triangles):
@@ -402,7 +459,7 @@ class WriteMod(unittest.TestCase):
 
     def assert_no_styles(self):
         """The manifest is there, says upper 0 and lower 0 and lists no mesh; the folder holds nothing else but the heads."""
-        self.assertEqual(bm.parse_manifest(self.manifest.read_text()), dict(version=1, upper=0, lower=0, styles='e3b0c44298fc1c14', meshes=[]))
+        self.assertEqual(bm.parse_manifest(self.manifest.read_text()), dict(version=1, upper=0, lower=0, styles='e3b0c44298fc1c14', meshes=[], fits=[]))
         self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ['facial-hair-styles.txt', 'romfs'])
 
     def test_a_finished_run_has_every_head_and_a_manifest_that_lists_them(self):

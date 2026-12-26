@@ -541,12 +541,61 @@ def lift_samples(places, t):
     return [tuple(sum(q[a] for q in pts) / 3 for a in range(3))] + [tuple((pts[i][a] + pts[(i + 1) % 3][a]) / 2 for a in range(3)) for i in range(3)]
 
 
+MIN_WEIGHT = 0.001     # a bone with a smaller share of a vertex counts as unused: the fourth weight is what the other three leave, so rounding can make it a tiny one
+
+
+def vertex_bones(entry):
+    """The bone numbers a 16 byte weight entry (three floats, the fourth weight being what they leave, then four bone numbers) really uses."""
+    weights = struct.unpack_from('<3f', entry, 0)
+    return [b for b, x in zip(entry[12:16], (*weights, 1 - sum(weights))) if x >= MIN_WEIGHT]
+
+
+def draw_bones(head, mesh):
+    """The skin bone numbers that the vertices of draw `mesh` hang on."""
+    me = head.meshes[mesh]
+    vb, ib = head.vbs[me[2]], head.ibs[me[3]]
+    base = head.vbs[struct.unpack_from('<6H', head.vd, 16)[WEIGHT_SLOT[me[1]]]]['off']
+    entries = {u32(head.vd, vb['off'] + k * vb['stride'] + 12) for k in struct.unpack_from('<%dH' % ib['count'], head.vd, ib['off'])}
+    return {b for e in entries for b in vertex_bones(head.vd[base + 16 * e:base + 16 * e + 16])}
+
+
+def bone_copies(recipient, draws):
+    """{'U': {bone number: number of its copy}, 'D': ...} for the draws (kind, head, mesh) of the numbered styles: every skin bone the mustaches hang on gets
+    a copy of its own, and so does every one the beards hang on. The copies are numbered after the recipient's own bones, the mustaches' first."""
+    used = {'U': set(), 'D': set()}
+    for kind, D, mesh in draws:
+        used[kind] |= {recipient.bone_names.index(D.bone_names[b]) for b in draw_bones(D, mesh)}
+    numbers = itertools.count(len(recipient.bone_names))
+    return {kind: {b: next(numbers) for b in sorted(used[kind])} for kind in 'UD'}
+
+
+def add_skin_bones(w, head, sources, alloc):
+    """Appends one skin bone per entry of `sources` (numbers of the head's own skin bones) to the model file w. A new one has its source's name, so the game
+    gives it the same pose, and the source's radius. The head's one draw group lists it, else the game would build no matrix for it. alloc(data, align)
+    appends to the file and returns the place."""
+    m, count = head.models, len(head.bone_names)
+    require(u32(w, m + 0x24) == 1, 'a head with more than one bone group')
+    group = m + u32(w, m + 0x20)
+    listed = struct.unpack_from('<%dH' % u32(w, group + 4), w, m + u32(w, group))
+    require(listed == tuple(range(count)), 'the bone group of a head is not its skin bones in order')
+    names = [n.encode('latin1') + b'\0' for n in head.bone_names + [head.bone_names[b] for b in sources]]
+    require(len(names) <= 256, 'a head with more skin bones than a weight entry can name')
+    starts = [4 * len(names) + sum(map(len, names[:i])) for i in range(len(names))]
+    radii = struct.unpack_from('<%dI' % count, w, m + u32(w, m + 0x58))
+    put32(w, m + 100, alloc(struct.pack('<%dI' % len(names), *starts) + b''.join(names), 16) - m)
+    put32(w, m + 104, len(names))
+    put32(w, m + 0x58, alloc(struct.pack('<%dI' % len(names), *radii, *(radii[b] for b in sources)), 16) - m)
+    numbers = alloc(struct.pack('<%dH' % len(names), *range(len(names))), 16) - m
+    put32(w, m + 0x20, alloc(struct.pack('<2I', numbers, len(names)), 16) - m)
+
+
 def transplant(recipient, parts, aliases, material, cfg, w_in=None, add_tex=()):
     """Returns (wimdo, wismt) of `recipient` with facial-hair meshes added.
 
     cfg: the Placement that says how the borrowed shapes are laid on the recipient's face.
     parts: dicts {D: donor head, mesh: its mesh index, comps: the components (name, bone, a, b) the draw belongs to}; the donor's vertices are added to the recipient and one mesh entry per component refers to them.
-    aliases: (the recipient's own mesh index, comps): more mesh entries on the buffers and material the mesh already has.
+    aliases: (the recipient's own mesh index, comps): the same draw once more per component, with the mesh's own material.
+    The vertices of both hang on copies of the head's bones (bone_copies), so a game build can move a style without the face.
     The added draws use the part's own 'material' entry (a material added to the recipient, which wears the donor's own texture; the
     donor's texture coordinates stay), or the recipient's material number `material`. w_in is the recipient's wimdo with the materials that were added to it (add_donor_materials);
     add_tex lists the donor textures those materials use, as (donor head, texture index) in the order of their new indices.
@@ -582,21 +631,24 @@ def transplant(recipient, parts, aliases, material, cfg, w_in=None, add_tex=()):
         return at
 
     # donor weight entries are appended to the recipient's weight buffer, with the bone bytes mapped by name
+    # and then each one replaced by the copy for that kind of style
     added, remap = {}, {}
+    copies = bone_copies(R, [(P['comps'][0][0][4], P['D'], P['mesh']) for P in parts] + [(comps[0][0][4], R, mesh) for mesh, comps in aliases])
 
-    def weight(D, bone_map, slot, old):
-        if (id(D), slot, old) in remap:
-            return remap[(id(D), slot, old)]
+    def weight(D, bone_map, slot, old, kind):
+        if (id(D), slot, old, kind) in remap:
+            return remap[(id(D), slot, old, kind)]
         src = D.vbs[struct.unpack_from('<6H', D.vd, 16)[slot]]
         raw = bytearray(D.vd[src['off'] + 16 * old:src['off'] + 16 * old + 16])
         for k in range(12, 16):
             if raw[k] in bone_map:
                 raw[k] = bone_map[raw[k]]
-            elif raw[k]:
+            elif raw[k] and D is not R:
                 raise ValueError('bone %s is not in %s' % (D.bone_names[raw[k]], R.name))
+            raw[k] = copies[kind].get(raw[k], raw[k])
         base = R.vbs[wbi[slot]]['count'] + len(added.setdefault(slot, bytearray())) // 16
         added[slot] += raw
-        remap[(id(D), slot, old)] = base
+        remap[(id(D), slot, old, kind)] = base
         return base
 
     exts, new_meshes = list(R.ext), []
@@ -793,7 +845,7 @@ def transplant(recipient, parts, aliases, material, cfg, w_in=None, add_tex=()):
         require(not P.get('uv_const') or vb['attrs'][2] == (5, 8), 'the vertices of a facial hair mesh have no 2 float texture coordinate as their third attribute')
         for k in used:
             v = bytearray(raw_verts[k])
-            put32(v, 12, weight(D, bone_map, slot, u32(v, 12)))
+            put32(v, 12, weight(D, bone_map, slot, u32(v, 12), P['comps'][0][0][4]))
             struct.pack_into('<3f', v, 0, *wrapped[k])
             if P.get('uv_const'):
                 struct.pack_into('<2f', v, 16, *P['uv_const'](struct.unpack_from('<3f', raw_verts[k], 0)))
@@ -812,9 +864,19 @@ def transplant(recipient, parts, aliases, material, cfg, w_in=None, add_tex=()):
     for mesh, comps in aliases:
         for comp in comps:
             raw = list(R.meshes[mesh])
-            src = R.ibs[raw[3]]
-            ib_desc.append((place(bytes(R.vd[src['off']:src['off'] + src['count'] * 2])), src['count'], src['a'], src['b']))
-            raw[3] = len(ib_desc) - 1
+            src, vb = R.ibs[raw[3]], R.vbs[raw[2]]
+            require(vb['attrs'][:2] == [(0, 12), (3, 4)], 'the vertices of a facial hair mesh do not start with a position and a weight index')
+            idx = struct.unpack_from('<%dH' % src['count'], R.vd, src['off'])
+            used = sorted(set(idx))   # the head's own draws share this vertex buffer and stay on the head's own bones, so the style takes its vertices along
+            local = {o: n for n, o in enumerate(used)}
+            verts = bytearray()
+            for k in used:
+                v = bytearray(R.vd[vb['off'] + k * vb['stride']:vb['off'] + (k + 1) * vb['stride']])
+                put32(v, 12, weight(R, {}, WEIGHT_SLOT[raw[1]], u32(v, 12), comp[0][4]))
+                verts += v
+            vb_desc.append((place(verts), len(used), vb['stride'], vb['aoff'], len(vb['attrs']), 0))
+            ib_desc.append((place(struct.pack('<%dH' % len(idx), *[local[k] for k in idx])), src['count'], src['a'], src['b']))
+            raw[2], raw[3] = len(vb_desc) - 1, len(ib_desc) - 1
             raw[8] = (raw[8] & ~0xff0000) | (ext_index(comp) << 16)
             new_meshes.append(raw)
     for slot, extra in added.items():
@@ -854,6 +916,7 @@ def transplant(recipient, parts, aliases, material, cfg, w_in=None, add_tex=()):
         return at
 
     m = R.models
+    add_skin_bones(w, R, [*copies['U'], *copies['D']], alloc)
     if len(exts) != len(R.ext):
         arr = bytearray()
         for name, bone, a, b in exts:
@@ -1044,15 +1107,19 @@ def build_head(R, donors, upper, lower, cfg):
 
 
 def fit_manifest(name, wimdo_path, wismt_path):
-    """The lines the runtime's Modify window needs to move a style's vertices in memory (runtime/avatar_beard.c, the "fit").
+    """The manifest's lines about the styles of one written head.
 
-    One line per numbered facial-hair mesh of the written head (higeU<n>, higeD<n>):
+    One line per numbered facial-hair mesh (higeU<n>, higeD<n>):
       mesh <head> <U|D><n> <vertex buffer offset in the vertex stream> <stride> <first used vertex> <last used vertex> <first vertex's bytes> <last vertex's bytes> <used vertices>
-    where the used vertices are the ones the mesh's index buffer reaches, as ranges ("3-17,20,22-40"). The runtime finds the vertex stream in the guest's memory
-    by the two vertices' bytes, then edits the positions (and the packed normals and tangents) of the used vertices.
+    where the used vertices are the ones the mesh's index buffer reaches, as ranges ("3-17,20,22-40").
+    And one line per style, for the size, position and tilt a player gives it (runtime/avatar_beard_fit.c):
+      fit <head> <U|D><n> <the head's skin bones> <first bone the style hangs on> <last one> <x> <y> <z>
+    x, y and z are the point the style is sized and tilted about, in millimetres of the head model: the middle of its width and height, at its front, so
+    another size keeps the front on the skin.
     """
     H = Head(name, open(wimdo_path, 'rb').read(), open(wismt_path, 'rb').read())
-    out = []
+    own = next((i for i, n in enumerate(H.bone_names) if n in H.bone_names[:i]), len(H.bone_names))   # the head's own bones: the copies have names listed before
+    out, styles = [], {}
     for i, me in enumerate(H.meshes):
         if not me[0] & 0x100:
             continue
@@ -1070,6 +1137,15 @@ def fit_manifest(name, wimdo_path, wismt_path):
                 runs.append(str(a) if a == p else '%d-%d' % (a, p))
                 a = q
         out.append('mesh %s %s %d %d %d %d %s %s %s' % (name, ext[4:], vb['off'], vb['stride'], idx[0], idx[-1], raw(idx[0]), raw(idx[-1]), ','.join(runs)))
+        points, bones = styles.setdefault(ext[4:], ([], set()))
+        points += [struct.unpack_from('<3f', H.vd, vb['off'] + k * vb['stride']) for k in idx]
+        bones |= draw_bones(H, i)
+    for tag, (points, bones) in styles.items():
+        if min(bones) < own:
+            raise ValueError('%s %s hangs on the bone %s of the face itself' % (name, tag, H.bone_names[min(bones)]))
+        lo, hi = ([f(p[k] for p in points) for k in range(3)] for f in (min, max))
+        out.append('fit %s %s %d %d %d %d %d %d' % (name, tag, len(H.bone_names), min(bones), max(bones),
+                                                    *(round(1000 * v) for v in ((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, hi[2]))))
     return out
 
 
@@ -1127,6 +1203,8 @@ def check_mod(folder):
         print('styles %s: not the donor list of this tool (%s): style numbers may name other styles than a mod built by it would' % (m['styles'], ours))
     else:
         print('styles %s: the donor list of this tool' % ours)
+    if m['meshes'] and not m['fits']:
+        print('built by an older version of this tool: the styles work, but a player\'s own size, position and tilt need the mod built again')
     bad = 0
     for head in heads:
         for ext in ('wimdo', 'wismt'):

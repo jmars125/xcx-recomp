@@ -13,9 +13,11 @@
 //     the creator gets its styles back.
 //   - in the field, gives the player's own avatar the styles of its record's line in that file (player_model.c says
 //     which model is the player's).
+//   - says which model draws which styles, so that runtime/avatar_beard_fit.c moves them by the player's own values.
 // Every other model keeps the game's own components and has the numbered ones off: they start at 1 and the game never
 // sets them. Without the mod there are no numbered components and every hook leaves the game's values alone.
 #include "avatar_beard.h"
+#include "avatar_beard_fit.h"
 #include "avatar_beard_icons.h"
 #include "avatar_hair.h"
 #include "avatar_record.h"
@@ -40,7 +42,6 @@
 #define UI_FOCUS 0x758        // u32: 1 while the grid has the focus
 #define UI_CATS 0x2918        // u64: the category list widget (36-byte items from +0x498 to +0x4a0, the kind at +0xa)
 #define UI_RECORD 0xac        // the avatar record the creator edits
-#define UI_CHAR 0x69b30       // u64: the creator's character holder; its model controller is [[holder+0x28]+0x7e8]
 #define GRID_CURSOR 0xc       // u32 of the grid widget (creator_ui.h CREATOR_UI_GRID)
 #define GRID_ITEMS 0x850      // u64 begin and end of the grid's 12-byte items
 #define CTL_DIRTY 0x2c0       // u32 of the model controller: bit 2 runs its facial-hair loop again
@@ -73,6 +74,8 @@ static int verbose(void) {
 static const uint32_t max_style[2] = {AVATAR_BEARD_MAX_MUSTACHES, AVATAR_BEARD_MAX_BEARDS};
 static uint32_t n_style[2];     // [0] Mustache, [1] Beard: the installed mod's counts, 0 without the mod
 static uint64_t styles_hash;    // the manifest's styles line: which donor is at each style number; 0 without the line
+typedef AvatarBeardBones BoneTable[MALE_FACES][2][AVATAR_BEARD_MAX_BEARDS];   // [face][0 Mustache, 1 Beard][style - 1]; bones 0: not named
+static BoneTable style_bones;   // the manifest's fit lines
 static int pictured;            // the pictures show the installed styles (avatar_beard_icons_match)
 static PlatMutex probe_lock;    // one thread reads the manifest at a time: the game's threads and the file lookups ask
 static uint32_t probed = ~0u;   // romfs_mods_generation() when the manifest was last looked for
@@ -83,11 +86,25 @@ static uint32_t probed = ~0u;   // romfs_mods_generation() when the manifest was
 #define MANIFEST_HEAD "chr/fc/fc111002.wimdo"   // a head file of the mod; the manifest sits beside its romfs folder
 #define MANIFEST_TAIL "/romfs/" MANIFEST_HEAD
 
-// The version line, the counts and the styles line ("styles <16 hex digits>", the first 8 bytes of the SHA-256 of the
-// donor head names; docs/facial-hair-mod.md, "The manifest"). The version line comes first, after blank lines and
+// A fit line, "fit <head> <U|D><style> <bones> <first> <last> <x> <y> <z>": the bones a style hangs on (AvatarBeardBones). A
+// line that is no such line leaves the style without them, like a line that is not there.
+static void manifest_fit(const char *line, BoneTable t) {
+    static const char *const heads[MALE_FACES] = {"fc111002", "fc121001", "fc121002", "fc121003", "fc131001", "fc131002", "fc131003"};   // by base face
+    char head[9], kind, extra;
+    unsigned style, bones, first, last;
+    int x, y, z;
+    if (sscanf(line, "fit %8s %c%1u %4u %4u %4u %5d %5d %5d %c", head, &kind, &style, &bones, &first, &last, &x, &y, &z, &extra) != 9) return;
+    int beard = kind == 'D';
+    if ((!beard && kind != 'U') || !style || style > max_style[beard] || first > last || last >= bones) return;
+    for (int f = 0; f < MALE_FACES; f++)
+        if (!strcmp(head, heads[f])) t[f][beard][style - 1] = (AvatarBeardBones){(uint16_t)bones, (uint16_t)first, (uint16_t)last, (int16_t)x, (int16_t)y, (int16_t)z};
+}
+
+// The version line, the counts, the styles line ("styles <16 hex digits>", the first 8 bytes of the SHA-256 of the
+// donor head names; docs/facial-hair-mod.md, "The manifest") and the fit lines. The version line comes first, after blank lines and
 // comments at most; a file without it is refused. Every other line (a mesh line of any length, a comment) is skipped.
 // 0, with the reason in *why, when the file can't be used.
-static int manifest_read(const char *path, uint32_t out[2], uint64_t *hash, const char **why) {
+static int manifest_read(const char *path, uint32_t out[2], uint64_t *hash, BoneTable bones, const char **why) {
     FILE *f = fopen(path, "r");
     if (!f) {
         *why = "cannot be opened";
@@ -122,6 +139,7 @@ static int manifest_read(const char *path, uint32_t out[2], uint64_t *hash, cons
             *hash = strtoull(num, NULL, 16);
             continue;
         }
+        manifest_fit(line, bones);
         if (sscanf(line, "%31s %11[-0-9] %c", key, num, &extra) != 2) continue;
         long v = strtol(num, NULL, 10);
         if (!strcmp(key, "upper")) {
@@ -160,6 +178,7 @@ static void manifest_probe(void) {
     uint64_t was_hash = styles_hash;
     n_style[0] = n_style[1] = 0;
     styles_hash = 0;
+    memset(style_bones, 0, sizeof style_bones);
     pictured = 0;
     char path[ROMFS_MOD_PATH_CAP];
     const char *why = NULL;
@@ -167,7 +186,8 @@ static void manifest_probe(void) {
         if (tail_is(path, MANIFEST_TAIL)) {
             memcpy(path + strlen(path) - (sizeof MANIFEST_TAIL - 1), "/" MANIFEST_NAME, sizeof "/" MANIFEST_NAME);   // shorter than what it replaces
             uint64_t hash = 0;
-            if (manifest_read(path, n_style, &hash, &why)) styles_hash = hash;
+            if (manifest_read(path, n_style, &hash, style_bones, &why)) styles_hash = hash;
+            else memset(style_bones, 0, sizeof style_bones);
             pictured = avatar_beard_icons_match(n_style[0], n_style[1], styles_hash);
         } else {
             why = "is not beside a romfs folder";
@@ -177,6 +197,13 @@ static void manifest_probe(void) {
     if (!why && n_style[0] + n_style[1] && !styles_hash && !said_no_hash) {
         said_no_hash = 1;
         rt_log("avatar beard: %s has no styles line: saved picks are worn whatever styles they were picked from", MANIFEST_NAME);
+    }
+    static const BoneTable none;
+    static int said_no_bones;   // once a run: a mod built before the fit lines
+    if (!why && n_style[0] + n_style[1] && !memcmp(style_bones, none, sizeof none) && !said_no_bones) {
+        said_no_bones = 1;
+        rt_log("avatar beard: the facial hair mod was built by an older version of XCX Recomp (%s): its styles work, but your own size, "
+               "position and tilt for a mustache or beard are not shown until it is built again: run Setup, or tools/beard_mod.py", path);
     }
     if (n_style[0] == was[0] && n_style[1] == was[1] && styles_hash == was_hash && !why) return;
     if (why) rt_log("avatar beard: the head mod's %s %s: the Mustache and Beard grids are the game's", MANIFEST_NAME, why);
@@ -206,6 +233,14 @@ int avatar_beard_installed(uint32_t n[2], uint64_t *styles) {
     *styles = styles_hash;
     plat_mutex_unlock(&probe_lock);
     return on;
+}
+
+int avatar_beard_bones(uint32_t face, int beard, uint32_t style, AvatarBeardBones *out) {
+    if (!feature_on() || face >= MALE_FACES || !style || style > max_style[!!beard]) return 0;
+    plat_mutex_lock(&probe_lock);
+    *out = style_bones[face][!!beard][style - 1];
+    plat_mutex_unlock(&probe_lock);
+    return out->bones != 0;
 }
 
 // The grid (0 Mustache, 1 Beard) shows our pictures: the sheet the game has is ours and of the installed styles.
@@ -435,11 +470,6 @@ static __thread uint64_t cur_ctl;        // the controller whose facial-hair loo
 
 static uint32_t face_of(uint64_t ui) { return LD32(ui + CREATOR_UI_FACE); }
 static uint32_t eff(int i) { return hov[i] >= 0 ? (uint32_t)hov[i] : st[i]; }   // what the avatar draws: the cursor's, else the pick
-static uint64_t creator_ctl(uint64_t ui) {
-    uint64_t holder = LD64(ui + UI_CHAR);
-    uint64_t w = holder ? LD64(holder + 0x28) : 0;
-    return w ? LD64(w + 0x7e8) : 0;
-}
 
 // The style a face's head draws as its own (the donor lists of tools/beard_mod.py: the mustaches of faces 3 to 6 are
 // styles 1 to 4, the beards of faces 1 to 6 are styles 1 to 6). A face with none of its own (face 0) gets style 1.
@@ -619,13 +649,35 @@ static void test_note_ctl(uint64_t ctl) {   // at each loop entry, on the game's
     __atomic_store_n(&test_ctls[k], ctl, __ATOMIC_RELAXED);
 }
 
-// The styles the model of the running facial-hair loop draws as the player's own: 1 with them in want.
-static int field_styled(uint32_t want[2]) {
+// The male base face the player's record names, MALE_FACES when it names none (a female face, or no save loaded).
+static uint32_t field_face(void) {
+    uint64_t gd = LD64(MAIN_BASE + GAME_DATA);
+    uint32_t face = gd ? LD16(gd + GD_PLAYER_RECORD + RECORD_FACE) - MALE_FACE_ROW : MALE_FACES;
+    return face < MALE_FACES ? face : MALE_FACES;
+}
+
+// Mustache | Beard << 8 of the player's avatar in the field: its line of the picks file, or what a test plan put in place.
+static uint32_t field_word_now(void) {
     uint32_t w = field_picks();
     if (TEST_HOOKS_ON()) {
         uint32_t t = __atomic_load_n(&test_styles, __ATOMIC_RELAXED);
         if (t) w = t;
     }
+    return w;
+}
+
+int avatar_beard_worn(uint32_t *face, uint32_t style[2]) {
+    if (!feature_on()) return 0;
+    uint64_t ui = creator_ui();
+    uint32_t w = ui ? 0 : field_word_now();
+    *face = ui ? face_of(ui) : field_face();
+    for (int i = 0; i < 2; i++) style[i] = ui ? eff(i) : w >> 8 * i & 0xff;
+    return *face < MALE_FACES;
+}
+
+// The styles the model of the running facial-hair loop draws as the player's own: 1 with them in want.
+static int field_styled(uint32_t want[2]) {
+    uint32_t w = field_word_now();
     if (!w || (LD32(cur_ctl + CTL_FLAGS) & AVATAR_MASK) != AVATAR_MALE) return 0;
     if (asked_ctl != cur_ctl) {
         asked_ctl = cur_ctl;
@@ -709,10 +761,12 @@ static void component(Cpu *c) {
     if (index >= count || index >= COMP_MAX || !arr) return;
     uint64_t name = LD64(arr + (uint64_t)index * COMP_STRIDE);
     if (!name || !hige_at(name)) return;
-    int creator = cur_ctl && cur_ctl == styled_ctl && creator_ui() && feature_on();
+    uint64_t ui = cur_ctl && cur_ctl == styled_ctl ? creator_ui() : 0;
+    int creator = ui && feature_on();
     uint32_t want[2] = {eff(0), eff(1)};
     int field = !creator && cur_ctl && feature_on() && field_styled(want);
     int styled = creator || field;
+    if (styled) avatar_beard_fit_dressed(cur_ctl, creator ? face_of(ui) : field_face(), want);
     if (verbose()) {
         calls.components++;
         calls.creator += (unsigned)creator;
@@ -776,7 +830,7 @@ void avatar_beard_tick(uint64_t ui) {
         hov[0] = hov[1] = -1;
         return;
     }
-    styled_ctl = creator_ctl(ui);
+    styled_ctl = creator_ui_ctl(ui);
     // The game builds the grids' check mark and cursor from these words, and its record loader sets them to 0 or 1 on
     // every apply (and a preview leaves them so): they always carry the picked item.
     if (LD32(ui + UI_MUSTACHE) != st[0]) ST32(ui + UI_MUSTACHE, st[0]);

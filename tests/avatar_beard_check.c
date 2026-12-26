@@ -14,12 +14,15 @@
 //     styles   the manifest's styles line against each line's: the same, another (kept, nothing worn), none, and a
 //              version 1 file
 //     write    the picks file is written a second after the last change, when the creator closes, and at the exit
-//     plan     the test hooks' plan lines "face" and "facialhair" (runtime/test_avatar.c)
+//     plan     the test hooks' plan lines "face", "facialhair", "hair" and "modify" (runtime/test_avatar.c)
 //     pictures the style pictures (runtime/avatar_beard_icons.c, with stand-ins for the game's archive and the sheet
 //              code, which tests/collect_sheets_check.c covers): when the grown sheets are served, each item's id and
 //              the cell of each id
+//     values   the player's own values (runtime/avatar_beard_fit.c): which bones of which head's skin move, and how; the
+//              manifest's fit lines, and a mod without them
 //     ioerr    a picks file with a read error partway is left as it is (only with tests/avatar_beard_ioerr.h, which
 //              avatar_beard_check.py builds runtime/avatar_beard.c with for this mode)
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,8 +36,11 @@
 #endif
 
 #include "avatar_beard.h"
+#include "avatar_beard_fit.h"
 #include "avatar_beard_icons.h"
+#include "avatar_hair.h"
 #include "collect_sheets.h"
+#include "creator_fit.h"
 #include "creator_ui.h"
 #include "flag_store.h"
 #include "host.h"
@@ -157,6 +163,25 @@ int player_model_is_players(uint64_t c) {
 // runtime/avatar_hair.c learns the player's models from the facial-hair loop (tests/avatar_hair_check.c covers it)
 static uint64_t hair_field_ctl;
 void avatar_hair_field_ctl(uint64_t ctl) { hair_field_ctl = ctl; }
+static int fit_off;   // XCX_HAIR_FIT=0
+int avatar_hair_fit_on(void) { return !fit_off; }
+static struct { const void *ctl; uint64_t skin; } head_of[4];   // the skin of each controller's head
+uint64_t avatar_hair_head_skin(uint64_t c) {
+    for (size_t i = 0; i < sizeof head_of / sizeof *head_of; i++)
+        if (head_of[i].ctl && (uint64_t)(uintptr_t)head_of[i].ctl == c) return head_of[i].skin;
+    return 0;
+}
+static uint32_t worn_face, worn_res;   // the avatar's face and hairstyle; no hairstyle: 0
+int avatar_hair_worn(uint32_t *face, uint32_t *res) {
+    *face = worn_face, *res = worn_res;
+    return worn_res != 0;
+}
+static uint64_t cursor_ui;
+static uint32_t cursor_res;   // what the plan line "hair" asked the grid for; the grid holds hairstyle 232 only
+int avatar_hair_test_cursor(uint64_t ui, uint32_t res) {
+    cursor_ui = ui, cursor_res = res;
+    return res == 232;
+}
 PlayerModelCounts player_model_counts(void) {
     PlayerModelCounts c;
     memset(&c, 0, sizeof c);
@@ -169,11 +194,13 @@ int mem_alias_read(uint64_t a, void *out, size_t n) {
     return 1;
 }
 
-// runtime/test_avatar.c's two plan lines, as runtime/test_hooks.c would keep them; the build of the game has the hooks
-static TestPlanOp face_line, facialhair_line;
+// runtime/test_avatar.c's plan lines, as runtime/test_hooks.c would keep them; the build of the game has the hooks
+static TestPlanOp face_line, facialhair_line, hair_line, modify_line;
 void test_plan_op(const char *name, TestPlanOp run) {
     if (!strcmp(name, "face")) face_line = run;
     if (!strcmp(name, "facialhair")) facialhair_line = run;
+    if (!strcmp(name, "hair")) hair_line = run;
+    if (!strcmp(name, "modify")) modify_line = run;
 }
 int dev_warp_available(void) { return 1; }
 static int in_field;   // dev_warp_player_pos: the player stands in the field
@@ -184,11 +211,12 @@ int dev_warp_player_pos(float p[3]) {
 int avatar_beard_hooks_built(void) { return 1; }
 // The game's function "face" calls on the game thread: kept here, and it clobbers registers as a real one may.
 static int applies;
-static uint64_t apply_fn, apply_slot;
+static uint64_t apply_fn, apply_slot, apply_args[2];
 uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
     va_list ap;
     va_start(ap, n);
-    apply_slot = n == 1 ? va_arg(ap, uint64_t) : ~0ull;
+    for (int i = 0; i < n && i < 2; i++) apply_args[i] = va_arg(ap, uint64_t);
+    apply_slot = n == 1 ? apply_args[0] : ~0ull;
     va_end(ap);
     apply_fn = fn, applies++;
     c->x[0] = c->x[8] = c->x[30] = 0xdead;
@@ -963,6 +991,47 @@ static void face(const char *args) {
     CHECK(applies == before + 1, "face %s: the game was asked twice", args);
     CHECK(plan(face_line, args) == 0 && strstr(logbuf, "took the record"), "face %s never finished: %s", args, logbuf);
 }
+// The "hair" line picks through the game's own handler on the game's thread; "modify hair" sets the values of the face and
+// hairstyle the avatar has.
+static void check_plan_hair(void) {
+    Cpu c;
+    memset(&c, 0, sizeof c);
+    c.x[0] = 1, c.x[8] = 2, c.x[30] = 3, c.v[0] = 4;
+    int before = applies;
+    ticks += 1000;
+    CHECK(plan(hair_line, "232") == 0 && strstr(logbuf, "creator is not open"), "hair with no creator: %s", logbuf);
+    creator_ui_seen(addr(ui));
+    CHECK(plan(hair_line, "232") == -1 && plan(hair_line, "232") == -1 && applies == before, "hair 232 did not wait for the game");
+    test_avatar_frame(&c);
+    CHECK(applies == before + 1 && apply_fn == MAIN_BASE + 0x778b90 && apply_args[0] == addr(ui) && apply_args[1] == 6, "hair 232: %d calls, %#llx",
+          applies - before, (unsigned long long)apply_fn);
+    CHECK(cursor_ui == addr(ui) && cursor_res == 232, "hair 232: the grid was asked for %u", cursor_res);
+    CHECK(c.x[0] == 1 && c.x[8] == 2 && c.x[30] == 3 && c.v[0] == 4, "hair 232: the frame's registers changed");
+    CHECK(plan(hair_line, "232") == 0 && strstr(logbuf, "picked"), "hair 232 never finished: %s", logbuf);
+    CHECK(plan(hair_line, "100") == -1, "hair 100 did not wait for the game");
+    test_avatar_frame(&c);
+    CHECK(applies == before + 1 && plan(hair_line, "100") == 0 && strstr(logbuf, "NOT set"), "a hairstyle the grid does not hold: %s", logbuf);
+    // the creator closes while the line waits
+    CHECK(plan(hair_line, "232") == -1, "hair 232 again did not wait");
+    ticks += 1000;
+    test_avatar_frame(&c);
+    CHECK(applies == before + 1 && plan(hair_line, "232") == 0 && strstr(logbuf, "NOT set"), "hair with the creator closed meanwhile: %s", logbuf);
+    CHECK(plan(hair_line, "x") == 0 && plan(hair_line, "1 2") == 0 && applies == before + 1, "a bad hair line was taken");
+
+    CreatorFit v;
+    CHECK(plan(modify_line, "hair 120 0 10 -5 3") == 0 && strstr(logbuf, "NOT set") && !creator_fit_changes(), "modify with no avatar: %s", logbuf);
+    worn_face = 9, worn_res = 80;
+    CHECK(plan(modify_line, "hair 120 0 10 -5 3") == 0 && creator_fit_get(9, 80, &v) && v.size == 120 && v.x == 0 && v.y == 10 && v.z == -5 && v.tilt == 3,
+          "modify hair: %s", logbuf);
+    static const char *const bad[] = {"", "hair", "hair 120", "hair 120 0 10 -5", "hair 120 0 10 -5 3 1", "hair 160 0 0 0 0", "hair 100 0 101 0 0", "beard 100 1 0 0", "beards 100 1 0 0 0", "hair a 0 0 0 0"};
+    uint32_t was = creator_fit_changes();
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        plan(modify_line, bad[i]);
+        CHECK(creator_fit_changes() == was && (strstr(logbuf, "not hair|") || strstr(logbuf, "NOT set")), "modify \"%s\" was taken: %s", bad[i], logbuf);
+    }
+    plan(modify_line, "hair 100 0 0 0 0");
+    CHECK(!creator_fit_get(9, 80, &v), "modify hair 100 0 0 0 0 left the values");
+}
 static void check_plan(void) {
     put32(players + 0x2bc, 0xc);
     put32(party + 0x2bc, 0xc);
@@ -975,8 +1044,8 @@ static void check_plan(void) {
     ticks = 5000;
     g_test_hooks = 1;
     test_avatar_init();
-    CHECK(face_line && facialhair_line, "the plan lines were not added");
-    if (!face_line || !facialhair_line) return;
+    CHECK(face_line && facialhair_line && hair_line && modify_line, "the plan lines were not added");
+    if (!face_line || !facialhair_line || !hair_line || !modify_line) return;
 
     // face: with no player in the field nothing is written or asked (at the title the record holds a placeholder and there
     // is no party member); in the field, the row of the record's own gender
@@ -1044,6 +1113,174 @@ static void check_plan(void) {
     CHECK(strstr(logbuf, "NOT set"), "no mod: %s", logbuf);
     set_comp(players, C_UA, 1.0f);
     CHECK(comp(C_UA) == UNSET, "no mod: the game's own were set");
+    check_plan_hair();
+}
+
+// ---- the player's own values
+
+// The heads of faces 0 and 2 as tools/beard_mod.py writes them, with one style each.
+#define FITS "xcx-facial-hair-styles 1\nupper 4\nlower 8\nstyles cdf26da00f3223d9\n" \
+             "fit fc111002 U1 69 35 53 0 1610 80\nfit fc111002 D2 69 54 68 0 1583 69\nfit fc121002 D2 68 53 67 0 1590 72\n"
+static _Alignas(16) uint8_t model_file[2][0x100], head_skin[2][0x140];
+
+static uint64_t make_head(int i, uint32_t bones) {   // a skin and its "DMXM" model file, whose models start at 0x50
+    put32(model_file[i], 0x4d584d44);
+    put32(model_file[i] + 8, 0x50);
+    put32(model_file[i] + 0x50 + 104, bones);
+    put64(head_skin[i] + 0x40, addr(model_file[i]));
+    return addr(head_skin[i]);
+}
+
+// Where a point of the model lands that hangs on the bone, through a bind that shifts by (1, 2, 3): the shift taken off again.
+static void through(uint64_t skin, uint32_t bone, const double p[3], double out[3]) {
+    const float bind[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {1, 2, 3, 1}};
+    static const int reg[4] = {2, 3, 4, 6};
+    float m[4][4];
+    Cpu c;
+    memset(&c, 0, sizeof c);
+    for (int j = 0; j < 4; j++) memcpy(&c.v[reg[j]], bind[j], 16);
+    if (avatar_beard_fit_heads) avatar_beard_fit_ibind(&c, skin, bone);
+    for (int j = 0; j < 4; j++) memcpy(m[j], &c.v[reg[j]], 16);
+    for (int i = 0; i < 3; i++) out[i] = m[0][i] * p[0] + m[1][i] * p[1] + m[2][i] * p[2] + m[3][i] - (i + 1);
+}
+static int lands(uint64_t skin, uint32_t bone, double x, double y, double z, double tx, double ty, double tz) {
+    double r[3];
+    through(skin, bone, (const double[3]){x, y, z}, r);
+    return fabs(r[0] - tx) < 1e-5 && fabs(r[1] - ty) < 1e-5 && fabs(r[2] - tz) < 1e-5;
+}
+#define STAYS(skin, bone) lands(skin, bone, 0.02, 1.6, 0.07, 0.02, 1.6, 0.07)
+static void set_values(uint32_t face, int beard, uint32_t style, int size, int x, int y, int z, int tilt) {
+    CHECK(creator_fit_put_facial(face, beard, style, 0xcdf26da00f3223d9ull, (CreatorFit){(int16_t)size, (int16_t)x, (int16_t)y, (int16_t)z, (int16_t)tilt}), "values refused");
+    avatar_beard_fit_present();   // the first one may read the file, which counts as a change
+}
+
+static void check_values(void) {
+    // the manifest's lines; a line that is no such line, or of a bone range that is none, leaves the style without
+    AvatarBeardBones b;
+    manifest(FITS "fit fc111002 U5 69 35 53 0 0 0\nfit fc111002 U2 69 53 35 0 0 0\nfit fc111002 U3 69 35 69 0 0 0\nfit fc111002 D1 69 54 68 0 0\n"
+             "fit fc199999 U1 69 35 53 0 0 0\nfit fc111002 X4 69 35 53 0 0 0\nfit fc111002 D4 69 54 68 0 0 0 1\n");
+    CHECK(avatar_beard_bones(0, 0, 1, &b) && b.bones == 69 && b.first == 35 && b.last == 53 && b.x == 0 && b.y == 1610 && b.z == 80, "the bones of face 0's mustache 1");
+    CHECK(avatar_beard_bones(2, 1, 2, &b) && b.bones == 68 && b.first == 53, "the bones of face 2's beard 2");
+    CHECK(!avatar_beard_bones(0, 0, 2, &b) && !avatar_beard_bones(0, 0, 3, &b) && !avatar_beard_bones(0, 1, 1, &b) && !avatar_beard_bones(1, 0, 1, &b) &&
+          !avatar_beard_bones(0, 1, 4, &b) && !avatar_beard_bones(0, 0, 4, &b) && !avatar_beard_bones(0, 0, 5, &b) && !avatar_beard_bones(0, 0, 0, &b) &&
+          !avatar_beard_bones(9, 0, 1, &b), "a style the manifest does not name has bones");
+    CHECK(!strstr(logbuf, "older version"), "a mod with the lines was called old");
+
+    // face 0 in the field with Mustache 1 and Beard 2 (test_styles, as the plan line facialhair sets them)
+    put64((uint8_t *)(uintptr_t)GD_PTR, addr(gamedata));
+    gd_fill(10);
+    set_face_row(58);
+    put32(players + 0x2bc, 0xc);
+    answers[0].ctl = players, answers[0].answer = PLAYER_MODEL_YES;
+    head_init();
+    ticks = 5000;
+    g_test_hooks = 1;
+    test_avatar_init();
+    uint64_t skin = make_head(0, 69), other = make_head(1, 69);
+    head_of[0].ctl = players, head_of[0].skin = skin;
+    set_values(0, 0, 1, 100, 10, -20, 30, 0);
+    CHECK(!avatar_beard_fit_heads, "values with no model dressed");
+    plan(facialhair_line, "1 2");
+    set_comp(players, C_UA, 1.0f);
+    avatar_beard_fit_present();
+    CHECK(avatar_beard_fit_heads == 1, "%u heads to move, not 1", avatar_beard_fit_heads);
+    CHECK(lands(skin, 35, 0.02, 1.6, 0.07, 0.03, 1.58, 0.10) && lands(skin, 53, 0, 0, 0, 0.01, -0.02, 0.03), "the mustache did not take its shift");
+    CHECK(STAYS(skin, 0) && STAYS(skin, 34) && STAYS(skin, 54) && STAYS(skin, 68) && STAYS(skin, 69), "a bone of the face or of the beard moved");
+    CHECK(STAYS(other, 35), "another skin moved");
+
+    // the beard has its own values, about its own point: x1.5 (which also goes 4 mm forward, x0.5 the same), and a tilt of 30 degrees that moves what is above it forward
+    set_values(0, 1, 2, 150, 0, 0, 0, 0);
+    CHECK(lands(skin, 54, 0, 1.583, 0.069, 0, 1.583, 0.073) && lands(skin, 68, 0.02, 1.573, 0.059, 0.03, 1.568, 0.058), "the beard's size is not about its point");
+    CHECK(lands(skin, 35, 0, 0, 0, 0.01, -0.02, 0.03) && STAYS(skin, 34), "the beard's values changed the mustache or the face");
+    set_values(0, 1, 2, 50, 0, 0, 0, 0);
+    CHECK(lands(skin, 54, 0.02, 1.573, 0.059, 0.01, 1.578, 0.068), "the beard at half its size");
+    set_values(0, 1, 2, 100, 0, 0, 0, 30);
+    CHECK(lands(skin, 60, 0, 1.593, 0.069, 0, 1.583 + 0.01 * sqrt(0.75), 0.069 + 0.01 * 0.5), "the beard's tilt");
+
+    // other styles on the same model, then these again: the values follow the style
+    plan(facialhair_line, "2 0");
+    set_comp(players, C_UA, 1.0f);
+    avatar_beard_fit_present();
+    CHECK(!avatar_beard_fit_heads && STAYS(skin, 35), "Mustache 2 took the values of Mustache 1");
+    plan(facialhair_line, "1 0");
+    set_comp(players, C_UA, 1.0f);
+    avatar_beard_fit_present();
+    CHECK(lands(skin, 35, 0, 0, 0, 0.01, -0.02, 0.03) && STAYS(skin, 60), "Mustache 1 without the beard");
+
+    // the game builds the model again at another address, with the head's skin at the same one: the new model's styles count
+    static _Alignas(16) uint8_t rebuilt[0x300];
+    put32(rebuilt + 0x2bc, 0xc);
+    answers[1].ctl = rebuilt, answers[1].answer = PLAYER_MODEL_YES;
+    head_of[1].ctl = rebuilt, head_of[1].skin = 0;   // its head is not in place yet
+    head_of[0].skin = 0;
+    plan(facialhair_line, "0 2");
+    set_comp(rebuilt, C_UA, 1.0f);
+    avatar_beard_fit_present();
+    CHECK(!avatar_beard_fit_heads && STAYS(skin, 35), "a model without a head is moved");
+    head_of[0].skin = head_of[1].skin = skin;
+    avatar_beard_fit_present();
+    CHECK(STAYS(skin, 35) && !lands(skin, 60, 0, 1.593, 0.069, 0, 1.593, 0.069), "the gone model's styles are moved on the new one");
+
+    // a head with another number of bones (the mod built anew while the model stood) is left alone, with one line in the log
+    make_head(0, 71);
+    logbuf[0] = 0;
+    avatar_beard_fit_present();
+    avatar_beard_fit_present();
+    CHECK(!avatar_beard_fit_heads && STAYS(skin, 60) && occurrences(logbuf, "not shown on it") == 1, "another head was moved: %s", logbuf);
+    make_head(0, 69);
+    avatar_beard_fit_present();
+    CHECK(avatar_beard_fit_heads == 2, "the head is not back");
+
+    // ten more models: the oldest places are taken, the newest is moved
+    static _Alignas(16) uint8_t more[10][0x300];
+    for (int i = 0; i < 10; i++) {
+        put32(more[i] + 0x2bc, 0xc);
+        answers[2].ctl = more[i], answers[2].answer = PLAYER_MODEL_YES;
+        set_comp(more[i], C_UA, 1.0f);
+    }
+    head_of[2].ctl = more[9], head_of[2].skin = other;
+    avatar_beard_fit_present();
+    CHECK(avatar_beard_fit_heads == 1 && !STAYS(other, 60) && STAYS(skin, 60), "%u heads after ten more models", avatar_beard_fit_heads);
+
+    // the plan line sets the values of the style the avatar has now, and takes them out again
+    plan(facialhair_line, "1 2");
+    CreatorFit v;
+    CHECK(plan(modify_line, "mustache 120 1 2 3 4") == 0 && strstr(logbuf, "set for mustache 1 on face 0"), "modify mustache: %s", logbuf);
+    CHECK(creator_fit_get_facial(0, 0, 1, 0xcdf26da00f3223d9ull, &v) && v.size == 120 && v.tilt == 4, "modify mustache kept nothing");
+    plan(modify_line, "beard 100 0 0 0 0");
+    CHECK(!creator_fit_get_facial(0, 1, 2, 0xcdf26da00f3223d9ull, &v), "modify beard 100 0 0 0 0 left the values");
+    plan(modify_line, "beard 151 0 0 0 0");
+    CHECK(strstr(logbuf, "NOT set"), "a size outside the limits: %s", logbuf);
+    plan(facialhair_line, "1 0");
+    plan(modify_line, "beard 110 0 0 0 0");
+    CHECK(strstr(logbuf, "NOT set"), "modify beard with no beard on: %s", logbuf);
+    set_comp(more[9], C_UA, 1.0f);
+    avatar_beard_fit_present();
+    CHECK(avatar_beard_fit_heads == 1, "Mustache 1 is not moved");
+
+    // XCX_HAIR_FIT=0 is read once in the game; here a change of the values asks again
+    fit_off = 1;
+    set_values(0, 0, 1, 121, 0, 0, 0, 0);
+    CHECK(!avatar_beard_fit_heads && STAYS(other, 35), "XCX_HAIR_FIT=0: moved");
+    fit_off = 0;
+    set_values(0, 0, 1, 120, 0, 0, 0, 0);
+    CHECK(avatar_beard_fit_heads == 1, "not moved again");
+
+    // values made with another list of styles are kept and not shown; a mod without fit lines works as before and says why
+    manifest("xcx-facial-hair-styles 1\nupper 4\nlower 8\nstyles 1111111111111111\nfit fc111002 U1 69 35 53 0 1610 80\n");
+    avatar_beard_fit_present();
+    CHECK(!avatar_beard_fit_heads && creator_fit_get_facial(0, 0, 1, 0xcdf26da00f3223d9ull, &v), "values of another list of styles");
+    logbuf[0] = 0;
+    for (int i = 0; i < 2; i++) {
+        manifest("xcx-facial-hair-styles 1\nupper 4\nlower 8\nstyles cdf26da00f3223d9\n");
+        avatar_beard_fit_present();
+        set_comp(more[9], C_UA, 1.0f);
+        CHECK(!avatar_beard_fit_heads && comp(C_U1) == 1.0f, "a mod without fit lines: %u heads, higeU1 %g", avatar_beard_fit_heads, comp(C_U1));
+    }
+    CHECK(occurrences(logbuf, "built by an older version") == 1, "an older mod is not named once: %s", logbuf);
+    manifest(FITS);
+    avatar_beard_fit_present();
+    CHECK(avatar_beard_fit_heads == 1, "the mod built again: not moved");
 }
 
 // ---- the style pictures
@@ -1180,7 +1417,7 @@ static void check_pictures(void) {
 
 int main(int argc, char **argv) {
     if (argc != 3) {
-        printf("usage: avatar_beard_check main|full|skip|header|toolong|field|write|styles|plan|pictures|ioerr <folder>\n");
+        printf("usage: avatar_beard_check main|full|skip|header|toolong|field|write|styles|plan|pictures|values|ioerr <folder>\n");
         return 2;
     }
     snprintf(folder, sizeof folder, "%s", argv[2]);
@@ -1200,6 +1437,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(mode, "write")) check_write();
     else if (!strcmp(mode, "plan")) check_plan();
     else if (!strcmp(mode, "pictures")) check_pictures();
+    else if (!strcmp(mode, "values")) check_values();
     else if (!strcmp(mode, "styles")) check_styles();
     else if (!strcmp(mode, "ioerr")) check_left_alone("xcx-facial-hair-sidecar 1", 3, "a read error");
     else {

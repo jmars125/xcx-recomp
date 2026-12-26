@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "avatar_beard.h"
+#include "creator_fit.h"
 #include "cfg.h"
 #include "flight.h"
 #include "fs.h"
@@ -75,6 +76,7 @@ void gfx_window_closed(void) {
     rt_log("gfx: window closed; exiting");
     fs_save_flush();
     avatar_beard_flush();   // the creator's Mustache and Beard picks not written yet
+    creator_fit_flush();    // nor the player's own hairstyle values
     vk_pipeline_save();
     prof_write();   // plat_exit runs no atexit handlers
     upg_at_quit();  // an update made ready in the game: Setup's update mode starts now and waits for this process
