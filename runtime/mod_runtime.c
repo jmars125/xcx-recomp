@@ -531,6 +531,12 @@ static const char *page_node(lua_State *L,int idx,ModPageDoc *d,int parent,const
     }
     return NULL;
 }
+// The stored values of the page that is being registered; the log hears of those that are back at their defaults.
+static void load_stored(ModState *m,ModView *page) {
+    char note[257],line[340];
+    mod_settings_load(page);mod_settings_load_line(page,note,sizeof note);
+    if(note[0]){snprintf(line,sizeof line,"mods: %s: %s",page->id,note);m->runtime->log(line);}
+}
 // host.settings.register{version=2,...}: the table is read into a document and checked by mod_page_read, the reader of
 // mod.json pages too.
 static int settings_register_v2(lua_State *L,ModState *m) {
@@ -542,7 +548,7 @@ static int settings_register_v2(lua_State *L,ModState *m) {
     if(why)return luaL_error(L,"settings page: %s",why);
     if(!ok)return luaL_error(L,"settings page: %s",err);
     if(candidate.button_count&&m->refs[4]==LUA_NOREF){mod_page_text_free(text);return luaL_error(L,"invalid actions or missing ui.action handler");}
-    mod_settings_load(&candidate);
+    load_stored(m,&candidate);
     for(int i=0;i<candidate.field_count;++i)candidate.fields[i].start_value=candidate.fields[i].value;
     m->view=candidate;mod_ui_text_set(m->view.id,text);return 0;
 }
@@ -597,7 +603,7 @@ static int settings_register(lua_State *L) {
         } else return luaL_error(L,"unsupported settings type");
         f->default_value=f->value;lua_pop(L,1);
     }
-    mod_settings_load(&candidate);candidate.page_version=1;m->view=candidate;return 0;
+    load_stored(m,&candidate);candidate.page_version=1;m->view=candidate;return 0;
 }
 static int settings_get(lua_State *L) {
     ModState *m=owner(L);luaL_checktype(L,1,LUA_TSTRING);size_t n;const char *id=lua_tolstring(L,1,&n);

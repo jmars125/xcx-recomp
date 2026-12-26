@@ -277,6 +277,14 @@ typedef enum {
     UI_MODS_EMPTY, UI_MODS_LUA, UI_MODS_NO_LUA, UI_MODS_STATE_PARTS, UI_MODS_HIDDEN,
     // A mod's settings page (docs/mod-settings.md)
     UI_MODS_SETTINGS, UI_MODS_SETTINGS_OFF, UI_MODS_SETTINGS_NEXT_START, UI_MODS_SETTINGS_CHANGED, UI_MODS_SETTINGS_REFUSED,
+    // a page's note about its stored settings (runtime/mod_settings.h, MOD_NOTE_*)
+    UI_MODS_SETTINGS_SAVED,
+    UI_MODS_SETTINGS_SAVED_COPY,   // saved, and the file as it was kept beside it (%s: its name)
+    UI_MODS_SETTINGS_SAVE_FAILED,
+    UI_MODS_SETTINGS_NO_PLACE,     // no settings folder: the values last until the game closes
+    UI_MODS_SETTINGS_UNFIT,        // stored values the page no longer allows (%d: how many)
+    UI_MODS_SETTINGS_UNREADABLE,   // the file can't be read
+    UI_MODS_SETTINGS_REJECTED,     // the file is no settings file this build understands
     // Credits (credits.h): the line under a setting's description (ui/option_rows.cpp) and the Credits tab
     UI_MENU_TAB_CREDITS,
     UI_CREDIT_ADDED,          // "Added by %s": the row's credit (the names)

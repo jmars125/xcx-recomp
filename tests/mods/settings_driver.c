@@ -1,8 +1,23 @@
 #include "mod_internal.h"
 #include "mod_page.h"
+#include "mod_was.h"
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+// What runtime/mod_was.c asks of the game: the mods folder and its files.
+static const char *mods_root;
+const char *romfs_mods_dir(void){return mods_root;}
+void rt_log(const char *fmt,...){va_list a;va_start(a,fmt);vprintf(fmt,a);va_end(a);puts("");}
+int plat_file_stat(const char *path,int64_t *size,int64_t *mtime){
+    struct stat st;if(stat(path,&st)||!S_ISREG(st.st_mode))return 0;
+    *size=st.st_size;*mtime=0;return 1;
+}
+uint8_t *plat_file_read(const char *path,uint64_t *size){
+    FILE *f=fopen(path,"rb");if(!f)return NULL;
+    uint8_t *text=malloc(65536);*size=text?fread(text,1,65536,f):0;fclose(f);return text;
+}
 static void report(const char *s){puts(s);}
 static void dump(void) {
     ModSnapshot *s=malloc(sizeof *s);mod_ui_snapshot(s);
@@ -28,9 +43,12 @@ static int json_value(const char *mod,const char *field,int *type,int *value,cha
     if(!strcmp(field,"on")){*type=MOD_BOOL;*value=1;snprintf(option,cap,"%s","");return 1;}
     return 0;
 }
+// MOD_NOTES_OTHER: the notes about stored values are in another language, as with a menu that is not English.
+static const char *other_language(int note){return note==MOD_NOTE_UNFIT?"other %d":"other";}
 int main(int argc,char **argv) {
     if(argc<3)return 2;
-    if(getenv("MOD_JSON_PAGE"))mod_page_hooks(json_declared,json_value);mod_ui_reset(argv[2]);ModPlan *plan=mod_packages_read(argv[1],report);
+    if(getenv("MOD_NOTES_OTHER"))mod_settings_texts(other_language);
+    if(getenv("MOD_JSON_PAGE"))mod_page_hooks(json_declared,json_value);mod_ui_reset(argv[2]);mods_root=argv[1];mod_was_install();ModPlan *plan=mod_packages_read(argv[1],report);
     ModRuntime *rt=plan?mod_runtime_start(plan,report,NULL):NULL;
     while(mod_runtime_event(rt,NULL)){}
     mod_ui_interaction(1);dump();

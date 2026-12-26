@@ -45,6 +45,7 @@ class ModState(unittest.TestCase):
                         f'-I{rt / "platform"}', str(ROOT / 'tests/mod_state_check.c'), str(rt / 'collect_box.c'),
                         # "@setting:" options read the mod's settings page (runtime/mod_data_pages.c)
                         str(rt / 'mod_data_pages.c'), str(rt / 'mod_page.c'), str(rt / 'mod_settings.c'),
+                        str(rt / 'mod_was.c'), str(rt / 'folder_json.c'),
                         str(rt / f'platform/{plat}.c'), str(rt / 'platform/common.c'), *libs, '-o', str(cls.exe)],
                        check=True)
 

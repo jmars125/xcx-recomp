@@ -92,6 +92,7 @@ static uint64_t fake_ns = 1000000000ull, step_ns = 16666667ull;
 uint64_t test_now_ns(void) { return fake_ns; }
 #include "../runtime/mod_state.c"
 #include "../runtime/mod_ids.c"
+#include "../runtime/ui_text.h"
 #undef realloc
 #undef plat_now_ns
 
@@ -108,6 +109,7 @@ void *mem_kernel_alloc(uint64_t size, uint64_t align) {   // the runtime's guest
     return calloc(1, size);
 }
 static int busy;
+const char *menu_text(UiTextId id) { (void)id; return ""; }   // mod_data_pages.c, notes about stored settings: then in English
 static char committed[1100], working[1100];
 // runtime/map_overlay.c's answer for a spot past the game's own land: "land <0|1>" (1: the map has it)
 static int map_land, map_asked, game_asked = 1;

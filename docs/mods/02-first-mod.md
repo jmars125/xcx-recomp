@@ -65,7 +65,7 @@ The default root is `mods` beside the executable. A bounded absolute `XCX_MOD_DI
 
 ## Settings and actions
 
-Settings schema 1 supports bool, bounded integer and enum fields, at most eight fields and eight options per enum. Values are all-or-default validated at startup. Unsafe/rejected files are not silently overwritten. Stable mod/field/option IDs preserve preferences across compatible source updates.
+Settings schema 1 supports bool, bounded integer and enum fields, at most eight fields and eight options per enum. Each stored value is checked at startup, and one that no longer fits returns to its default alone. Before every save that would lose something of it, the file is kept as a copy (`<mod-id>.ini.bak`, then `.bak2` up to `.bak9`). Stable mod/field/option IDs preserve preferences across compatible source updates.
 
 Actions are optional declarations on the same page, at most eight, with stable IDs and bounded labels. They are transient FIFO requests and never saved as toggles. `host.ui.status(text)` copies a bounded read-only line; `host.ui.enable(id, boolean)` enables your own button. A script-only action needs no provider. See the runnable example and [action contract](../provider-actions.md).
 
