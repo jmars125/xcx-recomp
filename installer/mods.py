@@ -201,6 +201,11 @@ def script_mod(folder):
         data = (folder / 'mod.json').read_bytes()
     except OSError:
         return False
+    return card_has_script(data)
+
+
+def card_has_script(data):
+    """Whether a mod.json's bytes make its mod a Lua mod: names_script, in a file the game reads."""
     return len(data) <= 65536 and b'\0' not in data and names_script(data)
 
 
@@ -872,7 +877,14 @@ def preview(dest, path, top=None, layout=None):
         if archive.kind_of(path) == 'rar' and layout is None:
             layout = setup_layout()
         members = archive.members(path, layout)
-        p = mod_layout.plan(members, GamePaths.of_install(dest), top)
+
+        def scripted(name):
+            if next(m.size for m in members if m.name == name) > 65536:   # looked at before it is unpacked
+                return False
+            with tempfile.TemporaryDirectory() as tmp:
+                archive.extract(path, layout, {name: 'mod.json'}, Path(tmp) / 'card', 65536)
+                return card_has_script((Path(tmp) / 'card' / 'mod.json').read_bytes())
+        p = mod_layout.plan(members, GamePaths.of_install(dest), top, scripted)
     except (archive.ArchiveError, mod_layout.LayoutError) as e:
         raise ModError(e.id, **e.params) from e
     if sum(m.size for m in members if m.name in p.files or m.name in p.root_files) > UNPACK_LIMIT:

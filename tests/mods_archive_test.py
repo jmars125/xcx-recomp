@@ -167,6 +167,107 @@ class PlanTest(unittest.TestCase):
             mod_layout.plan(members('romfs/bdat/common.bdat', 'cheats/a.txt', 'Cheats/A.txt'), self.G)
         self.assertEqual(e.exception.id, 'mods.zip_duplicate')
 
+    def assert_lua(self, script, names, *args):
+        with self.assertRaises(mod_layout.LayoutError) as e:
+            mod_layout.plan(members(*names), *args)
+        self.assertEqual((e.exception.id, e.exception.params), ('mods.zip_lua', {'name': script}))
+
+    def test_a_lua_mod_is_refused(self):
+        # a script is no game file: unpacked under romfs/ it would never run
+        sd = 'm/atmosphere/contents/0100453019AA8000/romfs/bdat/common.bdat'
+        cases = [(('main.lua', 'mod.ini'), 'main.lua'),
+                 (('hello/', 'hello/mod.ini', 'hello/main.lua', 'readme.txt'), 'hello/main.lua'),
+                 (('Hello/Mod.JSON', 'hello/Run.LUA'), 'hello/Run.LUA'),
+                 (('pack/a/mod.json', 'pack/a/main.lua', 'pack/docs/guide.txt'), 'pack/a/main.lua'),   # not at the top
+                 (('m/mod.json', 'm/main.lua', 'm/bdat/common.bdat'), 'm/main.lua'),   # with game files, no romfs
+                 (('m/mod.json', 'm/main.lua', 'm/files/bdat/common.bdat'), 'm/main.lua'),
+                 (('m/mod.json', 'm/main.lua', 'm/romfs/bdat/common.bdat'), 'm/main.lua'),
+                 (('m/build.lua', 'm/main.lua', 'm/mod.json'), 'm/main.lua'),   # the message names main.lua first
+                 (('bdat/common.bdat', 'extra/mod.ini', 'extra/main.lua'), 'extra/main.lua'),   # would go under romfs/
+                 (('m/mod.json', 'm/main.lua', sd), 'm/main.lua'),   # above the folder that holds romfs
+                 (('mod.ini', 'main.lua', 'romfs/mod/bdat/common.bdat'), 'main.lua')]
+        for names, script in cases:
+            for g in (self.G, None):
+                with self.subTest(names=names, known=bool(g)):
+                    self.assert_lua(script, names, g)
+
+    def test_many_mods_in_one_archive_are_looked_at_in_one_pass(self):
+        import time
+        names = members(*(f'm{i}/{n}' for i in range(8000) for n in ('mod.json', 'a.lua')))
+        start = time.perf_counter()
+        with self.assertRaises(mod_layout.LayoutError):
+            mod_layout.plan(names, None, None, lambda card: card == 'm7999/mod.json')
+        self.assertLess(time.perf_counter() - start, 1.0)
+
+    def test_what_is_no_lua_mod_is_still_read(self):
+        cases = [('m/mod.json', 'm/romfs/bdat/common.bdat'),                      # data beside game files
+                 ('m/mod.ini', 'm/bdat/common.bdat'),                             # another tool's mod.ini
+                 ('m/mod.ini', 'm/tool.lua', 'm/bdat/common.bdat'),               # its script is always main.lua
+                 ('m/romfs/bdat/common.bdat', 'm/tools/build.lua', 'm/mod.json'),   # a tool the author left in
+                 ('m/romfs/mod.json', 'm/romfs/x.lua', 'm/romfs/bdat/common.bdat'),   # inside the game's files
+                 ('m/romfs/bdat/common.bdat', 'extra/mod.ini', 'extra/main.lua'),   # beside the mod: left out
+                 ('m/bdat/common.bdat', 'extra/mod.ini', 'extra/main.lua')]
+        for names in cases:
+            for g in (self.G, None):
+                with self.subTest(names=names, known=bool(g)):
+                    p = mod_layout.plan(members(*names), g)
+                    self.assertIn('bdat/common.bdat', p.files.values())
+                    self.assertFalse(any(f.endswith('main.lua') for f in p.files.values()))
+        # two versions beside a Lua mod: the player still picks one, and a version that is a Lua mod is refused then
+        names = ('a/bdat/common.bdat', 'b/bdat/common.bdat', 'b/mod.ini', 'b/main.lua', 'x/mod.ini', 'x/main.lua')
+        for g in (self.G, None):
+            with self.assertRaises(mod_layout.LayoutError) as e:
+                mod_layout.plan(members(*names), g)
+            self.assertEqual(e.exception.params['tops'], ['a', 'b'])
+            self.assertEqual(list(mod_layout.plan(members(*names), g, 'a').files), ['a/bdat/common.bdat'])
+            self.assert_lua('b/main.lua', names, g, 'b')
+
+    def test_a_lua_archive_leaves_the_mods_folder_alone(self):
+        en = json.loads((ROOT / 'installer' / 'text' / 'en.json').read_text(encoding='utf-8'))
+        hello = ROOT / 'examples' / 'mods' / 'hello'
+        ini = {'hello/mod.ini': (hello / 'mod.ini').read_bytes(), 'hello/main.lua': (hello / 'main.lua').read_bytes()}
+        card = {'hello/mod.json': b'{"version": "1.0.0", "script": "main.lua"}', 'hello/main.lua': b'',
+                'hello/romfs/bdat/common.bdat': b'x'}
+        for files in (ini, card):
+            with tempfile.TemporaryDirectory() as d:
+                path = Path(d) / 'hello.zip'
+                with zipfile.ZipFile(path, 'w') as z:
+                    for name, data in files.items():
+                        z.writestr(name, data)
+                for add in (mods.preview, mods.add_archive):
+                    with self.assertRaises(mods.ModError) as e:
+                        add(d, path)
+                    self.assertEqual(e.exception.id, 'mods.zip_lua')
+                self.assertEqual(list((Path(d) / 'mods').iterdir()), [])
+                self.assertIn('hello/main.lua', en[e.exception.id].format(**e.exception.params))
+
+    def test_a_copy_added_as_game_files_is_removed_first(self):
+        # what an older Setup made of a Lua mod's archive: after Remove, the mod unpacked by hand switches as a Lua mod
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / 'mods'
+            (root / 'hello' / 'romfs').mkdir(parents=True)
+            (root / 'hello' / 'romfs' / 'main.lua').write_bytes(b'')
+            mods.save_record(root, {'hello': {'kind': 'romfs', 'version': '', 'name': 'hello', 'source': 'zip'}})
+            mods.remove(d, 'hello')
+            shutil.copytree(ROOT / 'examples' / 'mods' / 'hello', root / 'hello')
+            mods.set_enabled(d, 'hello', True)
+            self.assertEqual((mods.read_list(root / 'enabled.txt'), mods.read_list(root / 'romfs-enabled.txt')),
+                             (['hello'], []))
+
+    def test_a_card_without_a_script_is_no_lua_mod(self):
+        # a .lua file beside a mod.json that names none, or one the game would not read, is left out as before
+        for data in (b'{"id": "m", "requires": []}', b'{"script": "main.lua"}' + b' ' * 65536):
+            with self.subTest(size=len(data)), tempfile.TemporaryDirectory() as d:
+                path = Path(d) / 'm.zip'
+                with zipfile.ZipFile(path, 'w') as z:
+                    z.writestr('m/mod.json', data)
+                    z.writestr('m/build.lua', b'')
+                    z.writestr('m/romfs/bdat/common.bdat', b'x')
+                mid = mods.add_archive(d, path)
+                got = {p.relative_to(Path(d) / 'mods' / mid).as_posix() for p in (Path(d) / 'mods' / mid).rglob('*')
+                       if p.is_file()}
+                self.assertEqual(got, {'mod.json', 'romfs/bdat/common.bdat', 'library.ini'})
+
     def test_loose_and_added_files(self):
         p = mod_layout.plan(members('bdat/common.bdat', 'README.md'), self.G)
         self.assertEqual((p.how, p.top, p.left_out), ('matched', '', [('README.md', 'doc')]))

@@ -200,7 +200,8 @@ mod (as a game-file mod when the folder also has a `romfs` folder), and turning 
 (`enabled.txt`) and its data (`romfs-enabled.txt`) together. A script starts with the game, so one switched off while
 the game runs keeps running until the next start, hearing no game event, and its actions are refused. The same holds
 when the folder is left out as a data mod (its `requires`, `game_versions` or all or nothing; `docs/mod-state.md`),
-so a mod is never half on. A mod whose data needs its script puts `"requires": ["game-events"]` in its `mod.json`, so
+so a mod is never half on. A mod with both a script and a `romfs` folder needs a `mod.json`: with a `mod.ini`, only its
+`romfs` folder is switched on. A mod whose data needs its script puts `"requires": ["game-events"]` in its `mod.json`, so
 a build without game events leaves its data out too.
 
 `coop` says whether the mod changes what two games in co-op must agree on. `"shared"`: it does (flags, items, rules),

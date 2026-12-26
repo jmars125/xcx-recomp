@@ -29,6 +29,9 @@ mod's folder as they are (Plan.root_files).
 Files that are not game files are left out and named: exefs/ (Switch code, which XCX Recomp does not run), read-me
 files, pictures, archives inside the archive. Files under the chosen top that the game does not have are installed
 (a mod may add files) but named, since a misplaced file is the usual reason a mod does nothing.
+
+A Lua mod (refuse_lua_mod) is refused: its script runs from the mod's own folder, never from the game's files, and a mod
+that is a program is unpacked into mods/ by hand (docs/lua-mods.md).
 """
 from dataclasses import dataclass, field
 
@@ -266,6 +269,43 @@ def check_members(members):
     return files
 
 
+def refuse_lua_mod(files, scripted, tops=None, below=True):
+    """Raises LayoutError 'mods.zip_lua' when the archive's mod is a Lua mod (docs/lua-mods.md): a main.lua beside a
+    mod.ini, or a .lua file beside a mod.json that scripted(member name) says names a script. tops: the folders the
+    game files were found in; a Lua mod counts there, in a folder above one and, with below, in a folder below one.
+    A Lua mod in a folder beside those is left out like any other file. None: every folder counts, for an archive in
+    which nothing was recognized. Names match in any case."""
+    split = [(name, *name.lower().rpartition('/')[::2]) for name in files]   # (member, folder, file name)
+    scripts = {}   # {folder: the member that is its script}, main.lua before any other
+    for name, folder, base in split:
+        if base.endswith('.lua') and (base == 'main.lua' or folder not in scripts):
+            scripts[folder] = name
+    tops = None if tops is None else [t.lower() for t in tops]
+
+    def within(folder, other):
+        return not other or folder == other or folder.startswith(other + '/')
+    for card, folder, base in split:
+        script = scripts.get(folder)
+        if not script or base not in ('mod.ini', 'mod.json'):
+            continue
+        if tops is not None and not any(within(t, folder) or below and within(folder, t) for t in tops):
+            continue
+        if (script.lower().split('/')[-1] == 'main.lua' if base == 'mod.ini'
+                else scripted is None or scripted(card)):
+            raise LayoutError('mods.zip_lua', name=script)
+
+
+def romfs_holders(files):
+    """The folders of the archive that hold a romfs folder ('' the archive's top)."""
+    out = set()
+    for name in files:
+        parts = name.split('/')
+        low = [p.lower() for p in parts[:-1]]
+        if 'romfs' in low:
+            out.add('/'.join(parts[:len(low) - 1 - low[::-1].index('romfs')]))
+    return out
+
+
 def from_romfs(files):
     """Plan for an archive with a romfs folder, or None when it has none. The game path follows the last 'romfs'
     part; a leading 'mod/' (the XCXDE mod loader's layout) is dropped."""
@@ -339,13 +379,15 @@ def known_tops(files):
     return out
 
 
-def plan(members, game=None, top=None):
+def plan(members, game=None, top=None, scripted=None):
     """The Plan for an archive's members (archive.Member). game: a GamePaths, or None when unknown. top: the folder
-    the player picked as the top of the game's folders (after 'layout.several'), else None."""
+    the player picked as the top of the game's folders (after 'layout.several'), else None. scripted: whether the
+    mod.json with that member name names a script (installer/mods.py, preview); None: one beside a .lua file does."""
     files = check_members(members)
     if not files:
         raise LayoutError('archive.empty')
     if top is not None:
+        refuse_lua_mod(files, scripted, [top])
         picks, left = under(files, top)
         if not picks:
             raise LayoutError('mods.zip_no_romfs')
@@ -354,6 +396,7 @@ def plan(members, game=None, top=None):
         return finish(Plan(picks, 'matched' if score else 'guessed', top, score, added, left, root=top), files)
     p = from_romfs(files)
     if p:
+        refuse_lua_mod(files, scripted, romfs_holders(files), below=False)
         p.matched = sum(1 for g in p.files.values() if in_game(g, game))
         p.added = sorted(g for g in p.files.values() if game and not in_game(g, game))
         return finish(p, files)
@@ -366,6 +409,7 @@ def plan(members, game=None, top=None):
             if len(rivals) > 1:
                 raise LayoutError('layout.several', tops=rivals, choices=', '.join(rivals))
             top = best[0]
+            refuse_lua_mod(files, scripted, [top])
             picks, left = under(files, top)
             added = sorted(g for g in picks.values() if not in_game(g, game))
             return finish(Plan(picks, 'matched', top, high, added, left, root=top), files)
@@ -377,7 +421,9 @@ def plan(members, game=None, top=None):
         rivals = [t for t in known if t.count('/') == top.count('/')]
         if len(rivals) > 1:
             raise LayoutError('layout.several', tops=rivals, choices=', '.join(rivals))
+        refuse_lua_mod(files, scripted, [top])
     else:
+        refuse_lua_mod(files, scripted)
         top = ''
         while True:
             picks, _ = under(files, top)
