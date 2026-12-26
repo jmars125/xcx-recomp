@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "headroom_reserve.h"
 #include "low_memory.h"
 #include "mirror_coverage.h"
 #include "test_hooks.h"
@@ -59,6 +60,7 @@ typedef struct PoolRec {
     uint64_t import_write;             // last fence writing the imported buffer before mirror creation
     uint8_t mstate;                    // MS_NONE until the first safe binding, then MS_ON or MS_REFUSED
     uint8_t mhost;                     // MS_ON: the mirror is in host memory (it did not fit the VRAM budget)
+    uint8_t below_floor;               // stays imported because a mirror would cross the host memory floor
     VkBuffer mbuf;                     // MS_ON: copy of [import_lo, import_hi), same offsets as buf
     VmaAllocation malloc_;
     uint32_t acc_sub;                  // replay: the last submission that synced the mirror (mirror_sync)
@@ -1325,6 +1327,8 @@ int vk_mirror_on;
 static int mirror_verify;
 static int mirror_snap = 1;            // XCX_MIRROR_SNAPSHOT: the prologue copies come from a CPU copy made at the submit
 static int mirror_snap_check;          // XCX_MIRROR_SNAPSHOT=check: at the fence, compare the copy with guest memory
+static uint64_t mirror_floor;
+static int floor_wait;
 static int mirror_gap = 2;             // pre-snap: hot pools at most this many 2 MiB regions apart share one query
 static PoolRec **mlist;                // pool_lock: mirrored pools by import_lo
 static int nm, mcap;
@@ -1365,6 +1369,8 @@ static void mirror_mode(int discrete) {
     vk_mirror_on = mode > 0;
     coverage_on = vk_mirror_on && TEST_HOOKS_ON() && test_key_set("XCX_MIRROR_COVERAGE");
     mirror_verify = mode == 2;
+    int floor_mib = cfg_int("XCX_MEM_MIRROR_FLOOR_MIB");
+    mirror_floor = floor_mib > 0 && floor_mib <= 1048576 ? (uint64_t)floor_mib << 20 : 0;
     const char *sn = cfg_get("XCX_MIRROR_SNAPSHOT");
     mirror_snap = !sn || !*sn || strcmp(sn, "0");
     mirror_snap_check = sn && !strcmp(sn, "check");
@@ -1387,6 +1393,9 @@ static void mirror_mode(int discrete) {
     if (shadow_on) rt_log("mem: shadow storage: CPU-visible pools are host-visible copies of guest memory, not imports%s",
                           sh && *sh ? " (XCX_SHADOW)" : "");
     if (vk_mirror_on && vk_replay_async() && cfg_bool("XCX_MIRROR_COW")) {
+        // Replay sees the bindings too late to protect an imported buffer from a CPU overwrite at submit.
+        if (mirror_floor) rt_log("mem: keeping submit-time snapshots, ignoring XCX_MEM_MIRROR_FLOOR_MIB with mirror CoW");
+        mirror_floor = 0;
         const char *mode_s = cfg_get("XCX_MIRROR_COW_MODE");
         if (mode_s && !strcmp(mode_s, "lazy")) {
             const char *bk = cfg_get("XCX_MIRROR_COW_BLOCK"), *mb = cfg_get("XCX_MIRROR_COW_MIB");
@@ -1505,6 +1514,17 @@ static void mirror_create(PoolRec *r) {
             return refuse(r, MR_BUDGET, why);
         }
     }
+    // TotK Recomp runtime/vk_memory.c mirror_fits allows for a whole new VMA block.
+    // The memory type is still undecided, so allow for both shared RAM and commit.
+    if (mirror_floor) {
+        HeadroomBudget room;
+        room.physical = plat_memory_available(&room.commit);
+        uint64_t growth = n > c->heap_block ? n : c->heap_block;
+        if (headroom_action(headroom_left(room, 0), mirror_floor, growth) != HR_GROW) {
+            r->below_floor = 1;
+            return refuse(r, MR_BUDGET, "the mirror would cross the system memory floor");
+        }
+    }
     plat_mutex_lock(&gen_lock);
     mrep.sync_queries += snap_regions(r0, r1, mepoch);
     int untracked = 0;
@@ -1542,6 +1562,7 @@ static void mirror_create(PoolRec *r) {
     r->acc_sub = msub;
     r->esnap_gen = r->mgen;
     r->esnap_seen_gen = 0;
+    r->below_floor = 0;
     r->mstate = MS_ON;
     plat_mutex_unlock(&pool_lock);
     range_add(&pend, &npend, &cpend, r, 0, n);
@@ -2744,6 +2765,7 @@ void vk_mem_use(VkMemSpan *sp, uint64_t bytes, int remainder) {
         if (r->import_write && r->import_write > vk_sync_fence_done()) return;
         mirror_create(r);
     }
+    if (r->below_floor) floor_wait = 1;
     if (r->mstate != MS_ON) return;
     if (r->acc_sub != msub) mirror_sync(r);
     if (r->coverage) mirror_coverage_mark(r->coverage, r->import_hi - r->import_lo, sp->offset, bytes, remainder);
@@ -2752,6 +2774,7 @@ void vk_mem_use(VkMemSpan *sp, uint64_t bytes, int remainder) {
 
 void vk_mem_pick(VkMemSpan *sp, uint64_t bytes) {
     PoolRec *r = sp->pool;
+    if (r && r->below_floor) floor_wait = 1;
     if (!r || r->mstate != MS_ON) return;
     if (r->acc_sub != msub) mirror_sync(r);
     if (r->coverage) mirror_coverage_mark(r->coverage, r->import_hi - r->import_lo, sp->offset, bytes, 0);
@@ -2816,7 +2839,14 @@ static void freeze_pass(void) {
     }
 }
 
+// An import is live. When a snapshot would have protected this submission from an immediate
+// CPU overwrite, let the GPU finish reading instead. Other submissions keep their overlap.
+int vk_mem_floor_wait(void) {
+    return floor_wait && mirror_snap && !vk_replay_async();
+}
+
 void vk_mem_mirror_begin(void) {
+    floor_wait = 0;
     if (!vk_mirror_on) {   // import mode: the texture checks' snapshots still skip frozen regions
         if (!freeze_idle) return;
         plat_mutex_lock(&gen_lock);
