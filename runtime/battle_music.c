@@ -87,7 +87,7 @@ void rt_battle_music_update(void) {
 
     int keepTyrant = !strcmp(cfg_value("XCX_TYRANT_MUSIC"), "tyrant_track");
     if (keepTyrant != ty_keep) {
-        rt_log("tyrant music: %s", keepTyrant ? "keep battle track" : "original");
+        rt_log("tyrant music: %s", keepTyrant ? "Black Tar" : "original");
         __atomic_store_n(&ty_keep, keepTyrant, __ATOMIC_RELEASE);
     }
 }

@@ -428,8 +428,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                      "through Overdrive. Takes effect with the next Overdrive.",
     [UI_MENU_OVERDRIVE_MUSIC_KEEP] = "Keep battle track",
     [UI_MENU_TYRANT_MUSIC] = "Tyrant music",
-    [UI_MENU_TYRANT_MUSIC_DESC] = "Whether Tyrants replace the normal battle theme with their onw. Normal Battle keeps the standard battle music playing on through a Tyrant. Takes effect with the next Tyrant.",
-    [UI_MENU_TYRANT_MUSIC_KEEP] = "Normal Battle",
+    [UI_MENU_TYRANT_MUSIC_DESC] = "Replaces Tyrants' theme with the normal battle music. Keep Tyrant music plays the normal theme. "
+                                  "Takes effect with the next Tyrant fight. When used with big fights only, "
+                                  "Black tar will play instead of Uncontrollable.",
+    [UI_MENU_TYRANT_MUSIC_KEEP] = "Black Tar",
     [UI_MENU_SKELL_FLIGHT_MUSIC] = "Skell flight music",
     [UI_MENU_SKELL_FLIGHT_MUSIC_DESC] = "Whether flying a Skell changes the area theme into the flight music. Keep area theme keeps the area's music playing. Takes effect with the next takeoff.",
     [UI_MENU_SKELL_FLIGHT_MUSIC_KEEP] = "Keep area theme",

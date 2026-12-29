@@ -54,6 +54,21 @@ fight's theme through Overdrive.
 
 The idea came from @ulvvi (Discussion #690), who also found where the game starts the Overdrive theme.
 
+## Tyrant music
+
+At *Original*, fighting a Tyrant plays the Tyrant theme, as in the game. At *Black Tar*, a Tyrant fight without a
+scripted track of its own plays *Black Tar* instead, picking the on-foot or Skell version to match whether the
+controlled character is in a Skell when the track starts. Bosses, story fights, and fights with a track of their own
+keep theirs. The fight's rank stays a Tyrant, so nothing else about how the game treats the battle changes. An unknown
+word means Original. A change takes effect with the next Tyrant fight (or when a Tyrant joins a fight): a Tyrant fight
+whose theme is already playing keeps it.
+
+With Battle music at *Big fights only*, a Tyrant still counts as a big fight and activates the battle layer, so at
+*Black Tar* an ordinary fight keeps the field's music and a Tyrant fight plays *Black Tar* when it starts or when a
+Tyrant joins. With Overdrive music at *Keep battle track* as well, *Black Tar* plays on through Overdrive during the
+Tyrant fight. Boarding or leaving a Skell in the middle of a Tyrant fight leaves the track that is already playing as
+it is.
+
 ## How it works
 
 The game's music manager has four layers (field, battle, events, and result and other special screens) and plays
@@ -79,6 +94,16 @@ Overdrive has already expired before the third player starts plays nothing. At *
 function returns early before it can reach the third player, leaving the battle layer and its track untouched. Nothing else 
 calls this path, and no pending request is left behind because the director still clears the flag right after the call returns.
 
+Tyrant fights play *Uncontrollable* on the battle layer (Layer 1). The battle director selects
+the track during combat initialization or rank escalation (`main+0xe10fc`–`0xe11c4`), populating `DIR_TRACK` (`+0x2e8`)
+from the battle music table (BDAT table 199). 
+
+Because Ground and Skell battle music share a single track bank in `sound/Music.pck`, the engine determines whether the
+party leader is mounted (`main+0x175504`) and assigns either the on-foot (`BgmID`, e.g. `x45_00`) or Skell 
+(`BgmID2`, e.g. `x07_01`) battle theme accordingly. an entry hook intercepts the pending track update and
+changes the music used. 
+
+
 The hooks are at `recomp/battle_music.py` (sites checked against the 2.0.0 build's instructions; another build gets
 none) and the code is `runtime/battle_music.c`.
 
@@ -91,6 +116,10 @@ none) and the code is `runtime/battle_music.c`.
   right too); they read two fields of the lock and change a counter of ours.
 - The Overdrive hook runs once when an Overdrive starts in a fight with battle music; it reads one flag of ours.
 - Every frame, one compare of the settings' version number and one read of whether the game is at the title.
+- The Tyrant hook runs once per frame on the battle director's update (`main+0xddc80`). At *Original* it reads one flag
+  of ours and returns; at *Black Tar* it reads the director's flags and returns unless a track pick is pending, and only
+  when a Tyrant track is picked does it read the fight's rank (and the party's Skell state) and copy a 7-byte track
+  name into the director.
 
 Nothing in game memory is written at Original.
 
@@ -100,3 +129,5 @@ Nothing in game memory is written at Original.
 - Skell fights follow the same rule; they have no handling of their own. Overdrive follows the fight's music, and the
   Overdrive music row decides only whether its theme comes in.
 - A fight whose enemy uses a battle theme other than the two common ones always plays it, even when the fight is small.
+- Since the Tyrant hook only replaces the track that is played, pairing it with big fights only will not make the field theme
+  keep playing.
