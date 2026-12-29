@@ -32,8 +32,8 @@ An entry hook on `main+0xe0ad4` sets `w1` to 0 (`c->x[1] = 0`) at *Keep area tra
 cleared and Layer 0 stays on the area's own track, so taking off and landing leave the field music playing without
 restarting it.
 
-The hook is at `recomp/flight_music.py` (site checked against the 2.0.0 build's instruction word; another build gets
-none) and the code is `runtime/flight_music.c`.
+The hook is at `recomp/skell_music.py` (site checked against the 2.0.0 build's instruction word; another build gets
+none) and the code is `runtime/skell_music.c`.
 
 ## Cost
 
