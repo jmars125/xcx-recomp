@@ -1,6 +1,7 @@
-"""runtime/mod_rules.c through tests/mod_rules_check.c, with the real mod_events.c: what a bad "logic" is told, the
+"""runtime/mod_rules.c through tests/mod_rules_check.c, with the real mod_events.c and mod_feats.c: what a bad "logic" is told, the
 rules' vocabulary, several mods at once and the limit, the Mods tab line of a broken mod.json, and the proof that a
-chain of defeats written as rules counts the same as a small C model of it over a long random run. No game files.
+chain of defeats written as rules counts the same as a small C model of it over a long random run; what mods answer when
+the game asks, and the rules in examples/mods. No game files.
 
     python tests/mod_rules_test.py    (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>; it skips without one,
                                        unless XCX_REQUIRE_CLANG=1, as on CI, makes that a failure)
@@ -36,12 +37,18 @@ class ModRules(unittest.TestCase):
             env['PATH'] = str(Path(cc).parent) + os.pathsep + env.get('PATH', '')
         for opt in ('-O0', '-O2'):
             # -Wno-bitwise-instead-of-logical: Ubuntu's clang warns on runtime/simd_fp.h (macro FOK, through host.h)
-            subprocess.run([cc, opt, '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-bitwise-instead-of-logical',
+            subprocess.run([cc, opt, '-std=gnu11', '-pthread', '-Wall', '-Wextra', '-Werror', '-Wno-bitwise-instead-of-logical',
                             '-I', str(ROOT / 'runtime'), str(ROOT / 'tests' / 'mod_rules_check.c'), '-o', str(exe)],
                            check=True, env=env)
             r = subprocess.run([str(exe)], capture_output=True, text=True, env=env, timeout=60)
             print(opt, r.stdout.strip().splitlines()[-1] if r.stdout.strip() else '')
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            # the example mods and Kill Chain, the files themselves
+            for what, mod in (('example', 'examples/mods/kill-chain-rules'), ('gold', 'examples/mods/gold-chests'), ('row', 'examples/mods/same-kind'),
+                              ('chain', 'tools/data/builtin-mods/kill-chain')):
+                r = subprocess.run([str(exe), what, str(ROOT / mod / 'mod.json')],
+                                   capture_output=True, text=True, env=env, timeout=60)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 if __name__ == '__main__':

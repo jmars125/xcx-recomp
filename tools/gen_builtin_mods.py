@@ -30,6 +30,8 @@ def files():
     for d in sorted(p for p in SOURCES.iterdir() if p.is_dir()):
         if not ID.match(d.name):
             raise SystemExit(f'{d.name}: not a valid mod id')
+        if (d / 'README.md').is_file():
+            continue   # a folder of the docs/mod-folders.md layout: XCX Setup installs it, no copy goes into the exe
         for f in sorted(p for p in d.rglob('*') if p.is_file()):
             rel = f.relative_to(d).as_posix()
             if rel in TOP:

@@ -26,13 +26,16 @@
 #include "host.h"
 #include "creator_layout.h"
 #include "map_overlay.h"
+#include "mod_boot.h"
 #include "mod_state.h"
 #include "minimap_tiles.h"
 #include "collect_sheets.h"
+#include "avatar_beard_icons.h"
 #include "tutorials.h"
 #include "region_layout.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
+#include "save_copies.h"
 #include "romfs_path.h"
 #include "save_pages.h"
 #include "state_log.h"
@@ -53,7 +56,8 @@ enum { M_FREE, M_SAVE, M_TEMP, M_CACHE, M_SAVE_RO, M_AOC };   // M_SAVE: the wor
 typedef struct { int kind; char name[32]; char root[1024]; } Mount;
 // h NULL = free; save: on a save-data mount; slot/slot_size: a save slot's data file opened for reading, whose read
 // to the end tells runtime/mod_state.c that the game is loading that slot
-typedef struct { PlatFile *h; int mode, save; char slot[MOD_STATE_SLOT_MAX]; int64_t slot_size; } File;
+// text: simulated online's text file (sim_text.c), whose reads into guest memory it notes
+typedef struct { PlatFile *h; int mode, save; char slot[MOD_STATE_SLOT_MAX]; int64_t slot_size; int text; } File;
 typedef struct { char *name; int kind; uint64_t size; } Listed;
 typedef struct { Listed *e; int n, next, mode, used; } Dir;   // the directory's entries at open; used 0 = free
 
@@ -110,6 +114,8 @@ static char *join(const char *dir, const char *name) {
 // (XCX writes a slot's files back to back and then commits; between the files nothing is open for a moment).
 static volatile int32_t save_writers, save_dirty;
 static volatile int32_t commit_pending;   // the save commit thread runs (section "save transactions")
+static volatile int32_t save_commits;     // commits with a save slot in them since start (fs_save_commits)
+static volatile int32_t slot_dirty;       // a slot's data file was opened for writing since the last snapshot
 static volatile int64_t save_changed_ns;
 static void save_wait_commit(void);
 // A save call that held its caller (the game) for 10 ms or more is logged, the first 60 of them: a freeze on saving
@@ -124,6 +130,7 @@ static void save_touched(void) {
     plat_xchg64(&save_changed_ns, (int64_t)plat_now_ns());
     plat_xchg32(&save_dirty, 1);
 }
+int32_t fs_save_commits(void) { return plat_cas32(&save_commits, 0, 0); }
 int fs_save_busy(void) {
     if (plat_cas32(&save_writers, 0, 0) > 0 || plat_cas32(&commit_pending, 0, 0)) return 1;
     return plat_cas32(&save_dirty, 0, 0) &&
@@ -136,8 +143,8 @@ static int make_dir(const char *p) {
     return !e || (e == PLAT_FS_EXISTS && plat_fs_kind(p) == PLAT_FS_DIR);
 }
 
-// p and every missing parent.
-static void make_dirs(const char *p) {
+// p and every missing parent. 0: p is no folder and could not be made.
+static int try_make_dirs(const char *p) {
     char buf[1100];
     need(snprintf(buf, sizeof buf, "%s", p) < (int)sizeof buf, "profile path");
     for (char *q = buf + 1; *q; q++)
@@ -147,7 +154,10 @@ static void make_dirs(const char *p) {
             make_dir(buf);
             *q = c;
         }
-    if (!make_dir(buf)) rt_fatal("fs: cannot create directory %s", buf);
+    return make_dir(buf);
+}
+static void make_dirs(const char *p) {
+    if (!try_make_dirs(p)) rt_fatal("fs: cannot create directory %s", p);
 }
 
 // Remove a directory tree; a link (reparse point, symbolic link) is removed as a link, never followed. 0 also when
@@ -413,6 +423,20 @@ static int apply_tree(const char *src, const char *dst) {
     return bad;
 }
 
+int fs_host_copy_folder(const char *src, const char *dst) {
+    int n = 0, linked = 0;
+    uint64_t bytes = 0;
+    fs_save_flush();
+    plat_mutex_lock(&tx_lock);   // src may be the committed save: not while a commit swaps it
+    int ok = !copy_tree(src, dst, NULL, 1, &n, &linked, &bytes);
+    plat_mutex_unlock(&tx_lock);
+    return ok;
+}
+
+void fs_host_remove_folder(const char *path) { remove_tree(path); }
+int fs_host_move_folder(const char *from, const char *to) { return !move_dir(from, to); }
+int fs_host_same_file(const char *a, const char *b) { return same_id(a, b); }
+
 // The mark that new is complete on disk (save-tx/new-ready), and its removal. 0 on success.
 static int mark_ready(void) {
     PlatFile *f = plat_fs_create(ready_path, NULL);
@@ -505,6 +529,7 @@ static void work_create(void) {
 // The last save unmount: changes no Commit took are dropped.
 static void work_discard(void) {
     if (plat_xchg32(&save_dirty, 0)) rt_log("fs: save unmounted without Commit; changes discarded");
+    plat_xchg32(&slot_dirty, 0);
     if (remove_tree(work_root)) rt_log("fs: save working copy not fully deleted (a file still open?)");
 }
 
@@ -540,7 +565,7 @@ static int flush_tree(const char *dir) {
 // crash before (1) ended loses it).
 static PlatMutex pend_lock = PLAT_MUTEX_INIT;
 static PlatCond pend_cv = PLAT_COND_INIT;
-static int have_next, next_files, next_linked;   // pend_lock
+static int have_next, next_files, next_linked, next_slot;   // pend_lock; next_slot: a slot's data is in it or in one it replaced
 static uint64_t next_bytes, next_ns;
 
 static void save_wait_commit(void) {
@@ -589,7 +614,7 @@ static uint32_t commit_run(void) {
     for (;;) {
         plat_mutex_lock(&tx_lock);
         plat_mutex_lock(&pend_lock);
-        int take = have_next && !tx_dead, nfiles = next_files, linked = next_linked;   // a probe crash: nothing more
+        int take = have_next && !tx_dead, nfiles = next_files, linked = next_linked, slot = next_slot;   // a probe crash: nothing more
         uint64_t bytes = next_bytes, t0 = next_ns;
         if (take && exists(ready_path) && (!exists(new_root) || swap_in_new()))
             clear_ready();   // a Commit that could not finish: one more try, else this snapshot replaces it
@@ -601,14 +626,17 @@ static uint32_t commit_run(void) {
         }
         have_next = 0;
         if (!take) {
+            next_slot = 0;
             commit_pending = 0;
             plat_mutex_unlock(&pend_lock);
             plat_mutex_unlock(&tx_lock);
             plat_cond_broadcast(&pend_cv);
             return r;
         }
+        next_slot = 0;
         plat_mutex_unlock(&pend_lock);
         r = save_commit_locked(nfiles, linked, bytes, t0);
+        if (!r && slot) plat_inc32(&save_commits);
         plat_mutex_unlock(&tx_lock);
     }
 }
@@ -619,11 +647,23 @@ static void commit_main(void *arg) {
     return;
 }
 
+static int save_copy_aside(const char *sub, int keep, const char *why);
 static uint32_t save_commit(void) {
     static int quiet;
     if (!plat_cas32(&save_dirty, 0, 0)) {
         if (!quiet++) rt_log("fs commit save: nothing changed (logged once)");
         return 0;
+    }
+    // A start without mods: every save is copied before the first one is written over, for the case that a save made
+    // without its mods lost something of theirs. No copy, no save; the next save tries the copy again.
+    static int copied;
+    if (mod_boot_without_mods() && !copied) {
+        if (save_copy_aside("save-before-no-mods", 3, "before the first save of a start without mods") < 0) {
+            rt_log("fs: save commit: refused, as the saves could not be copied first; committed save unchanged");
+            mod_boot_save_refused();
+            return FS_R_INVALID_ARGUMENT;
+        }
+        copied = 1;
     }
     uint64_t t0 = plat_now_ns(), bytes = 0;
     int nfiles = 0, linked = 0;
@@ -637,11 +677,13 @@ static uint32_t save_commit(void) {
         rt_log("fs: save commit: copying the working copy failed (system error %u); committed save unchanged",
                plat_fs_os_error());
         remove_tree(next_root);
-        have_next = 0;
+        have_next = 0, next_slot = 0;
+        plat_xchg32(&slot_dirty, 0);   // a slot that failed never counts: a later commit of the settings is not the player's save
         plat_mutex_unlock(&pend_lock);
         return FS_R_INVALID_ARGUMENT;
     }
     plat_xchg32(&save_dirty, 0);
+    if (plat_xchg32(&slot_dirty, 0)) next_slot = 1;
     have_next = 1, next_files = nfiles, next_linked = linked, next_bytes = bytes, next_ns = t0;
     int start = !commit_pending && !crashed();
     if (start) commit_pending = 1;
@@ -650,6 +692,52 @@ static uint32_t save_commit(void) {
     if (!start || plat_thread_spawn(commit_main, NULL, "save commit", 0)) return 0;
     rt_log("fs: cannot start the save commit thread; committing on the game thread");
     return commit_run();
+}
+
+// A copy of the committed save, <profile>/<sub>/<UTC time>, the newest keep kept (save_copies.h): the game's autosaves push a save out
+// of save-backup within minutes. Full copies, as a commit in place may write a linked file. It gets its name once it is
+// whole. Game thread, no lock held. 1 copied, 0 no save there yet, -1 the copy failed.
+static int save_copy_aside(const char *sub, int keep, const char *why) {
+    if (!save_root[0] || !exists(save_root)) return 0;
+    fs_save_flush();
+    char root[1100], dst[1200], part[1210];
+    snprintf(root, sizeof root, "%s/%s", profile, sub);
+    if (!try_make_dirs(root)) {
+        rt_log("fs: the save could not be copied: cannot create directory %s", root);
+        return -1;
+    }
+    struct tm t;
+    plat_gmtime((int64_t)(plat_unix_time_ns() / 1000000000u), &t);
+    snprintf(dst, sizeof dst, "%s/%04d%02d%02d-%02d%02d%02d", root, t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour,
+             t.tm_min, t.tm_sec);
+    int n = 0, linked = 0;
+    uint64_t bytes = 0, t0 = plat_now_ns();
+    snprintf(part, sizeof part, "%s/part", root);
+    if (exists(dst) || remove_tree(part)) return -1;
+    if (copy_tree(save_root, part, NULL, 0, &n, &linked, &bytes) || (n && move_dir(part, dst))) {
+        rt_log("fs: the save could not be copied to %s (system error %u)", root, plat_fs_os_error());
+        remove_tree(part);
+        return -1;
+    }
+    if (!n) return remove_tree(part), 0;
+    rt_log("fs: save copied %s: %d files, %.1f MB, %.0f ms", why, n, bytes / 1e6, (plat_now_ns() - t0) / 1e6);
+    for (;;) {   // the oldest go while there are more than keep
+        Listing l;
+        if (list_dir(root, &l)) break;
+        SaveCopies c = {.fresh = dst + strlen(root) + 1};
+        for (int i = 0; i < l.n; i++)
+            if (l.e[i].kind == PLAT_FS_DIR) save_copies_add(&c, l.e[i].name);
+        const char *old = save_copies_gone(&c, keep);
+        int gone = 0;
+        if (old) {
+            char *p = join(root, old);
+            gone = !remove_tree(p);
+            free(p);
+        }
+        listing_free(l.e, l.n);
+        if (!gone) break;
+    }
+    return 1;
 }
 
 // ---- storage roots
@@ -776,7 +864,10 @@ static uint32_t save_change_path(const char *path, char *out, size_t cap) {
     int kind = M_FREE;
     uint32_t r = host_path_kind(path, out, cap, &kind);
     if (!r && (kind == M_SAVE_RO || kind == M_AOC)) return FS_R_UNSUPPORTED_OPEN;
-    if (!r && kind == M_SAVE) save_touched();
+    if (!r && kind == M_SAVE) {
+        mod_state_slots_changed();
+        save_touched();
+    }
     return r;
 }
 
@@ -997,13 +1088,18 @@ static uint32_t open_file(uint64_t *out, const char *path, int mode) {
         // list layout, when no mod has it, with room for 8 rows once that copy was made this run (claimed while the
         // 8-row list was wanted: runtime/creator_layout.c); the Collectopedia's banner sheet while mod regions exist,
         // and the collectibles' picture sheet while an enabled mod has pictures for it, are served grown with them
-        // (runtime/collect_sheets.c), built on a mod's own copy when there is one
+        // (runtime/collect_sheets.c), built on a mod's own copy when there is one; the creator's Mustache and Beard
+        // icon sheets, when no mod has them, grown with the style pictures (runtime/avatar_beard_icons.c)
         if (mode == FS_OPEN_READ && region_layout_file(path, p, sizeof p)) fs_trace("regions", path);
         else if (mode == FS_OPEN_READ && minimap_tiles_file(path, p, sizeof p)) fs_trace("tiles", path);
         else if (mode == FS_OPEN_READ && collect_sheets_file(path, p, sizeof p)) fs_trace("collect", path);
         else if (mode == FS_OPEN_READ && tutorials_file(path, p, sizeof p)) fs_trace("tutorials", path);
-        else if (mode == FS_OPEN_READ && romfs_mod_file(path, p, sizeof p)) fs_trace("mod", path);
+        else if (mode == FS_OPEN_READ && romfs_mod_file(path, p, sizeof p)) {
+            fs_trace("mod", path);
+            avatar_beard_icons_mod_opened(path);   // a mod's own icon sheet: the game has no cells of ours to draw
+        }
         else if (mode == FS_OPEN_READ && creator_layout_file(path, p, sizeof p)) fs_trace("creator", path);
+        else if (mode == FS_OPEN_READ && avatar_beard_icons_file(path, p, sizeof p)) fs_trace("creator", path);
         else return romfs_open(out, path, mode);
         if (!out) return FS_R_INVALID_ARGUMENT;
     } else {
@@ -1027,14 +1123,14 @@ static uint32_t open_file(uint64_t *out, const char *path, int mode) {
     plat_mutex_lock(&lock);
     for (int i = 0; i < NFILES; i++)
         if (!files[i].h) {
-            files[i] = (File){f, mode, save_writer, {0}, slot_size};
+            files[i] = (File){f, mode, save_writer, {0}, slot_size, mode == FS_OPEN_READ && sim_text_is_ours(p)};
             if (slot_size > 0) snprintf(files[i].slot, sizeof files[i].slot, "%s", base);
             *out = FILE_BASE + (uint64_t)i;
             plat_mutex_unlock(&lock);
             if (save_writer) {
                 plat_inc32(&save_writers);
                 save_touched();
-                if (slot) mod_state_slot_written(base);
+                if (slot) plat_xchg32(&slot_dirty, 1), mod_state_slot_written(base);
             }
             return 0;
         }
@@ -1062,8 +1158,10 @@ static uint32_t read_file(uint64_t *out, uint64_t h, int64_t offset, void *buffe
     plat_mutex_lock_shared(&lock);
     const File *file = &files[h - FILE_BASE];
     if (file->h == f && file->slot[0] && (int64_t)((uint64_t)offset + done) >= file->slot_size) memcpy(slot, file->slot, sizeof slot);
+    int text = file->h == f && file->text;
     plat_mutex_unlock_shared(&lock);
     if (slot[0]) mod_state_save_read(slot);
+    if (text) sim_text_note_read(buffer, offset, done);
     return 0;
 }
 
@@ -1186,10 +1284,12 @@ static uint32_t entry_type(int *out, const char *path) {
         // a served map file (runtime/map_overlay.c), a loose mod's file (runtime/romfs_mods.c), a panel layout
         // served with rows for mod regions, the minimap's or map screen's grid and tiles for mods' tiles, or the
         // creator's 8-row list layout, or a Collectopedia picture sheet grown with mods' pictures
-        // (runtime/collect_sheets.c), or a tutorial's picture (runtime/tutorials.c)
+        // (runtime/collect_sheets.c), or a tutorial's picture (runtime/tutorials.c), or a creator icon sheet grown with
+        // the facial hair pictures (runtime/avatar_beard_icons.c)
         if (out && (map_overlay_serves(path) || romfs_mod_file(path, NULL, 0) || region_layout_file(path, NULL, 0) ||
                     minimap_tiles_file(path, NULL, 0) || creator_layout_file(path, NULL, 0) ||
-                    collect_sheets_file(path, NULL, 0) || tutorials_file(path, NULL, 0))) {
+                    collect_sheets_file(path, NULL, 0) || tutorials_file(path, NULL, 0) ||
+                    avatar_beard_icons_file(path, NULL, 0))) {
             *out = FS_ENTRY_FILE;
             return 0;
         }
@@ -1856,7 +1956,21 @@ static void probe_storage(void) {
     CHECK(fs_save_busy(), "a save file open for writing does not count as a save in progress");
     CALL(S_CLOSE_FILE, h);
     CHECK(fs_save_busy(), "closed but uncommitted save data does not count as a save in progress");
-    CHECK(tx_commit() == 0 && !fs_save_busy(), "Commit");
+    const int32_t commits = fs_save_commits();
+    CHECK(tx_commit() == 0 && !fs_save_busy() && fs_save_commits() == commits, "Commit of a file that is no save slot");
+    CHECK(RES(S_CREATE_FILE, U("save:/gamedata01"), 0) == 0 && RES(S_OPEN_FILE, U(&h), U("save:/gamedata01"), FS_OPEN_WRITE) == 0,
+          "a save slot's file");
+    CALL(S_CLOSE_FILE, h);
+    CHECK(tx_commit() == 0 && !fs_save_busy() && fs_save_commits() == commits + 1, "Commit of a save slot counts");
+    CHECK(RES(S_DELETE_FILE, U("save:/gamedata01")) == 0 && tx_commit() == 0 && fs_save_commits() == commits + 1, "and is counted once");
+    CHECK(RES(S_CREATE_FILE, U("save:/gamedata01"), 0) == 0 && RES(S_OPEN_FILE, U(&h), U("save:/gamedata01"), FS_OPEN_WRITE) == 0,
+          "a save slot's file, not committed");
+    CALL(S_CLOSE_FILE, h);
+    CALL(S_UNMOUNT, U("save"));
+    CHECK(RES(S_MOUNT_SAVE, U("save"), U(uid)) == 0 && RES(S_OPEN_FILE, U(&h), U("save:/probe.sav"), FS_OPEN_WRITE) == 0,
+          "MountSaveData again");
+    CALL(S_CLOSE_FILE, h);
+    CHECK(tx_commit() == 0 && fs_save_commits() == commits + 1, "a slot dropped by Unmount does not count with the next Commit");
     CHECK(RES(S_COMMIT, U("nomount")) == FS_R_PATH_NOT_FOUND, "Commit of an unknown mount");
 
     // paths

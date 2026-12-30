@@ -28,12 +28,16 @@
 // game's files, not about other mods.
 #include "mod_whole.h"
 #include "dev_warp.h"
+#include "avatar_beard.h"
+#include "avatar_hair.h"
 #include "bdat_merge.h"
 #include "builtin_mods.h"
 #include "file_patch.h"
 #include "fs.h"
 #include "host.h"
 #include "mod_ids.h"
+#include "mod_rules.h"
+#include "mod_menu.h"
 #include "mod_state.h"
 #include "mod_variants.h"
 #include "platform/platform.h"
@@ -607,17 +611,32 @@ int mod_whole_notice(char *first, size_t cap) {
     if (!romfs_mods_at_title() && !rt_world_loaded()) return -1;
     const char *dir = romfs_mods_dir();
     if (!dir) return 0;
-    char ids[ROMFS_MODS_MAX][65], set[ROMFS_MODS_MAX * 66 + 64];
+    static uint64_t next;   // one that is still being made ready may fail yet: looked at again each second until none is
+    if (plat_now_ms() < next) return -1;
+    enum { SET = ROMFS_MODS_MAX * 66 + 64 };
+    char (*ids)[65] = malloc(ROMFS_MODS_MAX * sizeof *ids), *set = malloc(SET);   // 17 KB each
+    if (!ids || !set) {
+        free(ids);
+        free(set);
+        return 0;
+    }
     char one[65] = "";
     int n = romfs_mods_priority(ids, ROMFS_MODS_MAX), count = 0;
-    size_t w = (size_t)snprintf(set, sizeof set, "%s", rt_port_version);
+    size_t w = (size_t)snprintf(set, SET, "%s", rt_port_version);
     for (int i = 0; i < n; i++) {
         int v = romfs_mods_unmet(ids[i], NULL, 0);
+        if (v == ROMFS_MOD_BUILDING) {
+            free(ids);
+            free(set);
+            next = plat_now_ms() + 1000;
+            return -1;
+        }
         if (!romfs_mods_not_applied(v)) continue;
         if (!count++) snprintf(one, sizeof one, "%s", ids[i]);
-        if (w < sizeof set) w += (size_t)snprintf(set + w, sizeof set - w, " %s", ids[i]);
+        if (w < SET) w += (size_t)snprintf(set + w, SET - w, " %s", ids[i]);
     }
-    if (w >= sizeof set) w = sizeof set - 1;
+    free(ids);
+    if (w >= SET) w = SET - 1;
     char path[4200];
     snprintf(path, sizeof path, "%s/mod-notice.txt", dir);
     uint64_t had_n = 0;
@@ -626,11 +645,13 @@ int mod_whole_notice(char *first, size_t cap) {
     if (!count) {   // every mod fits: a file left from a set that didn't is reset, so the next one that doesn't is told
         if (had && !shown && !plat_file_write_atomic(path, set, w)) rt_log("mods: %s can't be written", path);
         free(had);
+        free(set);
         return 0;
     }
     free(had);
+    if (!shown && !plat_file_write_atomic(path, set, w)) rt_log("mods: %s can't be written; the notice may show again", path);
+    free(set);
     if (shown) return 0;
-    if (!plat_file_write_atomic(path, set, w)) rt_log("mods: %s can't be written; the notice may show again", path);
     rt_log("mods: %d mod%s not applied at this start (first %s): the start notice says so", count,
            count == 1 ? "" : "s", one);
     if (first && cap) snprintf(first, cap, "%s", one);
@@ -649,6 +670,8 @@ int mod_whole_reason(int unmet, const char *why, char *out, size_t cap) {
         snprintf(out, cap, "all or nothing, and not all of it fits this game, so none of it is used: %s", why ? why : "");
     else if (unmet == ROMFS_MOD_VARIANTS)
         snprintf(out, cap, "a variant can't be used, so none of it is used: %s", why ? why : "");
+    else if (unmet == ROMFS_MOD_BUILDING || unmet == ROMFS_MOD_UNBUILT || unmet == ROMFS_MOD_READY || unmet == ROMFS_MOD_ROOM)
+        snprintf(out, cap, "%s", why ? why : "");
     else
         return 0;
     return 1;
@@ -670,8 +693,18 @@ int mod_whole_check_all(void) {
     mod_capabilities_builtin();   // as the boot registers them, so a mod's requires is judged as at a start
     // game events and actions for Lua mods: the 2.0.0 game, the build with the frame hook (docs/mod-logic.md)
     mod_capability_set("game-events", dev_warp_available());
+    mod_capability_set("chest-events", dev_warp_available());   // chest.dropped and a defeat's "own", newer than the rest
+    mod_capability_set("mod-tutorials", dev_warp_available());   // a mod's "tutorial" and what opens it (mod_tutorials.c)
     // rules in a mod.json's "logic" (runtime/mod_rules.c): they run on the same events
     mod_capability_set("mod-rules", dev_warp_available());
+    // the questions the game asks mods ("tables" and "answers" in "logic", host.answer.set)
+    mod_rules_capabilities(dev_warp_available());
+    // "menu": a mod's page in the game's menu, in a build with the menu's hooks (docs/mod-screens.md)
+    mod_capability_set("mod-screens", rt_mod_menu_capable());
+    // the runtime's feature for every hairstyle in the character creator, in a build with its hooks (docs/character-creator.md)
+    mod_capability_set(AVATAR_HAIR_FEATURE, avatar_beard_hooks_built());
+    // and the one for Mustache and Beard styles (docs/character-creator-beards.md)
+    mod_capability_set(AVATAR_BEARD_FEATURE, avatar_beard_hooks_built());
     // the mods that are on, as a start judges them: an off mod gets no numbers, so its names couldn't be checked
     static char ids[ROMFS_MODS_MAX][65];
     int n = romfs_mods_priority(ids, ROMFS_MODS_MAX), checked = 0, bad = 0, untold = 0;
@@ -680,9 +713,24 @@ int mod_whole_check_all(void) {
         if (mod_manifest_look(ids[i], &m) != 1) continue;
         int asks = m.all_or_nothing || m.ngame_versions || m.nvariants || m.variants_bad[0];
         mod_manifest_free(&m);
-        if (!asks) continue;
         char why[ROMFS_MOD_WHY], line[ROMFS_MOD_WHY + 200];
-        int unmet = romfs_mods_unmet(ids[i], NULL, 0);
+        int unmet = romfs_mods_unmet(ids[i], why, sizeof why);
+        if (unmet == ROMFS_MOD_BUILDING && ++checked) {   // no library yet, and none is made here: its files are looked at all the same
+            char unfit[ROMFS_MOD_WHY];
+            const int v = asks ? mod_whole_refused(ids[i], unfit, sizeof unfit, NULL, 1) : 0;
+            if (v && mod_whole_reason(romfs_mods_unmet_of(v), unfit, line, sizeof line))
+                printf("not applied: %s: %s\n", ids[i], line);
+            else
+                printf("can't tell: %s: %s\n", ids[i], why);
+            bad += v != 0;
+            untold += !v;
+            continue;
+        }
+        if (unmet == ROMFS_MOD_UNBUILT && ++checked && ++bad) {   // its .wasm (runtime/wasm_make.c)
+            printf("not applied: %s: %s\n", ids[i], why);
+            continue;
+        }
+        if (!asks) continue;
         if (unmet && !romfs_mods_not_applied(unmet)) {   // requires, numbers: a start's lines
             printf("left out at a start for another reason (the log of a start says why): %s\n", ids[i]);
             continue;

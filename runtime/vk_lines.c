@@ -1,4 +1,4 @@
-// Draws the Target lines (XCX_TARGET_LINES) into the game's own picture, over the scene and under the game's interface,
+// Draws the arcs of Target Lines (the mod target-lines) into the game's own picture, over the scene and under the game's interface,
 // so a speech bubble, a damage number or a name covers an arc and not the other way round.
 //
 // Where: the game draws its whole interface into the window image it presents, after the one draw that brings the

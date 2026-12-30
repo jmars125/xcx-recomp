@@ -1,0 +1,6 @@
+{
+  "about": "A script mod's name of 96 bytes in mod.json",
+  "game": {"script": "used"},
+  "notes": [],
+  "setup": {"kind": "lua"}
+}

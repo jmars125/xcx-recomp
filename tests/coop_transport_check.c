@@ -8,12 +8,6 @@
 #include "coop_transport.h"
 #include "platform/platform.h"
 
-#ifndef _WIN32
-#include <stdbool.h>
-// the one SDL call linux.c makes
-bool SDL_SetClipboardText(const char *text) { (void)text; return true; }
-#endif
-
 // the rest of the game's one call into the platform file's exit path
 void rt_mods_shutdown(void) {}
 
@@ -47,7 +41,7 @@ static void crashed(const PlatCrash *c) {
 enum { GAMES = 4, LOG = 8192, WAIT = 15000 };
 
 typedef struct {
-    uint8_t type, peer, creator, reason, kind, to_all;
+    uint8_t type, peer, creator, reason, kind, to_all, capacity;
     uint32_t size, sum;
 } Seen;
 
@@ -82,7 +76,7 @@ static void seen(void *context, const CoopTpEvent *e) {
     Game *g = context;
     if (g->n == LOG) return;
     Seen *s = &g->log[g->n++];
-    *s = (Seen){e->type, e->peer, e->creator, e->reason, e->kind, e->to_all, (uint32_t)e->size, 0};
+    *s = (Seen){e->type, e->peer, e->creator, e->reason, e->kind, e->to_all, e->capacity, (uint32_t)e->size, 0};
     if (e->type == COOP_TP_MESSAGE) s->sum = tag_of(e->bytes, e->size);
 }
 
@@ -334,6 +328,8 @@ static void fake_leave(int game) {
     quiet(20);                  // its END, if it said one, is read and forgotten
 }
 
+static int many_alives(void) { return fake.alives > 20; }
+
 static void test_fake_hub(void) {
     fake.socket = plat_udp_open(PLAT_UDP_LOCALHOST, 0, COOP_TP_SOCKET_BUFFER);
     CHECK(fake.socket, "the fake hub's socket opened");
@@ -395,7 +391,7 @@ static void test_fake_hub(void) {
     // A member whose hub answers stays, for twice the loss time. Then the hub's address goes on sending, but
     // nothing this game takes: after loss_ms the room has ended, as with a hub that is silent.
     quiet(3000);
-    CHECK(!count(g, COOP_TP_ENDED, 0) && fake.alives > 20, "a member whose hub answers stays");
+    CHECK(until(many_alives) && !count(g, COOP_TP_ENDED, 0), "a member whose hub answers stays");
     fake.mode = FAKE_JUNK;
     uint64_t t0 = plat_now_ms();
     CHECK(wait_event(0, COOP_TP_ENDED, 0, 1) && last(g, COOP_TP_ENDED)->reason == COOP_TP_NO_ANSWER,
@@ -490,6 +486,7 @@ static void test_room(void) {
         ids |= 1u << coop_tp_self(g->tp);
         CHECK(g->log[0].type == COOP_TP_JOINED && count(g, COOP_TP_JOINED, 0) == 1, "game %d: JOINED first, once", i);
         CHECK(coop_tp_creator(g->tp) == 1 && g->log[0].creator == 1, "game %d knows the creator", i);
+        CHECK(g->log[0].capacity == 4, "game %d reads the room's four seats", i);
         CHECK(count(g, COOP_TP_PEER_JOINED, 0) == 3 && !count(g, COOP_TP_PEER_JOINED, coop_tp_self(g->tp)),
               "game %d: each other member joined once", i);
         CHECK(coop_tp_generation(g->tp) == coop_tp_generation(games[0].tp), "game %d has the room's generation", i);
@@ -693,14 +690,14 @@ static void test_hub_checks(void) {
 static int two_and_three(void) { return tagged(&games[1], 3000) >= 40 && tagged(&games[2], 3001) >= 40; }
 
 static void test_loading_game(void) {
-    // The creator's game does not poll for twice the loss time, as while it loads. Its threads keep it in the room
-    // and keep the hub forwarding between the others.
+    // The creator's game does not poll for at least twice the loss time, as while it loads. Its threads keep it in
+    // the room and keep the hub forwarding between the others.
     unsigned a = coop_tp_self(games[1].tp), b = coop_tp_self(games[2].tp);
     CoopTp *creator = games[0].tp;
     games[0].tp = NULL;                                 // until() and quiet() leave it alone
     uint64_t t0 = plat_now_ms();
     int sent = 0;
-    while (plat_now_ms() - t0 < 3000) {
+    while (plat_now_ms() - t0 < 3000 || sent < 40) {     // on a busy PC a round takes longer than its 50 ms
         if (sent < 40) {
             coop_tp_send(games[1].tp, b, COOP_WIRE_CARRIER, message(3001, 1400), 1400);
             coop_tp_send(games[2].tp, a, COOP_WIRE_CARRIER, message(3000, 1400), 1400);
@@ -802,7 +799,7 @@ static void test_end(void) {
 
 // ---- the dtls backend: what stands between two computers is a relay, a joiner's `port` points at it
 
-enum { RELAYS = 2, KEPT = 4096 };
+enum { RELAYS = 3, KEPT = 4096 };
 
 typedef struct {
     PlatUdp *near, *far;            // the joiner's side, the hub's side
@@ -1146,8 +1143,17 @@ static void test_on_the_way(void) {
 }
 
 static int again[2];                    // joins through relay 0 and 1 that got no answer and were begun again
+// The three games agree on a room of three that holds each of them. The seats need not be 1, 2 and 3: a join begun
+// again while the hub still holds the seat of the try before it is given the next free one (#658).
 static int three_joined(void) {
-    return coop_tp_roster(games[0].tp) == 7 && coop_tp_roster(games[1].tp) == 7 && coop_tp_roster(games[2].tp) == 7;
+    unsigned room = coop_tp_roster(games[0].tp), members = 0;
+    for (unsigned r = room; r; r &= r - 1) members++;
+    if (members != 3) return 0;
+    for (int g = 0; g < 3; g++) {
+        unsigned self = coop_tp_self(games[g].tp);
+        if (coop_tp_roster(games[g].tp) != room || !self || !(room >> (self - 1) & 1)) return 0;
+    }
+    return 1;
 }
 
 // As a player does: a join that got no answer is begun again. So is one told FULL, which is what the hub answers while
@@ -1261,6 +1267,57 @@ static void test_cut(void) {
           "joining needs an address");
 }
 
+// The creator falls silent: killed, or its network gone. Nobody is told anything, and each link would run out on its own
+// clock. Every joiner must end with no answer and every member still in the room, so that all of them name the same
+// next creator. With games that only keep their links alive, and with games that send every 33 ms.
+static int silent_joiners;
+static int all_see_all(void) {
+    for (int i = 0; i <= silent_joiners; i++)
+        if (count(&games[i], COOP_TP_PEER_JOINED, 0) != silent_joiners) return 0;
+    return 1;
+}
+static int all_ended(void) {
+    for (int i = 1; i <= silent_joiners; i++)
+        if (!count(&games[i], COOP_TP_ENDED, 0)) return 0;
+    return 1;
+}
+static void send_around(void) {
+    for (int i = 1; i <= silent_joiners; i++)
+        for (unsigned id = 1; id <= (unsigned)silent_joiners + 1; id++)
+            if (id != coop_tp_self(games[i].tp)) coop_tp_send(games[i].tp, id, COOP_WIRE_CARRIER, message(8100, 40), 40);
+}
+static void test_creator_silent(void) {
+    for (int traffic = 0; traffic < 2; traffic++) {
+        for (silent_joiners = 2; silent_joiners <= 3; silent_joiners++) {
+            open_room(1200);
+            for (int i = 0; i < silent_joiners; i++) {
+                relay_open(i);
+                games[1 + i].tp = coop_tp_open(&(CoopTpConfig){ROOM, .port = (uint16_t)plat_udp_port(relays[i].near),
+                                                               .alive_ms = 100, .loss_ms = 1200});
+            }
+            CHECK(until(all_see_all), "%d games, every link up", silent_joiners + 1);
+            for (int k = 0; k < 10; k++) {
+                if (traffic) send_around();
+                quiet(33);
+            }
+            for (int i = 0; i < silent_joiners; i++) relays[i].cut = 1;
+            uint64_t t0 = plat_now_ms();
+            while (!all_ended() && plat_now_ms() - t0 < 5000) {
+                if (traffic) send_around();
+                quiet(33);
+            }
+            for (int i = 1; i <= silent_joiners; i++) {
+                const Seen *end = last(&games[i], COOP_TP_ENDED);
+                CHECK(end && end->reason == COOP_TP_NO_ANSWER && !count(&games[i], COOP_TP_PEER_LEFT, 0),
+                      "%d games%s, game %d: ends with no answer (%d) and lost no member first (%d)",
+                      silent_joiners + 1, traffic ? ", sending" : "", i, end ? end->reason : -1,
+                      count(&games[i], COOP_TP_PEER_LEFT, 0));
+            }
+            close_room();
+        }
+    }
+}
+
 // A joiner that was given several addresses: nobody at the first, someone who is no hub at the second, the room at the
 // third. And the same with nobody anywhere.
 static void test_addresses(void) {
@@ -1311,7 +1368,8 @@ static void test_every_network(void) {
     // and at the address other computers of the network reach it at, when there is a network
     uint32_t own = plat_udp_own_ip4();
     if (own) {
-        coop_tp_close(games[1].tp), games[1].n = 0;
+        coop_tp_close(games[1].tp);
+        games[1].tp = NULL, games[1].n = 0;                 // quiet() polls every game that has one
         quiet(500);
         games[1].tp = coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_DTLS, .secret = secret, .secret_size = 8,
                                                    .ip4 = own, .port = (uint16_t)port, .alive_ms = 100,
@@ -1350,6 +1408,7 @@ int main(int argc, char **argv) {
     RUN(dtls, test_on_the_way);
     RUN(dtls, test_bad_network);
     RUN(dtls, test_cut);
+    RUN(dtls, test_creator_silent);
     step = "closing";
     plat_udp_close(fake.socket);
     for (int i = 0; i < GAMES + 2; i++) coop_tp_close(games[i].tp);

@@ -1,5 +1,6 @@
 // Settings: the XCX_* environment variables, with xcx.ini next to xcx.exe behind them.
 #pragma once
+#include <stddef.h>
 
 // getenv for a setting: the environment variable when set, else the xcx.ini key (the name without "XCX_", any
 // case), else the device profile's default (cfg.c: the Steam Deck), else NULL. Same string semantics as getenv; the pointer stays valid for the process (a value cfg_set replaces
@@ -32,6 +33,8 @@ unsigned cfg_version(void);
 int cfg_from_env(const char *name);
 // 1 when the player set name (the environment or xcx.ini), 0 when cfg_get gives a device profile's default or NULL.
 int cfg_is_set(const char *name);
+// The i-th key xcx.ini sets, upper-case without the prefix, with its value in *value (NULL for a removed key); NULL past the last.
+const char *cfg_file_key_at(int i, const char **value);
 // The device profile in use, "deck" or "desktop" (XCX_DEVICE_PROFILE, else what the machine is).
 const char *cfg_device_profile(void);
 // 1 on a Steam Deck (LCD or OLED), whatever device_profile says: its board, or SteamDeck=1.
@@ -42,6 +45,7 @@ int cfg_on_steam_deck(void);
 // when missing), comments and every other line stay byte for byte. 1 on success or with nothing to write.
 int cfg_save(void);
 int cfg_save_to(const char *path);
+const char *cfg_path(void);   // the settings file this game reads and writes; "" when none
 // Test hooks (test_hooks.c test_hooks_init): while held, cfg_save writes nothing and returns 1, so a test run without
 // its own XCX_INI never writes the player's xcx.ini by any path (a menu row, a plan line, F11's window size, the fps
 // overlay's cycle). The settings it changes hold for that run only. cfg_saves_held says whether they are held.
@@ -60,6 +64,9 @@ void cfg_each_active(void (*cb)(const char *key, const char *value, int from_env
 // The same for text a player posts: a value of COOP_SECRET, COOP_ADDRESS or COOP_START (a way into their room, their
 // addresses) is given as "(set)", from xcx.ini and from the environment alike.
 void cfg_each_shown(void (*cb)(const char *key, const char *value, int from_env, void *ctx), void *ctx);
+// The text of an xcx.ini for the same use: those settings' values replaced, also in a line without '=' and in one that
+// is commented out. malloc'd, with a closing zero that *out_n leaves out; NULL without memory.
+char *cfg_ini_shown(const char *text, size_t n, size_t *out_n);
 
 // What the menu knows about a setting. key: without XCX_, upper case. def: what the consumer uses when the key is
 // unset ("" = no fixed default, the consumer picks per machine). values: "0|1", "mailbox|fifo|immediate", a range

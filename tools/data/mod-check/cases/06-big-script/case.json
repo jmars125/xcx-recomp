@@ -1,0 +1,7 @@
+{
+  "about": "A mod.json of 70 KB that names a script",
+  "pad": {"mod.json": 70000},
+  "game": {"script": "lost"},
+  "notes": ["error file-big script mod.json:0"],
+  "setup": {"kind": "romfs"}
+}

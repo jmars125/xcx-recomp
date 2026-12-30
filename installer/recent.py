@@ -1,9 +1,11 @@
 """The last install the setup window started, in a per-user file, so the next release (unpacked into a new folder)
 starts with the form filled in and an update is one click.
 
-    {"format": 1, "dest": "<install folder>", "base": ..., "update": ..., "dlc": ..., "keys": ...}
+    {"format": 1, "dest": "<install folder>", "base": "<game folder or .nup>",
+     "style": "f1", "game" or "glass"}
 
-Absolute paths only. "keys" is the path of the keys file, never its contents. The install folder's own
+Absolute paths only. Files of earlier releases name other inputs too: they are ignored, and
+so is a base that is neither a game folder nor a .nup. The install folder's own
 xcx-install.json records the same paths ("paths", written by installer/cli.py, recorded_paths), so a folder the player
 picks by hand fills the form too; this file is the pointer to the last folder, and the fallback for paths a run that
 stopped before its first save never recorded there.
@@ -25,13 +27,15 @@ import os
 import threading
 from pathlib import Path
 
+from . import extracted
 from . import layout as layouts
+from . import nup
 from . import state as statefile
 from .shaders import CHOICES
 
 FORMAT = 1
 ENV = 'XCX_SETUP_RECENT'
-SOURCES = ('base', 'update', 'dlc', 'keys')   # files; dlc is the one add-on content NSP of the window
+SOURCES = ('base',)   # the game: a folder or a .nup (installer/game_files.py)
 FIELDS = ('dest',) + SOURCES
 WAIT = 1.5   # seconds the window waits for load()
 
@@ -60,23 +64,15 @@ def path():
 
 def usable(name, value):
     """value when it is a non-empty absolute path of the right kind for the field (dest: a folder holding
-    xcx-install.json; the rest: a file), else None. Stat calls only; a path the OS rejects counts as gone."""
+    xcx-install.json; base: a game folder or a .nup), else None. Stat calls only; a path the OS rejects counts as gone."""
     if not isinstance(value, str) or not value.strip() or not os.path.isabs(value):
         return None
     try:
         p = Path(value)
-        ok = (p / statefile.NAME).is_file() if name == 'dest' else p.is_file()
+        ok = (p / statefile.NAME).is_file() if name == 'dest' else bool(nup.is_nup(p) or extracted.find(p))
     except (OSError, ValueError):
         return None
     return value if ok else None
-
-
-def first_file(value):
-    """The dlc entry of a record: a path, or the first usable one of a list (the CLI takes several)."""
-    for v in (value if isinstance(value, list) else [value]):
-        if usable('dlc', v):
-            return v
-    return None
 
 
 def read():
@@ -100,11 +96,6 @@ def recorded_paths(dest):
     return paths if isinstance(paths, dict) else {}
 
 
-def source(name, value):
-    """A recorded source path that still names a file, else None (dlc: the first such entry of a list)."""
-    return first_file(value) if name == 'dlc' else usable(name, value)
-
-
 def recorded_shaders(dest):
     """The shader choice (now, background or off) dest's last setup recorded (installer/steps.py Prepare), or None.
     Never raises."""
@@ -118,9 +109,9 @@ def recorded_shaders(dest):
 
 
 def from_folder(dest):
-    """The source paths dest's xcx-install.json recorded that still name files, by field. Never raises."""
+    """The source paths dest's xcx-install.json recorded that still name a game, by field. Never raises."""
     recorded = recorded_paths(dest)
-    return {name: v for name in SOURCES if (v := source(name, recorded.get(name)))}
+    return {name: v for name in SOURCES if (v := usable(name, recorded.get(name)))}
 
 
 def load():
@@ -131,7 +122,7 @@ def load():
     dest = usable('dest', data.get('dest'))
     out = from_folder(dest) if dest else {}
     for name in SOURCES:
-        if name not in out and (v := source(name, data.get(name))):
+        if name not in out and (v := usable(name, data.get(name))):
             out[name] = v
     if dest:
         out['dest'] = dest
@@ -149,16 +140,31 @@ def load_bounded(wait=WAIT):
 
 
 def save(dest, sources):
-    """Records dest and the non-empty entries of sources (base, update, dlc, keys) as absolute paths; an entry left
+    """Records dest and the non-empty entries of sources (base) as absolute paths; an entry left
     empty keeps its saved value. Atomic; a failure to write is ignored, the window works without it."""
     target = path()
     if target is None:
         return
-    data = {name: v for name, v in read().items() if name in FIELDS and isinstance(v, str)}
+    data = kept()
     data['dest'] = os.path.abspath(dest.strip())
     for name, value in sources.items():
         if name in SOURCES and isinstance(value, str) and value.strip():
             data[name] = os.path.abspath(value.strip())
+    write(target, data)
+
+
+def save_style(style):
+    """Records the window's style (installer/theme.py STYLES) beside the paths; ignored where Setup keeps no file."""
+    target = path()
+    if target is not None:
+        write(target, {**kept(), 'style': style})
+
+
+def kept():
+    return {name: v for name, v in read().items() if name in FIELDS + ('style',) and isinstance(v, str)}
+
+
+def write(target, data):
     tmp = target.with_name(target.name + '.tmp')
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -169,15 +175,11 @@ def save(dest, sources):
 
 
 def merge_paths(previous, options):
-    """The "paths" for xcx-install.json: previous with each source the command line named and that exists replaced
-    by its absolute path. A run given only --dest keeps them all. base may be a folder (--game, an extracted game)."""
-    out = {k: v for k, v in (previous or {}).items() if k in ('base', 'update', 'dlc', 'keys')}
-    given = {'base': getattr(options, 'game', None) or getattr(options, 'base', None),
-             'update': getattr(options, 'update', None), 'keys': getattr(options, 'keys', None)}
-    for name, value in given.items():
-        if value is not None and Path(value).exists():
-            out[name] = os.path.abspath(value)
-    dlc = [os.path.abspath(p) for p in (getattr(options, 'dlc', None) or []) if Path(p).is_file()]
-    if dlc:
-        out['dlc'] = dlc
-    return out
+    """The "paths" for xcx-install.json: the game the command line named, as an absolute path, else the recorded one. Only
+    a path that Setup takes is kept, and a recorded one that is not there now: its drive may be unplugged."""
+    game, recorded = getattr(options, 'game', None), (previous or {}).get('base')
+    if game and usable('base', os.path.abspath(game)):
+        return {'base': os.path.abspath(game)}
+    if usable('base', recorded) or isinstance(recorded, str) and os.path.isabs(recorded) and not os.path.exists(recorded):
+        return {'base': recorded}
+    return {}

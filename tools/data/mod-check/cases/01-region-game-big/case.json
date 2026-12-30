@@ -1,0 +1,9 @@
+{
+  "about": "A game region's number past 32 bits",
+  "game": {
+    "names": "lost"
+  },
+  "notes": [
+    "error out-of-range names mod.json:8 regions[0].game"
+  ]
+}

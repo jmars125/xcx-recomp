@@ -45,11 +45,18 @@ design issue. [docs/ideas-and-designs.md](docs/ideas-and-designs.md) explains ho
 
 ## Hidden comments
 
-A comment with a command that downloads and runs code is hidden automatically, on issues and in a pull request's
-conversation, unless GitHub lists its author as a collaborator or contributor here
-([tools/hide_malware_comments.py](tools/hide_malware_comments.py)). Nothing is deleted and nobody is banned; a note
-tells the author. Editing the comment doesn't bring it back, but anyone with write access can (its `...` menu >
-Unhide). An edit is checked again, so a comment that still has the command is hidden again.
+Fake fixes with malware behind them are posted on bug reports, often within a minute. So some comments are hidden
+automatically, on issues, in discussions and in a pull request's conversation, unless GitHub lists the author as a
+collaborator or contributor here ([tools/hide_malware_comments.py](tools/hide_malware_comments.py)):
+
+- a comment with a command that downloads and runs code
+- a comment by an account under 30 days old in a thread somebody else opened, when it comes within the thread's first
+  hour or has a file or a link in it (links to this project's issues, pull requests, discussions,
+  releases and files on master are fine, and so are uploaded pictures)
+
+Nothing is deleted and nobody is banned; a note tells the author. Editing the comment doesn't bring it back, but anyone
+with write access can (its `...` menu > Unhide). After that it stays, unless it is edited and has such a command. Leave
+the note in place when you do: it is how the check knows that the comment was looked at.
 
 ## Pull requests
 
@@ -70,8 +77,10 @@ Unhide). An edit is checked again, so a comment that still has the command is hi
   the pull request only; they never go in the repository. Pictures of the running port are fine; game files and
   extracted assets still are not (the hard rule above). Crop out anything personal, such as your character's name, file
   paths or overlays. A change with nothing to see needs no pictures.
-- Add `changelog/<pull request number>.md` with an area and one or two lines for the release notes
-  ([changelog/README.md](changelog/README.md)).
+- Add `changelog/<pull request number>.md` with an area and one or two lines for the release notes. Each line
+  ends with the pull request's own number, then who built it: `(#722, by ulvvi)`. A report, request or discussion it
+  answers may come between the two, a design issue never. [changelog/README.md](changelog/README.md) has the format,
+  and how a change players should notice proposes itself as a highlight of the release.
 - A new setting has a credit line under its row, and a new contributor a line in `runtime/credits.inc`
   ([runtime/cfg_rows/README.md](runtime/cfg_rows/README.md), "Credits").
 - A change to the lifter (`recomp/`) or the CPU headers passes the differential tests in [docs/building.md](docs/building.md), "Checks".
@@ -86,7 +95,7 @@ game files, so run the ones near your change before you push:
 - `python tools/ci_tests.py` runs the PR checks workflow's tests for your system (`.github/workflows/pr-checks.yml` has
   the packages they need). `--list` shows them, and the tests it leaves out with the reason: most need game files or are
   run by another workflow.
-- The tests another workflow runs are started one at a time, for example `python tests/mods_library_test.py -v`. The
+- The tests another workflow runs are started one at a time, for example `python tests/mods_manager_test.py -v`. The
   workflows in `.github/workflows/` (`mod-tests.yml`, `bdat-merge-tests.yml`, `content-guard.yml`,
   `shader-census.yml`) show the commands and the packages they install.
 

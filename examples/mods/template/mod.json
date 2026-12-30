@@ -1,0 +1,41 @@
+{
+  "x-note": "A mod to start from. Copy the folder, name it after your mod, and write the same name as \"id\". Keys that start with x- are notes for yourself: the game skips them here, in the card and on the settings page, but not inside \"logic\".",
+  "id": "template",
+  "name": "My First Mod",
+  "version": "1.0.0",
+  "x-requires": "What the game must know for this mod: rules, a flag that is answered, and one that is answered by a setting.",
+  "requires": ["mod-rules", "flag-answers", "setting-flags"],
+  "coop": "shared",
+  "card": {
+    "author": "Your name",
+    "tagline": "Counts your fast travels, and says so.",
+    "points": ["Each save keeps its own count.", "The notice can be turned off."],
+    "category": "exploration",
+    "tags": ["example", "counter"],
+    "cover": "card/cover.jpg"
+  },
+  "x-settings": "One switch. The flag below is answered by it, and the second rule asks the flag.",
+  "settings": {
+    "version": 2,
+    "id": "options",
+    "title": "My First Mod",
+    "fields": [
+      {"id": "notice", "type": "bool", "default": true, "label": "Show the count", "description": "A short notice after each fast travel."}
+    ]
+  },
+  "flags": [
+    {"name": "show-notice", "type": 1, "answer": "@setting:notice"}
+  ],
+  "logic": {
+    "values": {
+      "travels": {"keep": "save"}
+    },
+    "texts": {
+      "count": {"en": "Fast travels: {n}"}
+    },
+    "rules": [
+      {"on": "fast.traveled", "do": ["add travels 1"]},
+      {"on": "fast.traveled", "if": ["flag:show-notice"], "do": ["toast count travels"]}
+    ]
+  }
+}

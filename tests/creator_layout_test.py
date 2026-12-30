@@ -1,5 +1,6 @@
 """runtime/creator_layout.c's edit of the creator's list layout on made-up files (tests/creator_layout_check.c): every
-one is refused, and on Linux, built with AddressSanitizer, none reads or writes outside its buffer. No game files: that
+one is refused, and on Linux, built with AddressSanitizer, none reads or writes outside its buffer; and the copy is
+served only while a caller wants it. No game files: that
 the edit gives the expected file from the game's own copy is checked in the game (docs/creator-layout.md).
 
     python tests/creator_layout_test.py        (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>)
@@ -23,7 +24,7 @@ def clang():
 
 class CreatorLayoutTest(unittest.TestCase):
     @unittest.skipUnless(clang(), 'needs clang (MSYS2 UCRT64, or XCX_CLANG)')
-    def test_made_up_layouts_are_refused(self):
+    def test_made_up_layouts_are_refused_and_the_copy_is_claimed_only_while_wanted(self):
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / 'creator_layout_check.exe'
             rt = ROOT / 'runtime'
@@ -34,7 +35,7 @@ class CreatorLayoutTest(unittest.TestCase):
                             '-o', str(exe)], check=True)
             run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=120)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-            self.assertIn('0 edited; edge cases refused', run.stdout)
+            self.assertIn('0 edited; edge cases refused; claimed only while wanted', run.stdout)
 
 
 if __name__ == '__main__':

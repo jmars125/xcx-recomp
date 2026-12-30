@@ -1,0 +1,6 @@
+{
+  "about": "A byte order mark before a mod.json that names a script",
+  "game": {"script": "used"},
+  "notes": ["info file-bom none mod.json:0"],
+  "setup": {"kind": "lua"}
+}

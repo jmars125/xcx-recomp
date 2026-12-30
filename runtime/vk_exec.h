@@ -102,8 +102,8 @@ typedef struct VkExec {
     uint32_t fb_dirty;                   // attachments of the open pass written by a draw or clear since the pass began
                                          // or the last in-pass barrier
     uint32_t fb_read;                    // attachments of the open pass a draw sampled since then (write after read)
-    const void *fb_fs;                   // feedback_scan's memo: fragment shader, texture bind serial, pass serial
-    uint32_t fb_serial, fb_pass, fb_sampled;
+    const void *fb_fs;                   // feedback_scan's memo: fragment shader, texture bind serial, pass serial, slots gen
+    uint32_t fb_serial, fb_pass, fb_slots_gen, fb_sampled;
     uint32_t tex_serial, pass_serial;    // bumped by every texture or image bind and pass begin
 } VkExec;
 
@@ -134,12 +134,20 @@ void vk_exec_hide_ui_frame(void);
 int vk_exec_scene_draw(VkExec *ex);
 // Host-visible memory for this submission's vertices or uniforms, freed when it completes.
 uint8_t *vk_exec_scratch(VkExec *ex, uint64_t size, VkBuffer *buf, VkDeviceSize *off);
-// vk_lines.c (XCX_TARGET_LINES): the Target lines, drawn between the scene and the game's interface. vk_lines_on: the
-// setting, as of the last present; vk_lines_draw: before each draw then; vk_lines_frame: every present of an image, in
-// replay order.
+// vk_lines.c: the arcs of Target Lines (the mod target-lines), drawn between the scene and the game's interface.
+// vk_lines_on: whether the mod is on, as of the last present; vk_lines_draw: before each draw then; vk_lines_frame: every
+// present of an image, in replay order.
 extern int vk_lines_on;
 void vk_lines_draw(VkExec *ex);
 void vk_lines_frame(VkImage presented);
+// vk_water_hist.c (XCX_WATER_REFLECTIONS): the row's value (1 lakes and rivers, 2 the open sea too); the water draws'
+// fields from their vertex camera block (0: draw the game's shader) and their added texture; last frame's finished
+// scene, taken as the post passes begin; per present.
+int vk_water_on(void);
+int vk_water_fields(const float *c3, float *o);
+void vk_water_hist_swap(VkDescriptorImageInfo *d);
+void vk_water_hist_pass(VkExec *ex);
+void vk_water_hist_frame(void);
 // vk_bokeh.c (XCX_BOKEH): far bokeh as the game's scaling pass begins, the projection from the scene draws, per present.
 void vk_bokeh_pass(VkExec *ex);
 void vk_bokeh_draw(VkExec *ex);

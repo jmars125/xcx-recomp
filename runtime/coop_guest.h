@@ -41,10 +41,20 @@ static inline uint8_t coop_u8(uint64_t base, unsigned offset) {
 uint64_t coop_actor(uint32_t handle);
 static inline uint64_t coop_address(const void *p) { return (uint64_t)(uintptr_t)p; }
 
+// The test the game's event handlers make before they take up an actor's event (main+0x1f8068 on the actor's motion
+// part, +0x1f8): the part has its loader at +0x20 and the loader's byte +0x20 is set.
+int coop_motion_ready(uint64_t actor);
+
 // Calls the game's function fn with up to four arguments and x8 (where the game returns a structure), and gives the
 // caller's registers and floating-point state back: these calls are made from hooks and from the game's calls to us,
 // whose caller expects its own registers. Returns x0.
 uint64_t coop_call(Cpu *c, uint64_t fn, uint64_t a, uint64_t b, uint64_t d, uint64_t e, uint64_t x8);
+
+// An actor's event on this game only, as the game's record receiver hands one to its actor (main+0x441414 to
+// main+0x441434: the event, the movement, the parameter), with the game's own call (main+0x1f07dc). buffer is
+// COOP_EVENT_BYTES of memory the game can read.
+enum { COOP_EVENT_BYTES = 0x20 };
+void coop_event_post(Cpu *c, uint64_t actor, uint8_t *buffer, uint16_t event, uint16_t movement, uint64_t parameter);
 
 // ---- objects of ours in the game's shared pointers
 // The game's objects are held by libc++ shared pointers, so ours are too: a control block with the two counts in

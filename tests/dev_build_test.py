@@ -65,11 +65,11 @@ class DevBuildTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def lift(self, tools, force=False, game=True, avatar_hair=False):
+    def lift(self, tools, force=False, game=True):
         with mock.patch.object(dev_build, 'run', tools), mock.patch.object(dev_build, 'has_emit_cache', lambda *a: True), \
                 mock.patch.object(dev_build, 'lifter_versions', lambda python: self.versions), redirect_stdout(StringIO()) as out:
             t = dev_build.lift(sys.executable, self.game if game else self.game / 'exefs', self.gen, self.logs, force,
-                               self.game if game else None, avatar_hair)
+                               self.game if game else None)
         return t, out.getvalue()
 
     def test_skip_when_inputs_and_output_unchanged(self):
@@ -168,27 +168,12 @@ class DevBuildTest(unittest.TestCase):
         self.assertEqual(tools.scripts(), ['gen.py'])
         self.assertNotIn('--mod-menu-hook', tools.calls[0][1])
 
-    def test_avatar_hair_hook_only_when_asked(self):
-        for game in (True, False):
-            with self.subTest(game=game):
-                shutil.rmtree(self.gen, ignore_errors=True)
-                tools = FakeTools()
-                self.lift(tools, game=game)
-                self.assertNotIn('--avatar-hair-hook', tools.calls[-1][1], 'not asked: the default lift')
-                self.assertIsNotNone(self.lift(tools, game=game, avatar_hair=True)[0], 'asked: the lift key changes')
-                gen_args = tools.calls[-1][1]
-                self.assertIn('--avatar-hair-hook', gen_args)
-                self.assertEqual('--mod-menu-hook' in gen_args, game, 'the game folder keeps the installer hook')
-                self.assertIsNone(self.lift(tools, game=game, avatar_hair=True)[0])
-                self.assertIsNotNone(self.lift(tools, game=game)[0], 'dropped again: lifted without it')
-                self.assertNotIn('--avatar-hair-hook', tools.calls[-1][1])
-
-    def test_avatar_hair_hook_option(self):
-        source = (ROOT / 'tools' / 'dev_build.py').read_text(encoding='utf-8')
-        self.assertIn("'--avatar-hair-hook', action='store_true'", source)
-        self.assertIn('args.avatar_hair_hook)', source, 'main passes the option to lift')
-        self.assertNotIn('avatar-hair-hook', (ROOT / 'installer' / 'steps.py').read_text(encoding='utf-8'),
-                         'release builds leave the hooks out')
+    def test_avatar_hair_hook_is_still_accepted(self):
+        for tool in ('tools/dev_build.py', 'recomp/gen.py'):   # older commands pass it; every lift has the hooks
+            with self.subTest(tool=tool):
+                source = (ROOT / tool).read_text(encoding='utf-8')
+                self.assertIn("'--avatar-hair-hook', action='store_true'", source)
+                self.assertNotIn('avatar_hair_hook', source, 'the option changes nothing')
 
     def test_install(self):
         build = self.tmp / 'build'
@@ -257,6 +242,82 @@ class DevBuildTest(unittest.TestCase):
         places = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
                       and any(getattr(t, 'id', None) == 'CHEAT_PLACES' for t in n.targets))
         self.assertEqual(places, dev_build.CHEAT_PLACES)
+
+
+class ModFoldersTest(unittest.TestCase):
+    """--install and our mods that are folders, on made-up game folders: a mods/ shared through a link is never
+    written."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='dev-build-mods-'))
+        self.addCleanup(self.clean)
+        self.shared = self.tmp / 'Game'
+        self.base = self.shared / 'mods'
+        self.put(self.shared / 'exefs' / 'main')
+        self.put(self.base / 'romfs-enabled.txt', 'player-mod')
+        self.put(self.base / 'builtin-mods.txt', 'classic.enemy-index')
+        self.put(self.base / 'classic.enemy-index' / 'library.ini', 'builtin = 1')
+        self.put(self.base / 'player-mod' / 'library.ini', 'player')
+        self.build, self.game = self.tmp / 'build', self.tmp / 'second'
+        self.put(self.game / 'exefs' / 'main')
+        self.sources = self.tmp / 'sources'
+        for name in ('README.md', 'library.ini'):
+            self.put(self.sources / 'target-lines' / name, 'builtin = 1')
+        patch = mock.patch.object(dev_build, 'MOD_SOURCES', self.sources)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.before = self.snapshot()
+
+    def clean(self):
+        dev_build.mod_folders.remove(self.tmp)   # removes links, never what they point at
+
+    def put(self, path, text='x'):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def snapshot(self):
+        return sorted((p.relative_to(self.base).as_posix(), p.read_bytes() if p.is_file() else None,
+                       p.stat().st_mtime_ns) for p in self.base.rglob('*'))
+
+    def install(self, game, folders=True):
+        self.put(self.build / dev_build.EXE, 'exe')
+        with mock.patch.object(dev_build, 'MOD_SOURCES', self.sources if folders else self.tmp / 'none'):
+            stamp = dev_build.build_stamp(self.build / dev_build.EXE)
+        self.put(self.build / dev_build.STAMP, json.dumps(stamp))
+        with redirect_stdout(StringIO()):
+            dev_build.install(self.build, game, [])
+        return stamp
+
+    def test_shared_mods_stay_as_they_were(self):
+        dev_build.link_folder(self.base, self.game / 'mods')
+        self.assertEqual(self.install(self.game)['mod_folders'], ['target-lines'])
+        mods = self.game / 'mods'
+        self.assertFalse(dev_build.mod_folders.is_link(mods))
+        self.assertTrue(dev_build.mod_folders.is_link(mods / 'player-mod'), 'other mods are linked')
+        self.assertFalse(dev_build.mod_folders.is_link(mods / 'classic.enemy-index'), 'a built-in one is a copy')
+        self.assertTrue((mods / 'target-lines' / 'library.ini').is_file())
+        (mods / 'romfs-enabled.txt').write_text('target-lines')
+        self.assertEqual(self.snapshot(), self.before)
+        # a later build without the folder takes it out again, and the shared folder still isn't written
+        self.assertNotIn('mod_folders', self.install(self.game, folders=False))
+        self.assertFalse((mods / 'target-lines').exists())
+        self.assertEqual(self.snapshot(), self.before)
+
+    def test_build_without_folders_keeps_the_link(self):
+        dev_build.link_folder(self.base, self.game / 'mods')
+        self.install(self.game, folders=False)
+        self.assertTrue(dev_build.mod_folders.is_link(self.game / 'mods'))
+        self.assertEqual(self.snapshot(), self.before)
+
+    def test_own_mods_folder_and_a_link_to_another_disk(self):
+        self.install(self.shared)
+        self.assertTrue((self.base / 'target-lines' / 'library.ini').is_file())
+        disk = self.tmp / 'disk' / 'mods'
+        disk.mkdir(parents=True)
+        dev_build.link_folder(disk, self.game / 'mods')
+        self.install(self.game)
+        self.assertTrue(dev_build.mod_folders.is_link(self.game / 'mods'), "a player's link is written through")
+        self.assertTrue((disk / 'target-lines' / 'library.ini').is_file())
 
 
 if __name__ == '__main__':

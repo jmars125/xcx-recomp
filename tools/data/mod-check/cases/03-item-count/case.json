@@ -1,0 +1,5 @@
+{
+  "about": "Items to give, more than the game takes",
+  "game": {"rules": "lost"},
+  "notes": ["error rules-refused rules mod.json:19 logic.rules[1].do[0]"]
+}

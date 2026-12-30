@@ -1,0 +1,6 @@
+{
+  "about": "A note of the author's 40 lists deep",
+  "game": {"names": "lost", "rules": "lost"},
+  "notes": ["error json-deep names mod.json:50 x-deep"],
+  "setup": {"kind": "romfs"}
+}

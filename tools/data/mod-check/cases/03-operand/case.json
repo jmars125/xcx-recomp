@@ -1,0 +1,5 @@
+{
+  "about": "A condition on something that is no value, event field or number",
+  "game": {"rules": "lost"},
+  "notes": ["error rules-refused rules mod.json:23 logic.rules[1].if[1]"]
+}

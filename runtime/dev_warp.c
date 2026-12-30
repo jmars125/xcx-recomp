@@ -46,11 +46,13 @@
 #include <string.h>
 
 #include "battle_actors.h"
+#include "feats_tutorial.h"
 #include "dev_warp.h"
 #include "mod_events.h"
 #include "host.h"
 #include "platform/platform.h"
 #include "test_hooks.h"
+#include "mod_tutorials.h"
 
 extern const char rt_game_name[];
 
@@ -90,7 +92,7 @@ enum { GO_SETTING = 1, GO_CLAIM = 2, GO_REQUEST = 4, GO_BUSY = 8 };
 static volatile int go;
 static volatile int last_move;   // DEV_WARP_* of the last request's move, 0 until the frame hook made it
 static volatile int held;        // dev_warp_hold: the dev grant's ride, scene or title card is under way
-static struct { int mode; uint32_t zone, skip; float target[3], rot; } req;   // a request's move (written under GO_CLAIM)
+static struct { int mode, jump; uint32_t zone, skip; float target[3], rot; } req;   // a request's move (written under GO_CLAIM)
 
 static int available(void) { return !strcmp(rt_game_name, "2.0.0"); }
 
@@ -169,7 +171,7 @@ static void warp_location(Cpu *c) {
 }
 
 // Returns the move made: DEV_WARP_NEAR, DEV_WARP_MAP_JUMP, or 0 (none).
-static int warp_position(Cpu *c, uint32_t z, const float to[3], int any_zone, float rot) {
+static int warp_position(Cpu *c, uint32_t z, const float to[3], int any_zone, float rot, int jump) {
     uint64_t b = scratch();
     if (!b) {
         rt_log("dev_warp: no guest memory for the request, nothing done");
@@ -177,7 +179,7 @@ static int warp_position(Cpu *c, uint32_t z, const float to[3], int any_zone, fl
     }
     float here[3];
     uint32_t now_zone = current_zone();
-    int near = (any_zone || now_zone == z) && player_pos(here) && dist(here, to) < NEAR;
+    int near = !jump && (any_zone || now_zone == z) && player_pos(here) && dist(here, to) < NEAR;
     memset((void *)(uintptr_t)b, 0, 0x100);
     if (near) {
         memcpy((void *)(uintptr_t)b, to, 12);
@@ -202,10 +204,16 @@ static int warp_position(Cpu *c, uint32_t z, const float to[3], int any_zone, fl
 }
 
 // Entry hook of the game's frame update. Everything the game's functions may change is put back for the update.
-// The dev grant (dev_grant.c, a test hook) and the mods' actions (mod_events.c) run their calls from here too.
+// The dev grant, the fight lab and the plan line face (dev_grant.c, fight_lab.c, test_avatar.c: test hooks) and the mods'
+// actions (mod_events.c) run their calls from here too.
 void rt_dev_warp_frame(Cpu *c) {
+    frame_step_game_tick();
     if (TEST_HOOKS_ON()) dev_grant_frame(c);
+    if (TEST_HOOKS_ON()) fight_lab_frame(c);     // the "lab" plan line's changes
+    if (TEST_HOOKS_ON()) test_avatar_frame(c);   // the "face" and "hair" plan lines' calls
     mod_actions_frame(c);   // what mods asked for (mod_events.c): here, before the game's updates, is its safe point
+    mod_tutorials_frame(c);   // the mods' tutorials open here
+    feats_tutorial_frame();   // its page joins the game's tips once Feats is on
     int g = __atomic_load_n(&go, __ATOMIC_ACQUIRE), want = GO_REQUEST;
     if (!(g & GO_SETTING) &&
         !(g == GO_REQUEST && __atomic_compare_exchange_n(&go, &want, GO_BUSY, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)))
@@ -216,7 +224,7 @@ void rt_dev_warp_frame(Cpu *c) {
     memcpy(v, c->v, sizeof v);
     if (g & GO_SETTING) {
         if (mode == MODE_LOCATION) warp_location(c);
-        else warp_position(c, zone, target, 0, 0.0f);
+        else warp_position(c, zone, target, 0, 0.0f, 0);
     } else if (req.mode == MODE_SKIP) {
         rt_call(c, F_FAST_TRAVEL, 2, (uint64_t)req.skip, 0ull);
         rt_log("dev_warp: fast travel to skip travel point %u (asked for)", req.skip);
@@ -224,7 +232,7 @@ void rt_dev_warp_frame(Cpu *c) {
     } else {
         float rot = req.rot;
         if (isnan(rot) && !facing(&rot)) rot = 0.0f;   // as the leader faces now
-        last_move = warp_position(c, req.zone, req.target, !req.zone, rot);
+        last_move = warp_position(c, req.zone, req.target, !req.zone, rot, req.jump);
     }
     memcpy(c->x, x, sizeof x);
     memcpy(c->v, v, sizeof v);
@@ -317,7 +325,7 @@ void dev_warp_start(void) {
 }
 
 // ---- requests (dev_warp.h)
-static int request(int m, uint32_t z, uint32_t skip, const float p[3], float rot) {
+static int request(int m, uint32_t z, uint32_t skip, const float p[3], float rot, int jump) {
     if (!available()) {   // another build has no frame hook: nothing would make the move
         rt_log("dev_warp: a warp needs the 2.0.0 game, refused");
         return 0;
@@ -337,14 +345,14 @@ static int request(int m, uint32_t z, uint32_t skip, const float p[3], float rot
         rt_log("dev_warp: another move of the party (the dev grant's ride, scene or title card) is under way, refused");
         return 0;
     }
-    req.mode = m, req.zone = z, req.skip = skip, req.rot = rot;
+    req.mode = m, req.jump = jump, req.zone = z, req.skip = skip, req.rot = rot;
     if (p) memcpy(req.target, p, sizeof req.target);
     last_move = 0;
     __atomic_store_n(&go, GO_REQUEST, __ATOMIC_RELEASE);
     return 1;
 }
 
-int dev_warp_request(uint32_t z, const float p[3], float rot) {
+static int request_position(uint32_t z, const float p[3], float rot, int jump) {
     for (int i = 0; i < 3; i++)
         if (!isfinite(p[i]) || fabsf(p[i]) > REQUEST_LIMIT) {
             rt_log("dev_warp: position (%g, %g, %g) out of range (finite, at most %g), refused", p[0], p[1], p[2],
@@ -353,10 +361,14 @@ int dev_warp_request(uint32_t z, const float p[3], float rot) {
         }
     if (isinf(rot)) return 0;
     if (!isnan(rot)) rot = remainderf(rot, 360.0f);
-    return request(MODE_POSITION, z, 0, p, rot);
+    return request(MODE_POSITION, z, 0, p, rot, jump);
 }
 
-int dev_warp_request_skip(uint32_t skip) { return skip && skip <= 0xFFFF && request(MODE_SKIP, 0, skip, NULL, 0.0f); }
+int dev_warp_request(uint32_t z, const float p[3], float rot) { return request_position(z, p, rot, 0); }
+
+int dev_warp_request_jump(uint32_t z, const float p[3], float rot) { return request_position(z, p, rot, 1); }
+
+int dev_warp_request_skip(uint32_t skip) { return skip && skip <= 0xFFFF && request(MODE_SKIP, 0, skip, NULL, 0.0f, 0); }
 
 static int move_waiting(void) { return (__atomic_load_n(&go, __ATOMIC_SEQ_CST) & (GO_CLAIM | GO_REQUEST | GO_BUSY)) != 0; }
 
@@ -388,3 +400,16 @@ int dev_warp_player_pos(float p[3]) { return available() && player_pos(p); }
 int dev_warp_player_facing(float *deg) { return available() && facing(deg); }
 
 uint32_t dev_warp_zone(void) { return available() ? current_zone() : 0; }
+
+// Entry hook of the script command that the barracks network console's event script runs first when the console opens
+// (main+0x3f2cb0, recomp/dev_warp.py CONSOLE). A press that the game refuses with the red toast never runs it (the
+// event script runs the HUD telop command instead), so the one line below tells an open console from a refusal where
+// a picture was the only evidence. The command is a small state machine that the script calls again until it is done:
+// its state is the 16-bit value at +0x66 of the command's object (x0), 0 on the first call, so one open logs once.
+// Behind TEST_HOOKS_ON(), like the other test lines: a player's log never gets it. It reads two bytes and changes
+// nothing; it carries no game text.
+void rt_dev_console_command(Cpu *c) {
+    if (!TEST_HOOKS_ON()) return;
+    if (LD16(c->x[0] + 0x66) != 0) return;
+    rt_log("screen: barracks console opened");
+}

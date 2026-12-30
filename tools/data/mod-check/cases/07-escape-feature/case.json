@@ -1,0 +1,9 @@
+{
+  "about": "A feature's name written with an escape",
+  "game": {
+    "names": "lost"
+  },
+  "notes": [
+    "error bad-id names mod.json:6 features[0]"
+  ]
+}

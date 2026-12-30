@@ -1,0 +1,9 @@
+{
+  "about": "A capability's name written with an escape: compared as written, so it is no name",
+  "game": {
+    "whole": "lost"
+  },
+  "notes": [
+    "error bad-id mod mod.json:6 requires[0]"
+  ]
+}

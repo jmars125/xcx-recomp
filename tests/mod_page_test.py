@@ -25,25 +25,25 @@ def clang():
 
 
 PAGE = {
-    'version': 2, 'id': 'options', 'title': 'Classic ending', 'description': 'How the story ends.',
+    'version': 2, 'id': 'options', 'title': 'Traveling cook', 'description': 'When a cook comes.',
     'x-note': 'free for authors',
     'sections': [
-        {'id': 'story', 'title': 'Story', 'description': 'What the ending changes.', 'fields': [
-            {'id': 'al', 'type': 'enum', 'default': 'meets', 'label': 'Al', 'description': 'Whether Al joins.',
-             'options': [{'id': 'meets', 'label': 'Meets you after chapter 12', 'description': 'As on the Wii U.'},
-                         {'id': 'absent', 'label': 'Not in the game', 'x-why': 'note'}]},
-            {'id': 'scene', 'type': 'bool', 'default': True, 'label': 'Wii U scene', 'shown_when': 'al=meets',
+        {'id': 'visits', 'title': 'Visits', 'description': 'When the city has a guest.', 'fields': [
+            {'id': 'cook', 'type': 'enum', 'default': 'evenings', 'label': 'The cook', 'description': 'When the cook is in the city.',
+             'options': [{'id': 'evenings', 'label': 'Comes in the evening', 'description': 'From dusk to midnight.'},
+                         {'id': 'never', 'label': 'Never comes', 'x-why': 'note'}]},
+            {'id': 'stall', 'type': 'bool', 'default': True, 'label': 'Market stall', 'shown_when': 'cook=evenings',
              'applies': 'next-start'},
         ]},
         {'id': 'pace', 'title': 'Pace', 'fields': [
             {'id': 'speed', 'type': 'integer', 'min': 1, 'max': 5, 'default': 3, 'label': 'Speed', 'applies': 'live'},
-            {'id': 'extra', 'type': 'bool', 'default': False, 'label': 'Extra', 'shown_when': 'scene=false'},
+            {'id': 'extra', 'type': 'bool', 'default': False, 'label': 'Extra', 'shown_when': 'stall=false'},
         ]},
     ],
     'text': {
-        'ru': {'title': 'Классическая концовка', 'al': 'Ал', 'al.desc': 'Присоединится ли Ал.',
-               'al.meets': 'Встретит вас после 12-й главы', 'story': 'Сюжет', 'story.desc': 'Что меняется.'},
-        'zh-Hans': {'al': '阿尔', 'al.absent.desc': '不在游戏中'},
+        'fr': {'title': 'Cuisinier ambulant', 'cook': 'Le cuisinier', 'cook.desc': 'Quand il est en ville.',
+               'cook.evenings': 'Vient en soirée', 'visits': 'Visites', 'visits.desc': 'Ce qui change.'},
+        'zh-Hans': {'cook': '€ 1', 'cook.never.desc': '€ 2'},
     },
 }
 
@@ -59,17 +59,8 @@ class ModPageTest(unittest.TestCase):
         plat = 'win32' if os.name == 'nt' else 'linux'
         libs = ['-lwinmm', '-lbcrypt'] if os.name == 'nt' else ['-lpthread', '-lm', '-ldl']
         cls.exe = Path(cls.build.name) / ('mod_page_check' + ('.exe' if os.name == 'nt' else ''))
-        stub = []
-        if os.name != 'nt':   # linux.c's one SDL call, as tests/mod_state_test.py does it
-            sdl = Path(cls.build.name) / 'sdl'
-            (sdl / 'SDL3').mkdir(parents=True)
-            (sdl / 'SDL3' / 'SDL_clipboard.h').write_text(
-                '#include <stdbool.h>\nbool SDL_SetClipboardText(const char *t);\n')
-            (sdl / 'sdl_stub.c').write_text(
-                '#include <SDL3/SDL_clipboard.h>\nbool SDL_SetClipboardText(const char *t) { (void)t; return false; }\n')
-            stub = [f'-I{sdl}', str(sdl / 'sdl_stub.c')]
         subprocess.run([clang(), '-O1', '-Wall', '-Wextra', '-Werror=implicit-function-declaration', f'-I{rt}',
-                        f'-I{rt / "platform"}', *stub, str(ROOT / 'tests/mod_page_check.c'),
+                        f'-I{rt / "platform"}', str(ROOT / 'tests/mod_page_check.c'), str(rt / 'folder_json.c'),
                         str(rt / f'platform/{plat}.c'), str(rt / 'platform/common.c'), *libs, '-o', str(cls.exe)],
                        check=True)
 
@@ -112,20 +103,20 @@ class ModPageTest(unittest.TestCase):
 
     # ---- the validator
     def test_full_version_2_page(self):
-        out = self.page(PAGE, 'en:desc', 'en:al.desc', 'en:al.meets.desc', 'en:story.desc', 'ru:title', 'ru:al',
-                        'ru:al.meets', 'zh-Hans:al.absent.desc', 'ru:scene', 'en:al.absent.desc')
+        out = self.page(PAGE, 'en:desc', 'en:cook.desc', 'en:cook.evenings.desc', 'en:visits.desc', 'fr:title', 'fr:cook',
+                        'fr:cook.evenings', 'zh-Hans:cook.never.desc', 'fr:stall', 'en:cook.never.desc')
         lines = out.splitlines()
         self.assertEqual(lines[0], 'page 1')
-        self.assertEqual(lines[1], 'version 2 id options title Classic ending sections 2 fields 4 buttons 0')
-        self.assertIn('section story Story', lines)
-        self.assertIn('field al Al 3 0 1 0 section 1 next 0 shown 0 0 options meets absent', lines)
-        self.assertIn('field scene Wii U scene 1 0 1 1 section 1 next 1 shown 1 0 options', lines)
+        self.assertEqual(lines[1], 'version 2 id options title Traveling cook sections 2 fields 4 buttons 0')
+        self.assertIn('section visits Visits', lines)
+        self.assertIn('field cook The cook 3 0 1 0 section 1 next 0 shown 0 0 options evenings never', lines)
+        self.assertIn('field stall Market stall 1 0 1 1 section 1 next 1 shown 1 0 options', lines)
         self.assertIn('field speed Speed 2 1 5 3 section 2 next 0 shown 0 0 options', lines)
         self.assertIn('field extra Extra 1 0 1 0 section 2 next 0 shown 2 0 options', lines)
         texts = [l[5:] for l in lines if l.startswith('text ')]
-        self.assertEqual(texts, ['How the story ends.', 'Whether Al joins.', 'As on the Wii U.',
-                                 'What the ending changes.', 'Классическая концовка', 'Ал',
-                                 'Встретит вас после 12-й главы', '不在游戏中', '-', '-'])
+        self.assertEqual(texts, ['When a cook comes.', 'When the cook is in the city.', 'From dusk to midnight.',
+                                 'When the city has a guest.', 'Cuisinier ambulant', 'Le cuisinier',
+                                 'Vient en soirée', PAGE['text']['zh-Hans']['cook.never.desc'], '-', '-'])
 
     def test_plain_fields_and_no_settings(self):
         out = self.page({'version': 2, 'id': 'p', 'title': 'T', 'fields': [
@@ -168,12 +159,12 @@ class ModPageTest(unittest.TestCase):
                      'a mod.json page has none')
 
     def test_ids(self):
-        self.refused(self.variant(lambda p: p['sections'][1]['fields'][0].update(id='al')), 'used twice')
-        self.refused(self.variant(lambda p: p['sections'][1]['fields'][0].update(id='story')), "is a section's id")
+        self.refused(self.variant(lambda p: p['sections'][1]['fields'][0].update(id='cook')), 'used twice')
+        self.refused(self.variant(lambda p: p['sections'][1]['fields'][0].update(id='visits')), "is a section's id")
         self.refused(self.variant(lambda p: p['sections'][1]['fields'][0].update(id='title')), 'kept for the page')
         self.refused(self.variant(lambda p: p['sections'][0]['fields'][0]['options'][0].update(id='desc')),
                      'kept for the page')
-        self.refused(self.variant(lambda p: p['sections'][1].update(id='story')), 'section id "story" is used twice')
+        self.refused(self.variant(lambda p: p['sections'][1].update(id='visits')), 'section id "visits" is used twice')
         self.refused(self.variant(lambda p: p['sections'][1]['fields'][0].update(id='Speed')), 'is not an id')
 
     def test_values(self):
@@ -191,25 +182,60 @@ class ModPageTest(unittest.TestCase):
         self.refused(self.variant(lambda p: p['sections'][0]['fields'][0].update(label='two\nlines')), 'one line')
 
     def test_shown_when(self):
-        self.refused(self.variant(lambda p: p['sections'][0]['fields'][0].update(shown_when='scene=true')),
+        self.refused(self.variant(lambda p: p['sections'][0]['fields'][0].update(shown_when='stall=true')),
                      'names no field before this one')
         self.refused(self.variant(lambda p: p['sections'][1]['fields'][1].update(shown_when='speed=3')),
                      'integer field')
-        self.refused(self.variant(lambda p: p['sections'][0]['fields'][1].update(shown_when='al=gone')),
+        self.refused(self.variant(lambda p: p['sections'][0]['fields'][1].update(shown_when='cook=gone')),
                      'one of that field')
-        self.refused(self.variant(lambda p: p['sections'][1]['fields'][1].update(shown_when='scene=yes')),
+        self.refused(self.variant(lambda p: p['sections'][1]['fields'][1].update(shown_when='stall=yes')),
                      'true or false')
-        self.refused(self.variant(lambda p: p['sections'][1]['fields'][1].update(shown_when='scene')), '<field>=<option>')
+        self.refused(self.variant(lambda p: p['sections'][1]['fields'][1].update(shown_when='stall')), '<field>=<option>')
 
     def test_text_map(self):
-        self.refused(self.variant(lambda p: p['text']['ru'].update(nope='x')), 'text.ru.nope: no such text')
-        self.refused(self.variant(lambda p: p['text'].update(en={'al': 'x'})), 'English is the page')
-        self.refused(self.variant(lambda p: p['text'].update({'Ru!': {'al': 'x'}})), 'not a language code')
-        self.refused(self.variant(lambda p: p['text']['ru'].update(al='я' * 97)), '192 bytes at most')
-        self.page(self.variant(lambda p: p['text']['ru'].update({'al.desc': 'я' * 400})))  # 800 bytes: fits
-        self.refused(self.variant(lambda p: p['text']['ru'].update({'al.desc': 'я' * 401})), '800 bytes at most')
-        self.refused(self.variant(lambda p: p['text']['ru'].update(al=3)), 'not a string')
-        self.refused(self.variant(lambda p: p['text']['ru'].update({'title.desc': 'x'})), 'no such text')
+        self.refused(self.variant(lambda p: p['text']['fr'].update(nope='x')), 'text.fr.nope: no such text')
+        self.refused(self.variant(lambda p: p['text'].update(en={'cook': 'x'})), 'English is the page')
+        self.refused(self.variant(lambda p: p['text'].update({'Fr!': {'cook': 'x'}})), 'not a language code')
+        self.refused(self.variant(lambda p: p['text']['fr'].update(cook='é' * 97)), '192 bytes at most')
+        self.page(self.variant(lambda p: p['text']['fr'].update({'cook.desc': 'é' * 400})))  # 800 bytes: fits
+        self.refused(self.variant(lambda p: p['text']['fr'].update({'cook.desc': 'é' * 401})), '800 bytes at most')
+        self.refused(self.variant(lambda p: p['text']['fr'].update(cook=3)), 'not a string')
+        self.refused(self.variant(lambda p: p['text']['fr'].update({'title.desc': 'x'})), 'no such text')
+
+    def test_aliases_and_needs(self):
+        # the catalog's two field keys (docs/mod-settings.md), and their x- forms for older builds
+        def edit(p):
+            f = p['sections'][1]['fields']
+            f[0].update(aliases=['pace', 'tempo'], needs='tailwind>=2.0')
+            f[1].update({'x-aliases': ['bonus'], 'x-needs': 'pose-kit 1.x'})
+            p['text']['fr']['speed.aliases'] = ['rythme', 'célérité']
+        texts = [l[5:] for l in self.page(self.variant(edit), 'en:speed.aliases', 'en:speed.needs', 'en:extra.aliases',
+                                          'en:extra.needs', 'fr:speed.aliases').splitlines() if l.startswith('text ')]
+        self.assertEqual(texts, ['pace tempo', 'tailwind>=2.0', 'bonus', 'pose-kit 1.x', 'rythme célérité'])
+        bad = lambda **kw: self.variant(lambda p: p['sections'][1]['fields'][0].update(**kw))
+        self.refused(bad(aliases='fov'), 'not a list of at most 8 words')
+        self.refused(bad(aliases=['w'] * 9), 'not a list of at most 8 words')
+        self.refused(bad(aliases=['x' * 33]), '32 bytes at most')
+        self.refused(bad(needs='Tailwind'), 'not a mod id')
+        self.refused(self.variant(lambda p: p['text']['fr'].update({'nope.aliases': ['x']})), 'no such text')
+        # a malformed x- key is an older page's free note: ignored, never a refusal
+        out = self.page(self.variant(lambda p: p['sections'][1]['fields'][0].update(
+            {'x-aliases': 'not a list', 'x-needs': 7})), 'en:speed.aliases', 'en:speed.needs')
+        self.assertIn('page 1', out)
+        self.assertEqual([l for l in out.splitlines() if l.startswith('text ')], ['text -', 'text -'])
+
+    def test_an_option_named_aliases_keeps_its_translation(self):
+        # "<field>.aliases" is that option's label then, as it was before fields had search words
+        def edit(p, **more):
+            f = p['sections'][1]['fields'][0]
+            for k in ('min', 'max'):
+                f.pop(k, None)
+            f.update(type='enum', default='aliases', options=[{'id': 'aliases', 'label': 'Other names'}, {'id': 'none', 'label': 'None'}], **more)
+            p['text'] = {'fr': {'speed.aliases': 'Autres noms', 'speed.aliases.desc': 'Tous'}}
+        texts = lambda **more: [l[5:] for l in self.page(self.variant(lambda p: edit(p, **more)), 'fr:speed.aliases', 'fr:speed.aliases.desc',
+                                                         'en:speed.aliases').splitlines() if l.startswith(('text ', 'page 0'))]
+        self.assertEqual(texts(), ['Autres noms', 'Tous', '-'])
+        self.assertEqual(texts(**{'x-aliases': ['pace']}), ['Autres noms', 'Tous', '-'])   # no place for its words: not kept
 
     def test_json_errors(self):
         self.refused(None, 'not JSON', raw='{"settings": {"version": 2,}}')
@@ -237,62 +263,92 @@ class ModPageTest(unittest.TestCase):
         return self.run_check('pages', self.dir / 'mods', self.dir / 'mod-settings', *cmds).splitlines()
 
     def test_data_page_values_and_saving(self):
-        self.mod('ending', PAGE)
-        out = self.pages('get:ending', 'set:ending:al:1', 'set:ending:speed:9', 'set:ending:speed:5', 'get:ending',
-                         'value:ending:al', 'value:ending:speed', 'value:ending:nope', 'declared:ending',
-                         'text:ending:ru:al', 'text:ending:en:al.desc', 'text:ending:ru:nope')
-        self.assertEqual(out, ['get 1 al=0 scene=1 speed=3 extra=0', 'set 1', 'set 0', 'set 1',
-                               'get 1 al=1 scene=1 speed=5 extra=0', 'value 1 3 1 absent', 'value 1 2 5 -',
-                               'value 0 0 0 -', 'declared 1', 'text Ал', 'text Whether Al joins.', 'text -'])
-        ini = (self.dir / 'mod-settings' / 'ending.ini').read_text()
-        self.assertEqual(ini, 'version=1\nal=e:absent\nscene=b:1\nspeed=i:5\nextra=b:0\n')
+        self.mod('travel', PAGE)
+        out = self.pages('get:travel', 'set:travel:cook:1', 'set:travel:speed:9', 'set:travel:speed:5', 'get:travel',
+                         'value:travel:cook', 'value:travel:speed', 'value:travel:nope', 'declared:travel',
+                         'text:travel:fr:cook', 'text:travel:en:cook.desc', 'text:travel:fr:nope')
+        self.assertEqual(out, ['get 1 cook=0 stall=1 speed=3 extra=0', 'set 1', 'set 0', 'set 1',
+                               'get 1 cook=1 stall=1 speed=5 extra=0', 'value 1 3 1 never', 'value 1 2 5 -',
+                               'value 0 0 0 -', 'declared 1', 'text Le cuisinier', 'text When the cook is in the city.', 'text -'])
+        ini = (self.dir / 'mod-settings' / 'travel.ini').read_text()
+        self.assertEqual(ini, 'version=1\ncook=e:never\nstall=b:1\nspeed=i:5\nextra=b:0\n')
         # the next start reads them back
-        self.assertEqual(self.pages('get:ending'), ['get 1 al=1 scene=1 speed=5 extra=0'])
+        self.assertEqual(self.pages('get:travel'), ['get 1 cook=1 stall=1 speed=5 extra=0'])
 
     def test_a_moving_slider_saves_once(self):
         # changes still moving are kept, not written; a finished change writes them; one left unfinished is written by
         # the Mods tab's next look a second later
-        self.mod('ending', PAGE)
-        out = self.pages('set:ending:speed:4:0', 'set:ending:speed:2:0', 'ini:ending', 'value:ending:speed',
-                         'set:ending:speed:2:1', 'ini:ending', 'set:ending:speed:5:0', 'get:ending', 'ini:ending',
-                         'wait', 'get:ending', 'ini:ending')
+        self.mod('travel', PAGE)
+        out = self.pages('set:travel:speed:4:0', 'set:travel:speed:2:0', 'ini:travel', 'value:travel:speed',
+                         'set:travel:speed:2:1', 'ini:travel', 'set:travel:speed:5:0', 'get:travel', 'ini:travel',
+                         'wait', 'get:travel', 'ini:travel')
         self.assertEqual(out, ['set 1', 'set 1', 'ini -', 'value 1 2 2 -',
-                               'set 1', 'ini version=1|al=e:meets|scene=b:1|speed=i:2|extra=b:0|',
-                               'set 1', 'get 1 al=0 scene=1 speed=5 extra=0',
-                               'ini version=1|al=e:meets|scene=b:1|speed=i:2|extra=b:0|',
-                               'get 1 al=0 scene=1 speed=5 extra=0',
-                               'ini version=1|al=e:meets|scene=b:1|speed=i:5|extra=b:0|'])
+                               'set 1', 'ini version=1|cook=e:evenings|stall=b:1|speed=i:2|extra=b:0|',
+                               'set 1', 'get 1 cook=0 stall=1 speed=5 extra=0',
+                               'ini version=1|cook=e:evenings|stall=b:1|speed=i:2|extra=b:0|',
+                               'get 1 cook=0 stall=1 speed=5 extra=0',
+                               'ini version=1|cook=e:evenings|stall=b:1|speed=i:5|extra=b:0|'])
 
     def test_next_start_keeps_the_start_value(self):
-        self.mod('ending', PAGE)
-        out = self.pages('value:ending:scene', 'set:ending:scene:0', 'value:ending:scene', 'get:ending')
-        self.assertEqual(out, ['value 1 1 1 -', 'set 1', 'value 1 1 1 -', 'get 1 al=0 scene=0 speed=3 extra=0'])
-        self.assertEqual(self.pages('value:ending:scene'), ['value 1 1 0 -'])   # the next start
+        self.mod('travel', PAGE)
+        out = self.pages('value:travel:stall', 'set:travel:stall:0', 'value:travel:stall', 'get:travel')
+        self.assertEqual(out, ['value 1 1 1 -', 'set 1', 'value 1 1 1 -', 'get 1 cook=0 stall=0 speed=3 extra=0'])
+        self.assertEqual(self.pages('value:travel:stall'), ['value 1 1 0 -'])   # the next start
+
+    def test_values_put_back_by_the_safe_start(self):
+        self.mod('travel', PAGE)
+        # the file is another one now: the page follows, a next-start field keeps what the run began with, and a save keeps both
+        out = self.pages('set:travel:cook:1', 'set:travel:speed:5', 'keep:travel', 'set:travel:cook:0', 'set:travel:speed:3', 'back:travel',
+                         'reread', 'get:travel', 'value:travel:speed', 'set:travel:extra:1', 'ini:travel')
+        self.assertEqual(out[4], 'get 1 cook=1 stall=1 speed=5 extra=0')
+        self.assertEqual(out[-1], 'ini version=1|cook=e:never|stall=b:1|speed=i:5|extra=b:1|')
+
+    def test_values_put_back_when_the_mod_is_gone(self):
+        self.mod('travel', PAGE)
+        self.assertEqual(self.pages('get:travel', 'gone:travel', 'reread', 'get:travel')[-1], 'get 0')
 
     def test_mod_json_read_again(self):
-        self.mod('ending', PAGE)
+        self.mod('travel', PAGE)
         edited = self.variant(lambda p: p['sections'][1]['fields'][0].update(max=9, default=8))
         edited['sections'][0]['fields'][0]['options'].append({'id': 'later', 'label': 'Later'})
-        (self.dir / 'mods' / 'ending' / 'mod.json.next').write_text(
-            json.dumps({'id': 'ending', 'settings': edited}, ensure_ascii=False), encoding='utf-8')
+        (self.dir / 'mods' / 'travel' / 'mod.json.next').write_text(
+            json.dumps({'id': 'travel', 'settings': edited}, ensure_ascii=False), encoding='utf-8')
         # read again a second after the last look: values stay (speed's 3 still fits), the next-start field keeps its
         # start value, and the new option is there
-        out = self.pages('get:ending', 'set:ending:scene:0', 'swap:ending', 'get:ending', 'wait', 'get:ending',
-                         'value:ending:scene', 'set:ending:al:2', 'value:ending:al')
-        self.assertEqual(out, ['get 1 al=0 scene=1 speed=3 extra=0', 'set 1', 'swap 1',
-                               'get 1 al=0 scene=0 speed=3 extra=0', 'get 1 al=0 scene=0 speed=3 extra=0',
+        out = self.pages('get:travel', 'set:travel:stall:0', 'swap:travel', 'get:travel', 'wait', 'get:travel',
+                         'value:travel:stall', 'set:travel:cook:2', 'value:travel:cook')
+        self.assertEqual(out, ['get 1 cook=0 stall=1 speed=3 extra=0', 'set 1', 'swap 1',
+                               'get 1 cook=0 stall=0 speed=3 extra=0', 'get 1 cook=0 stall=0 speed=3 extra=0',
                                'value 1 1 1 -', 'set 1', 'value 1 3 2 later'])
         # a page that breaks a rule after an edit: refused from then on, its values file kept
-        (self.dir / 'mods' / 'ending' / 'mod.json.next').write_text('{"settings": {"version": 9}}', encoding='utf-8')
-        out = self.pages('get:ending', 'swap:ending', 'wait', 'get:ending')
-        self.assertEqual(out[:2], ['get 1 al=2 scene=0 speed=3 extra=0', 'swap 1'])
+        (self.dir / 'mods' / 'travel' / 'mod.json.next').write_text('{"settings": {"version": 9}}', encoding='utf-8')
+        out = self.pages('get:travel', 'swap:travel', 'wait', 'get:travel')
+        self.assertEqual(out[:2], ['get 1 cook=2 stall=0 speed=3 extra=0', 'swap 1'])
         self.assertIn('page version 9 needs a newer build', out[-1])
         self.assertTrue(out[-1].startswith('get -1'))
-        self.assertIn('al=e:later', (self.dir / 'mod-settings' / 'ending.ini').read_text())
+        self.assertIn('cook=e:later', (self.dir / 'mod-settings' / 'travel.ini').read_text())
+
+    def test_the_pages_we_ship(self):
+        """Each folder of tools/data/builtin-mods: this build reads its page, with every field, option and translation in it."""
+        read = 0
+        for f in sorted((ROOT / 'tools/data/builtin-mods').glob('*/mod.json')):
+            page = json.loads(f.read_text(encoding='utf-8')).get('settings')
+            with self.subTest(f.parent.name):
+                texts = [(lang, key, v) for lang, t in (page or {}).get('text', {}).items() for key, v in t.items()]
+                out = self.run_check('page', f, *[f'{lang}:{key}' for lang, key, _ in texts]).splitlines()
+                self.assertEqual(out[0], f'page {int(page is not None)}')
+                if page is None:
+                    continue
+                read += 1
+                fields = page.get('fields', []) + [x for s in page.get('sections', []) for x in s['fields']]
+                got = {line.split()[1]: line.split(' options', 1)[1].split() for line in out if line.startswith('field ')}
+                self.assertEqual(got, {x['id']: [o['id'] for o in x.get('options', [])] for x in fields})
+                self.assertEqual([line for line in out if line.startswith('text ')], [f'text {v}' for *_, v in texts])
+        self.assertGreater(read, 0)
 
     def test_refused_and_missing_pages(self):
         self.mod('broken', self.variant(lambda p: p.update(colour='red')))
-        out = self.pages('get:broken', 'declared:broken', 'value:broken:al', 'get:none', 'declared:none',
+        out = self.pages('get:broken', 'declared:broken', 'value:broken:cook', 'get:none', 'declared:none',
                          'get:..', 'get:Bad')
         self.assertTrue(out[0].startswith('log mods: broken/mod.json: settings page refused: settings: unknown key'))
         self.assertTrue(out[1].startswith('get -1 settings: unknown key "colour"'), out[1])
@@ -312,25 +368,68 @@ class ModPageTest(unittest.TestCase):
         raw('oddpage', b'{"id": "oddpage", "parts": [1, 2,, "settings": {}}')
         raw('big', b'{"id": "big", "x": "' + b'a' * (1024 * 1024) + b'"}')
         out = self.pages('get:plain', 'declared:plain', 'get:bom', 'get:odd', 'declared:odd', 'get:big')
-        self.assertEqual(out, ['get 0', 'declared 0', 'get 1 al=0 scene=1 speed=3 extra=0', 'get 0', 'declared 0',
+        self.assertEqual(out, ['get 0', 'declared 0', 'get 1 cook=0 stall=1 speed=3 extra=0', 'get 0', 'declared 0',
                                'get 0'])
         out = self.pages('get:oddpage')
         self.assertTrue(out[-1].startswith('get -1'), out)
 
-    def test_pages_past_the_limit_are_refused(self):
-        for i in range(65):
-            self.mod(f'm{i:02}', PAGE)
-        out = [x for x in self.pages(*[f'get:m{i:02}' for i in range(65)]) if not x.startswith('log ')]
-        self.assertTrue(all(x.startswith('get 1') for x in out[:64]), out[:64])
-        self.assertEqual(out[64], 'get -1 this build shows the pages of 64 mods at most')
+    def test_many_pages(self):
+        # as many as game-file mods can be on: the last one's stored choice is read, not its default
+        names = [f'm{i:03}' for i in range(256)]
+        for name in names:
+            self.mod(name, PAGE)
+        for n in (65, 256):
+            last = names[n - 1]
+            out = self.pages(*[f'get:{x}' for x in names[:n]], f'value:{last}:speed', f'set:{last}:speed:5',
+                             f'value:{last}:speed', f'value:{names[0]}:speed')
+            self.assertEqual([x for x in out[:n] if not x.startswith('get 1 ')], [])
+            self.assertEqual([x.split()[1:4:2] for x in out[n:n + 1] + out[n + 2:]], [['1', '3'], ['1', '5'], ['1', '3']])
+            # the next start, the last mod asked first and then after all the others
+            self.assertEqual(self.pages(f'value:{last}:speed')[0].split()[3], '5')
+            self.assertEqual(self.pages(*[f'get:{x}' for x in names[:n]], f'value:{last}:speed')[-1].split()[3], '5')
+
+    def test_mods_past_the_limit_are_logged(self):
+        # 1024 mods looked at (no folder, so no page), then one with a page
+        self.mod('late', PAGE)
+        many = ['many:1024']
+        out = self.pages(*many, 'value:late:speed', 'value:late:speed')
+        self.assertEqual([x.split()[:2] for x in out if x.startswith('value')], [['value', '0']] * 2)
+        self.assertEqual(len([x for x in out if 'more than 1024 mods' in x]), 1, out)
+        self.assertEqual(self.pages('many:1023', 'value:late:speed')[-1].split()[1], '1')
+
+    def test_a_removed_setting_that_comes_back(self):
+        # version 2 of the mod has no "speed"; a change made there keeps its value for version 3, which has it again
+        self.mod('travel', PAGE)
+        self.pages('set:travel:speed:5', 'set:travel:cook:1')
+        ini = self.dir / 'mod-settings' / 'travel.ini'
+        self.mod('travel', self.variant(lambda p: p['sections'][1]['fields'].pop(0)))
+        self.assertEqual(self.pages('get:travel', 'set:travel:extra:1', 'set:travel:stall:0'),
+                         ['get 1 cook=1 stall=1 extra=0', 'set 1', 'set 1'])
+        self.assertEqual(ini.read_text(), 'version=1\ncook=e:never\nstall=b:0\nextra=b:1\nspeed=i:5\n')
+        self.mod('travel', PAGE)
+        self.assertEqual(self.pages('get:travel', 'set:travel:extra:0'), ['get 1 cook=1 stall=0 speed=5 extra=1', 'set 1'])
+        self.assertEqual(ini.read_text(), 'version=1\ncook=e:never\nstall=b:0\nspeed=i:5\nextra=b:0\n')
+        self.assertFalse((self.dir / 'mod-settings' / 'travel.ini.bak').exists())
 
     def test_stored_values_checked(self):
-        self.mod('ending', PAGE)
+        self.mod('travel', PAGE)
         (self.dir / 'mod-settings').mkdir()
-        (self.dir / 'mod-settings' / 'ending.ini').write_text('version=1\nspeed=i:99\n')
-        self.assertEqual(self.pages('get:ending'), ['get 1 al=0 scene=1 speed=3 extra=0'])
-        (self.dir / 'mod-settings' / 'ending.ini').write_text('version=1\nal=e:absent\nremoved=b:1\n')
-        self.assertEqual(self.pages('get:ending'), ['get 1 al=1 scene=1 speed=3 extra=0'])
+        ini, copy = self.dir / 'mod-settings' / 'travel.ini', self.dir / 'mod-settings' / 'travel.ini.bak'
+        # one value the page no longer allows, beside good ones and one of another version of the mod
+        old = 'version=1\nspeed=i:99\nstall=b:0\ncook=e:never\nolder=i:4\n'
+        ini.write_text(old, newline='\n')
+        out = self.pages('other', 'get:travel', 'set:travel:extra:1', 'ini:travel')
+        # the log's line is English whatever language the page's note is in
+        self.assertIn('log mods: travel: Stored values that no longer fit: 1', out[0])
+        self.assertEqual(out[1:], ['get 1 cook=1 stall=0 speed=3 extra=0', 'set 1',
+                                   'ini version=1|cook=e:never|stall=b:0|speed=i:3|extra=b:1|older=i:4|'])
+        self.assertEqual(copy.read_text(), old)
+        ini.write_text('version=1\nspeed=i:99\n')
+        self.pages('get:travel', 'set:travel:extra:1')
+        self.assertEqual(copy.read_text(), old)   # and the second loss has a copy of its own
+        self.assertEqual(copy.with_name('travel.ini.bak2').read_text(), 'version=1\nspeed=i:99\n')
+        (self.dir / 'mod-settings' / 'travel.ini').write_text('version=1\ncook=e:never\nremoved=b:1\n')
+        self.assertEqual(self.pages('get:travel'), ['get 1 cook=1 stall=1 speed=3 extra=0'])
 
 
 if __name__ == '__main__':

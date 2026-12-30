@@ -18,7 +18,8 @@
 // mods yet: the switch is a change of the mod state, as a load is). Nothing happens while no enabled mod names a
 // collectible row.
 //
-// Entries: word 0 = id (bits 0-12) | item type (13-18) | count (19-28); words 1 and 2 are kept as the game wrote them.
+// Entries: word 0 = id (bits 0-12) | item type (13-18) | count (19-26) | two marks (27-28), kept
+// with the count here; words 1 and 2 are kept as the game wrote them.
 // A mod row's entry is made again from its count and words 1 and 2: bits 29-31 of word 0 are not kept for it.
 //
 // This runs on the thread that presents frames (runtime/boot.c rt_frame_presented), while the game thread owns the
@@ -47,6 +48,7 @@
 #define ENTRY 12u
 #define MAX_MOD 2048u                               // mod collectibles the array has room for
 #define MAX_ROW 0x1fffu                             // the highest row an entry's id bits hold
+#define MAX_COUNT 0xffu                             // the most an entry's count holds; bits 27 and 28 are marks
 #define ITEM_TYPE 27u
 #define LOAD_WAIT_MS 10000u                         // how long a load may take to put the game's list back
 #define HELD_LOGS 64u                               // log lines of held counts
@@ -149,7 +151,9 @@ static void rebuild(uint64_t gd, uint64_t rec) {
             continue;
         }
         uint32_t add = (w >> 19) & 0x3ff, *h = rows[r].held;
-        h[0] = h[0] + add > 0x3ff ? 0x3ff : h[0] + add;
+        // Two counts of up to 255 each: the sum ends at 255, so it never runs into the marks above it ("junk")
+        const uint32_t sum = (h[0] & MAX_COUNT) + (add & MAX_COUNT);
+        h[0] = (sum > MAX_COUNT ? MAX_COUNT : sum) | ((h[0] | add) & 0x3ff & ~MAX_COUNT);
         if (!h[1] && !h[2]) h[1] = LD32(e + 4), h[2] = LD32(e + 8);
         for (int k = 0; k < 3; k++) {
             char n[128];

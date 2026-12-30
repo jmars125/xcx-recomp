@@ -1,0 +1,34 @@
+{
+  "id": "reef",
+  "name": "Reef",
+  "version": "1.0.0",
+  "settings": {
+    "version": 2,
+    "id": "options",
+    "title": "Reef",
+    "fields": [
+      {
+        "id": "look",
+        "type": "enum",
+        "default": "a",
+        "label": "Look",
+        "options": [
+          {
+            "id": "a",
+            "label": "A"
+          },
+          {
+            "id": "b",
+            "label": "B"
+          }
+        ]
+      }
+    ]
+  },
+  "variants": [
+    {
+      "when": "look=b",
+      "romfs": "variants/b"
+    }
+  ]
+}

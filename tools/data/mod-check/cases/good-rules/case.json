@@ -1,0 +1,6 @@
+{
+  "about": "A rule, right as it is",
+  "game": {"rules": "used"},
+  "notes": [],
+  "setup": {"kind": "romfs"}
+}

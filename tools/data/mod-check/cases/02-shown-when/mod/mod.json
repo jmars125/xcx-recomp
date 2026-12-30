@@ -1,0 +1,25 @@
+{
+  "id": "reef",
+  "name": "Reef",
+  "version": "1.0.0",
+  "settings": {
+    "version": 2,
+    "id": "options",
+    "title": "Reef",
+    "fields": [
+      {
+        "id": "rain",
+        "type": "bool",
+        "default": true,
+        "label": "Rain"
+      },
+      {
+        "id": "heavy",
+        "type": "bool",
+        "default": true,
+        "label": "Heavy",
+        "shown_when": "snow=true"
+      }
+    ]
+  }
+}

@@ -356,9 +356,66 @@ static void at_path(V *v, const char *fmt, ...) {
     va_end(a);
 }
 
+// A field's "aliases" (or "x-aliases", which older builds skip as a free note): at most 8 search words of at most 32
+// bytes, joined by spaces into out. 1 read (or out left empty), 0 refused. strict 0 (an "x-aliases"): a malformed
+// list is ignored rather than refused, since an older page may use the free note for something else.
+#define ALIASES_MAX 8
+#define ALIAS_BYTES 32
+#define ALIASES_TEXT (ALIASES_MAX * (ALIAS_BYTES + 1) + 1)
+static int join_aliases(V *v, int list, char *out, size_t cap, int strict) {
+    const ModPageDoc *d = v->d;
+    out[0] = 0;
+    if (!is_list(d, list) || d->n[list].count > ALIASES_MAX)
+        return strict ? refuse(v, "\"aliases\" is not a list of at most %d words", ALIASES_MAX) : 1;
+    size_t at = 0;
+    for (int i = d->n[list].first; i >= 0; i = d->n[i].next) {
+        const char *s = d->n[i].type == MOD_NODE_STRING ? str_of(d, i) : "";
+        size_t n = d->n[i].type == MOD_NODE_STRING ? (size_t)d->n[i].str_len : 0;
+        if (!text_ok(s, n, ALIAS_BYTES + 1) || at + n + 2 > cap) {
+            out[0] = 0;
+            return strict ? refuse(v, "\"aliases\": each is one line of text, %d bytes at most", ALIAS_BYTES) : 1;
+        }
+        if (at) out[at++] = ' ';
+        memcpy(out + at, s, n);
+        out[at += n] = 0;
+    }
+    return 1;
+}
+// Keeps a field's aliases under the text key "<field>.aliases" ("en"), where the catalog's settings search reads them.
+// A field with an option "aliases" has none: that key is the option's label.
+static int read_aliases(V *v, int node, const ModField *f) {
+    if (mod_field_option(f, "aliases")) return 1;
+    char words[ALIASES_TEXT], key[80];
+    int a = member(v->d, node, "aliases"), strict = a >= 0;
+    if (a < 0) a = member(v->d, node, "x-aliases");
+    if (a < 0) return 1;
+    if (!join_aliases(v, a, words, sizeof words, strict)) return 0;
+    snprintf(key, sizeof key, "%s.aliases", f->id);
+    if (words[0] && !text_add(&v->text, "en", key, words)) return refuse(v, "out of memory");
+    return 1;
+}
+// A field's "needs" (or "x-needs"): a mod id and an optional version range ("other-mod>=2.0", "pose-kit 1.x"), kept
+// under the text key "<field>.needs" for the settings view, which greys the row while the need is unmet (the range is
+// read there, as depends' ranges are). A malformed "x-needs" is ignored, as a malformed "x-aliases".
+static int read_needs(V *v, int node, const char *field) {
+    const ModPageDoc *d = v->d;
+    int i = member(d, node, "needs"), strict = i >= 0;
+    if (i < 0) i = member(d, node, "x-needs");
+    if (i < 0) return 1;
+    int str = d->n[i].type == MOD_NODE_STRING;
+    const char *s = str ? str_of(d, i) : "";
+    size_t n = str ? (size_t)d->n[i].str_len : 0, id = strcspn(s, "<>=^ ");
+    if (!text_ok(s, n, 97) || !id_ok(s, id))
+        return strict ? refuse(v, "\"needs\" is not a mod id with an optional version range (\"other-mod>=2.0\")") : 1;
+    char key[80];
+    snprintf(key, sizeof key, "%s.needs", field);
+    if (!text_add(&v->text, "en", key, s)) return refuse(v, "out of memory");
+    return 1;
+}
+
 static int read_field(V *v, int node, ModView *page, int index, int section) {
     static const char *const keys[] = {"id", "label", "type", "default", "min", "max", "options", "description",
-                                       "applies", "shown_when", NULL};
+                                       "applies", "shown_when", "aliases", "needs", NULL};
     const ModPageDoc *d = v->d;
     ModField *f = &page->fields[index];
     memset(f, 0, sizeof *f);
@@ -422,7 +479,7 @@ static int read_field(V *v, int node, ModView *page, int index, int section) {
     if (!v->v2) return 1;
     char key[80];
     snprintf(key, sizeof key, "%s.desc", f->id);
-    if (!get_desc(v, node, key)) return 0;
+    if (!get_desc(v, node, key) || !read_aliases(v, node, f) || !read_needs(v, node, f->id)) return 0;
     char applies[16];
     int r = get_string(v, node, "applies", applies, sizeof applies, 1, 1);
     if (!r) return 0;
@@ -466,7 +523,7 @@ static int read_text(V *v, int node, const ModView *page) {
         for (size_t i = 0; ok && i < ln; i++)
             ok = (lang[i] >= 'a' && lang[i] <= 'z') || (lang[i] >= 'A' && lang[i] <= 'Z') || lang[i] == '-';
         at_path(v, "text.%.20s", lang);
-        if (!ok) return refuse(v, "not a language code (en, ru, zh-Hans, ...)");
+        if (!ok) return refuse(v, "not a language code (en, fr, zh-Hans, ...)");
         if (!strcmp(lang, "en")) return refuse(v, "English is the page's own text, not a translation");
         for (int o = d->n[node].first; o != l; o = d->n[o].next)
             if (!strcmp(key_of(d, o), lang)) return refuse(v, "given twice");
@@ -477,6 +534,16 @@ static int read_text(V *v, int node, const ModView *page) {
             for (int o = d->n[l].first; o != e; o = d->n[o].next)
                 if (!strcmp(key_of(d, o), key)) return refuse(v, "given twice");
             int desc = strlen(key) > 5 && !strcmp(key + strlen(key) - 5, ".desc");
+            const ModField *of = NULL;   // "<field>.aliases", a list: the field's words translated
+            const size_t kn = strlen(key);
+            for (int f = 0; f < page->field_count && kn > 8 && !strcmp(key + kn - 8, ".aliases"); f++)
+                if (strlen(page->fields[f].id) == kn - 8 && !memcmp(page->fields[f].id, key, kn - 8)) of = &page->fields[f];
+            if (of && !mod_field_option(of, "aliases")) {   // an option "aliases" has its label there
+                char words[ALIASES_TEXT];
+                if (!join_aliases(v, e, words, sizeof words, 1)) return 0;
+                if (words[0] && !text_add(&v->text, lang, key, words)) return refuse(v, "out of memory");
+                continue;
+            }
             char base[140];
             snprintf(base, sizeof base, "%.*s", desc ? (int)strlen(key) - 5 : (int)strlen(key), key);
             int known = !strcmp(key, "title") || !strcmp(key, "desc");
@@ -667,7 +734,7 @@ int mod_page_from_json(const char *json, size_t n, ModView *view, ModPageText **
     if (!j.bad) {
         char why[300];
         r = !found ? 0 : mod_page_read(d, 0, 0, view, text, why, sizeof why) ? 1 : -1;
-        if (r < 0) snprintf(err, cap, "settings: %s", why);
+        if (r < 0) snprintf(err, cap, MOD_PAGE_REFUSED "%s", why);
     } else if (!found && !mentions_settings(json, n)) r = 0;   // no page to refuse
     free(j.buf);
     mod_page_doc_free(d);
@@ -678,20 +745,25 @@ int mod_page_from_json(const char *json, size_t n, ModView *view, ModPageText **
 static atomic_flag text_gate=ATOMIC_FLAG_INIT;
 #define TEXT_PAGES (MOD_UI_MAX + MOD_DATA_PAGES)   // Lua pages and mod.json pages
 static struct {char mod[65];ModPageText *text;} texts[TEXT_PAGES];
+static int text_end,text_last;   // no text at or past text_end; the one found last (a page asks for its texts in a row)
 static void text_take(void) { while (atomic_flag_test_and_set_explicit(&text_gate,memory_order_acquire)) {} }
 static void text_release(void) { atomic_flag_clear_explicit(&text_gate,memory_order_release); }
 void mod_ui_text_set(const char *mod,ModPageText *text) {
     if(!mod){mod_page_text_free(text);return;}
     ModPageText *old=NULL;int slot=-1,free_slot=-1;text_take();
-    for(int i=0;i<TEXT_PAGES;++i){if(!strcmp(texts[i].mod,mod)&&texts[i].mod[0])slot=i;else if(!texts[i].mod[0]&&free_slot<0)free_slot=i;}
-    if(slot<0&&text&&free_slot>=0){slot=free_slot;snprintf(texts[slot].mod,sizeof texts[slot].mod,"%s",mod);}
+    for(int i=0;i<text_end;++i){if(!strcmp(texts[i].mod,mod)&&texts[i].mod[0])slot=i;else if(!texts[i].mod[0]&&free_slot<0)free_slot=i;}
+    if(free_slot<0&&text_end<TEXT_PAGES)free_slot=text_end;
+    if(slot<0&&text&&free_slot>=0){slot=free_slot;snprintf(texts[slot].mod,sizeof texts[slot].mod,"%s",mod);if(slot==text_end)++text_end;}
     if(slot>=0){old=texts[slot].text;texts[slot].text=text;if(!text)texts[slot].mod[0]=0;text=NULL;}
     text_release();mod_page_text_free(old);mod_page_text_free(text);   // no room: the page shows without them
 }
 int mod_ui_text(const char *mod,const char *lang,const char *key,char *out,size_t cap) {
     int ok=0;if(!mod||!out||!cap)return 0;text_take();
-    for(int i=0;i<TEXT_PAGES&&!ok;++i)if(texts[i].mod[0]&&!strcmp(texts[i].mod,mod)){
+    int i=text_last;
+    if(strcmp(texts[i].mod,mod))for(i=0;i<text_end&&strcmp(texts[i].mod,mod);++i){}
+    if(mod[0]&&i<text_end){
         const char *t=mod_page_text(texts[i].text,lang,key);if(t){snprintf(out,cap,"%s",t);ok=1;}
+        text_last=i;
     }
     text_release();return ok;
 }

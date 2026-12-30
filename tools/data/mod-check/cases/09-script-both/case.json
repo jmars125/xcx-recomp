@@ -1,0 +1,6 @@
+{
+  "about": "\"coop\": \"both\" in a mod.json that names a script",
+  "game": {"script": "lost"},
+  "notes": ["error unknown-word script mod.json:6 coop"],
+  "setup": {"kind": "lua"}
+}

@@ -1,13 +1,12 @@
 // Code patch sets (recomp/patches.py, gen.py --patches). The generator lifts both the original and the replacement
 // instructions of every patched site, and rt_patch_on[set] picks one when the site runs, so a set is switched at start
-// without touching code, and also while the game runs (rt_patch_switch: the frame-limit setting of the menu). The sets,
+// without touching code, and also while the game runs (rt_patch_switch). The sets,
 // their environment switches and defaults, and the patch page come from the generated patches.h; without it (C
 // generated without --patches) there are no sets and every site runs the original.
 //
 // The patch page is the first 4 KiB page after main's image, inside the module window memory.c reserved: replacement
 // code reaches it with one adrp, as MacNativeGames' data page after main (games/totk/runtime/game_patches.c). Its
-// layout belongs to the sets that use it (frame_rate.c: +0 the 30 Hz ratio, +4 the frame step in seconds, +8 the
-// step in 60 Hz ticks).
+// layout belongs to the sets that use it (for XCX 2.0.0: frame_rate.c, resolution.c, grass.c, etc.).
 // Probe modes never call rt_patches_init: every set stays off.
 #include "cfg.h"
 #include "platform/platform.h"
@@ -46,8 +45,20 @@ void rt_patches_init(void) {
     list[0] = 0;
     for (int i = 0; i < RT_PATCH_COUNT; i++) {
         const char *e = cfg_get(sets[i].env);
-        // a set with a row in the settings table takes its default from there; the generated default serves the rest
-        rt_patch_on[i] = (uint8_t)(cfg_meta(sets[i].env) ? cfg_bool(sets[i].env) : e && *e ? strcmp(e, "0") != 0 : sets[i].on);
+        // XCX 2.0.0's xcx60 set uses fps_unlock (RESTART), falling back to fps60 when unset.
+        if (!strcmp(sets[i].name, "xcx60")) {
+            const char *fp = cfg_get("XCX_FPS_UNLOCK");
+            if (fp && *fp) rt_patch_on[i] = (uint8_t)cfg_bool("XCX_FPS_UNLOCK");
+            else if (e && *e) {
+                rt_patch_on[i] = (uint8_t)(strcmp(e, "0") != 0);
+                rt_log("patches: using fps60 = %s for xcx60 (prefer fps_unlock)", e);
+            } else {
+                rt_patch_on[i] = (uint8_t)cfg_bool("XCX_FPS_UNLOCK");
+            }
+        } else {
+            // a set with a row in the settings table takes its default from there; the generated default serves the rest
+            rt_patch_on[i] = (uint8_t)(cfg_meta(sets[i].env) ? cfg_bool(sets[i].env) : e && *e ? strcmp(e, "0") != 0 : sets[i].on);
+        }
         n += (size_t)snprintf(list + n, sizeof list - n, "%s%s %s", i ? ", " : "", sets[i].name,
                               rt_patch_on[i] ? "on" : "off");
         if (n >= sizeof list) n = sizeof list - 1;
@@ -66,10 +77,6 @@ int rt_patch_set(const char *name) {
 }
 
 int rt_patch_enabled(int set) { return set >= 0 && set < RT_PATCH_COUNT && rt_patch_on[set]; }
-
-void rt_patch_disable(int set) {
-    if (set >= 0 && set < RT_PATCH_COUNT) rt_patch_on[set] = 0;
-}
 
 void rt_patch_switch(int set, int on) {
     if (set >= 0 && set < RT_PATCH_COUNT) __atomic_store_n(&rt_patch_on[set], (uint8_t)(on != 0), __ATOMIC_RELAXED);

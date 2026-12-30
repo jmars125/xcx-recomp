@@ -1,0 +1,7 @@
+{
+  "about": "A folder name of 64 letters",
+  "folder": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+  "game": {"names": "lost", "rules": "lost"},
+  "notes": ["error key-missing names mod.json:1"],
+  "setup": {"kind": "romfs"}
+}

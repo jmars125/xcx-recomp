@@ -1,6 +1,6 @@
 """Which paths are files of the installed game, for the mod manager's layout check (installer/mod_layout.py).
 
-The game's files are the loose ones of the RomFS index (<dest>/romfs/index.json, tools/extract.py) and the entries of
+The game's files are the loose ones of the RomFS index (<dest>/romfs/index.json, installer/steps.py Extract) and the entries of
 the sts.arh/sts.ard archive inside it. sts.arh holds no names, only the XXH64 of each path with a leading '/'
 (the runtime looks them up the same way), so a path is checked by hashing it, and the game's names never have to be
 listed anywhere. A path is lowercase with '/' between its parts and no leading '/', as runtime/romfs_mods.c keys it.

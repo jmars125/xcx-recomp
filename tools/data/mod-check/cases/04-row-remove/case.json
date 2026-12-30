@@ -1,0 +1,6 @@
+{
+  "about": "A capability only the newest builds have",
+  "game": {"rules": "used"},
+  "notes": [],
+  "setup": {"kind": "romfs"}
+}

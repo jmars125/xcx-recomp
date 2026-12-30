@@ -1,11 +1,13 @@
 // The Lua host's way to the game (mod_game.h): mod events copied into a queue for the mod worker, and a package's
-// actions handed to mod_events.c.
+// answers and actions handed to mod_rules.c and mod_events.c.
 #include "mod_game.h"
+#include "dev_warp.h"
 #include "host.h"
 #include "mod_events.h"
 #include "mod_internal.h"
 #include "mod_rules.h"
 #include "mod_state.h"
+#include "mod_tutorials.h"
 #include "romfs_mods.h"
 #include "platform/platform.h"
 #include "test_hooks.h"
@@ -69,11 +71,52 @@ int mod_game_take(ModGameEvent *out) {
     return got;
 }
 
+uint64_t mod_game_now_ns(void) { return kern_now_ns(); }
+
 void mod_game_set_wake(void (*w)(void)) { atomic_store(&wake, w); }
 
+// Asked by this game too, not only known: the hooks are the 2.0.0 game's. Not taken from the capabilities, which are
+// registered (runtime/boot.c) only after the scripts' init has run.
+int mod_game_question(const char *name) { return mod_question(name) >= 0 && dev_warp_available(); }
+int mod_game_answer(const char *owner, const char *name, uint32_t value) {
+    return mod_game_question(name) ? mod_rules_script_answer(owner, name, value) : -1;
+}
+void mod_game_answers_drop(const char *owner) { mod_rules_script_drop(owner); }
 int mod_game_flag(const char *owner, const char *name, uint32_t value) { return mod_action_flag(owner, name, value); }
 int mod_game_give(const char *owner, uint32_t type, uint32_t id, uint32_t count) { return mod_action_item(owner, type, id, count); }
 int mod_game_toast(const char *owner, const char *text) { return mod_action_toast(owner, text); }
+int mod_game_tutorial(const char *owner) { return mod_tutorials_ask(owner); }
+
+int mod_game_there(const char *owner) {
+    char why[ROMFS_MOD_WHY];
+    if (!romfs_mods_settled()) return 0;
+    const uint32_t gen = romfs_mods_generation();   // the answers below may be of the mod before a switch or an update until all three have read it
+    const int unmet = romfs_mods_unmet(owner, why, sizeof why);
+    if (unmet == ROMFS_MOD_BUILDING || unmet == ROMFS_MOD_ROOM) return -1;
+    return mod_state_read(gen) && mod_rules_read(gen) && (unmet || mod_state_owner_on(owner));
+}
+
+int mod_game_features_known(void) { return mod_capabilities_ready(); }
+
+int mod_game_loaded(ModGameEvent *e) {
+    uint32_t a[MOD_EV_ARGS] = {0};
+    if (!mod_events_loaded(a)) return 0;
+    const ModEvent now = {.kind = MOD_EV_SAVE_LOADED, .a = {a[0]}};
+    fill(&now, e);
+    e->fired_ns = kern_now_ns();
+    int coming = 0;
+    plat_mutex_lock(&qlock);
+    for (unsigned i = head; i != tail; i++) coming |= queue[i % (QUEUE + 1)].kind == MOD_EV_SAVE_LOADED;
+    e->seq = seqs[MOD_EV_SAVE_LOADED];
+    plat_mutex_unlock(&qlock);
+    return !coming;
+}
+
+int mod_game_feats_declare(const char *owner, const ModFeatSet *set, char *err, size_t cap) {
+    return mod_feats_declare(owner, MOD_FEATS_SCRIPT, set, err, cap);
+}
+void mod_game_feats_drop(const char *owner) { mod_feats_drop(owner, MOD_FEATS_SCRIPT); }
+int mod_game_feat(const char *owner, const char *id, int raise, uint32_t value) { return mod_feats_report(owner, id, raise, value); }
 
 int mod_game_flag_get(const char *owner, const char *name, uint32_t *value) { return mod_state_flag_value(owner, name, value); }
 int mod_game_value_get(const char *owner, const char *name, uint32_t *value) {
@@ -84,26 +127,30 @@ int mod_game_value_get(const char *owner, const char *name, uint32_t *value) {
 int mod_game_saved_version(const char *owner, char *out, int cap) { return mod_state_saved_version(owner, out, cap); }
 
 _Static_assert(MOD_GAME_OWNERS >= MOD_LIMIT, "a let-in answer for every Lua package");
+_Static_assert(MOD_RULES_SCRIPT_ANSWERS >= MOD_LIMIT * MOD_QUESTIONS, "room for every Lua package's answers");
 
-uint32_t mod_game_let_in_generation(void) { return romfs_mods_generation() + 1; }
+uint32_t mod_game_let_in_generation(void) { return mod_rules_mods_generation() + 1; }
 
 int mod_game_let_in(const char *owner) {
-    // A Lua package runs until the game restarts, while its data half follows the Mods tab: a mod that was on as a data
-    // mod when its script first asked (data) and has been switched off since is left out, so it is never half on.
-    static struct { char id[65]; uint32_t gen; int ok, data; } seen[MOD_GAME_OWNERS];   // the mod worker's alone
-    const uint32_t gen = romfs_mods_generation();
+    // The script of a mod that waits for the next start runs on while its data half follows the Mods tab: a mod switched off
+    // since it was on is left out, so it is never half on.
+    static struct { char id[65]; uint32_t gen; int ok; } seen[MOD_GAME_OWNERS];   // the mod worker's alone
+    const uint32_t gen = mod_rules_mods_generation();
     int i = 0;
     while (i < MOD_GAME_OWNERS && seen[i].id[0] && strcmp(seen[i].id, owner)) i++;
     if (i < MOD_GAME_OWNERS && seen[i].id[0] && seen[i].gen == gen) return seen[i].ok;
-    const int on = mod_state_owner_on(owner), first = i >= MOD_GAME_OWNERS || !seen[i].id[0];
-    const int data = first ? on : seen[i].data;
+    const int first = i >= MOD_GAME_OWNERS || !seen[i].id[0];
     char why[ROMFS_MOD_WHY];
     int ok = romfs_mods_unmet(owner, why, sizeof why) == 0;
-    if (ok && data && !on) ok = 0, snprintf(why, sizeof why, "it was switched off in the Mods tab (its script stops at the next start)");
+    if (ok && mod_rules_mod_off(owner))
+        ok = 0, snprintf(why, sizeof why, "it was switched off in the Mods tab");
+    // Before the first look at the mods (a script's init) the capabilities a mod requires aren't registered yet: no
+    // now, asked again after it, and nothing to tell.
+    if (!gen) return ok;
     if (i < MOD_GAME_OWNERS) {
         if ((first || seen[i].ok != ok) && !ok)
             rt_log("mod game: %s is left out as a data mod, so its script hears no game event and changes nothing: %s", owner, why);
-        snprintf(seen[i].id, sizeof seen[i].id, "%s", owner), seen[i].gen = gen, seen[i].ok = ok, seen[i].data = data;
+        snprintf(seen[i].id, sizeof seen[i].id, "%s", owner), seen[i].gen = gen, seen[i].ok = ok;
     }
     return ok;
 }

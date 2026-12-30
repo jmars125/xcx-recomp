@@ -1,0 +1,15 @@
+{
+  "about": "A comma missing before requires: the game can't tell what the mod needs and leaves it out whole, though the script runs",
+  "game": {
+    "whole": "lost",
+    "names": "lost",
+    "card": "lost",
+    "script": "used"
+  },
+  "notes": [
+    "error json-comma mod mod.json:4"
+  ],
+  "setup": {
+    "kind": "lua"
+  }
+}

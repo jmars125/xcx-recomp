@@ -1,0 +1,6 @@
+{
+  "about": "A comma too many in a mod.json that names a script",
+  "game": {"names": "lost", "script": "used", "card": "lost"},
+  "notes": ["error json-last-comma all-but-script mod.json:5"],
+  "setup": {"kind": "lua"}
+}

@@ -1,6 +1,6 @@
 """Per-file hashes of a verified RomFS: the table the setup checks a folder of loose RomFS files against.
 
-Reads <romfs>/romfs.bin and its index.json (a verified extraction, tools/extract.py) and writes
+Reads <romfs>/romfs.bin and its index.json (a verified extraction, tools/import_game.py) and writes
 tools/data/romfs-files-xcx-<version>.json: for each file the SHA-256 of its path (so no file name of the game is
 stored), its size and the SHA-256 of its bytes. installer/steps.py (Extract, loose RomFS folders) packs a player's
 loose files into a new romfs.bin only when every file of this table is there with this size and hash.

@@ -1,0 +1,6 @@
+{
+  "about": "coop=both in mod.ini",
+  "game": {"names": "none", "script": "lost", "card": "none"},
+  "notes": ["error unknown-word script mod.ini:6 coop"],
+  "setup": {"kind": "lua"}
+}

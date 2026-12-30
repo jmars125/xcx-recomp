@@ -149,6 +149,41 @@ class RowKeys(unittest.TestCase):
         f = {'a': {'FLD_WeatherRefer': patch({'$key': 'weather', 'n': 30}, {'$key': 'more', 'n': 31})}}
         self.assertEqual(self.run_it('ends', '%08X' % WEATHER, f, None, ()), ['end %08X 8' % WEATHER])
 
+    # ---- copies of a row ("$like")
+
+    def test_a_row_like_one_of_the_tables(self):
+        ids = {'a': [row('cond', COND, 6)]}
+        t, notes = self.merge({'a': {'FLD_NameCondition': patch({'$name': 'cond', '$like': 4}),
+                                     'FLD_WeatherRefer': patch({'$like': 3, '$key': 'w', 'n': 40}),
+                                     'Litemlist1501': patch({'name': 'my_point', '$like': 3}),
+                                     'NoKeys': patch({'$like': 2})}}, ids)
+        self.assertEqual(self.added(t, COND), [(mm3(b'a/cond'), 3)])   # its key is its own
+        self.assertEqual(self.added(t, WEATHER), [(mm3(b'a/w'), 40)])   # a cell of its own wins, in any order
+        self.assertEqual(self.added(t, POINTS), [(mm3(b'my_point'), b'my_point', 2)])
+        self.assertEqual(self.added(t, mm3(b'NoKeys')), [(2,)])
+        self.assertEqual(notes, [])
+
+    def test_like_copies_the_strings_of_the_row(self):
+        t, notes = self.merge({'a': {'8BE24393': patch({'ID': 'new', 'name': 'new', '$like': 4})}})
+        self.assertEqual(self.added(t, EVENTS), [(mm3(b'new'), b'new', 3)])
+        words = [Table(mm3(b'Words'), [(H['n'], 2), (H['name'], 7)], [(1, b'one'), (2, b'two words')])]
+        t, notes = self.merge({'a': {'Words': patch({'$like': 2, 'n': 5}, {'$like': 1})}}, tables=words)
+        self.assertEqual(t[mm3(b'Words')].rows[2:], [(5, b'two words'), (1, b'one')])
+
+    def test_like_in_a_text_is_the_rows_own_text(self):
+        words = [Table(mm3(b'Words'), [(H['n'], 2), (H['name'], 7)], [(1, b'one'), (2, b'two words')])]
+        t, notes = self.merge({'a': {'Words': patch({'$like': 2, 'name': '{like}: Again'}, {'$like': 1, 'name': '<{like}|{like}>'},
+                                                    {'$like': 1, 'name': '{lik'}, {'n': 7, 'name': '{like}'})}}, tables=words)
+        self.assertEqual(t[mm3(b'Words')].rows[2:], [(2, b'two words: Again'), (1, b'<one|one>'), (1, b'{lik'), (7, b'{like}')])
+        self.assertEqual(notes, [])
+
+    def test_like_is_for_new_rows_and_rows_the_table_has(self):
+        for r, why in (({'$key': 'x', '$like': 99}, "$like is not one of the table's rows"),
+                       ({'$key': 'x', '$like': 0}, "$like is not one of the table's rows"),
+                       ({'$key': 'x', '$like': 'w1'}, "$like is not one of the table's rows"),
+                       ({'$id': 1, '$like': 2}, 'this one changes a row the table has')):
+            self.refused('FLD_WeatherRefer', patch(r), 'row 0: ' + ('a row with $like is a new row, and ' if 'this one' in why else '') + why)
+
     # ---- tables found by a label
 
     NO_LABEL = 'row 0: no name; an added row of this table is found by it'

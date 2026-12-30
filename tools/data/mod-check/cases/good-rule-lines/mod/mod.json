@@ -1,0 +1,52 @@
+{
+  "id": "reef",
+  "name": "Reef",
+  "version": "1.0.0",
+  "flags": [
+    {
+      "name": "found",
+      "type": 1
+    }
+  ],
+  "logic": {
+    "values": {
+      "n": {}
+    },
+    "rules": [
+      {
+        "on": [
+          "save.loaded",
+          "fast.traveled"
+        ],
+        "do": [
+          "  set n 0x10",
+          "sub n 1"
+        ]
+      },
+      {
+        "on": "enemy.defeated",
+        "if": [
+          "n",
+          "not n==3",
+          "chance 50",
+          "event.family != 600",
+          "flag:found < n"
+        ],
+        "do": [
+          "add n event.kind",
+          "flag found 1",
+          "give 1 n 99"
+        ],
+        "else": [
+          "toast hello",
+          "toast hello n"
+        ]
+      }
+    ],
+    "texts": {
+      "hello": {
+        "en": "Hello {n}"
+      }
+    }
+  }
+}

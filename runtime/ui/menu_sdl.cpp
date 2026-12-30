@@ -12,12 +12,18 @@
 extern "C" {
 #include "deck_keys.h"
 #include "input.h"
+#include "input_map.h"
 #include "input_sdl.h"
 #include "ui/menu.h"
 }
 
-static ImGuiKey key_of(SDL_Scancode sc) {
-    switch (sc) {
+// Every letter by what the key says on the player's layout, as in ui/menu_win.cpp; by its place on a layout without Latin
+// letters.
+static ImGuiKey key_of(const SDL_KeyboardEvent &e) {
+    if (e.key >= 'a' && e.key <= 'z') return (ImGuiKey)(ImGuiKey_A + (e.key - 'a'));
+    if (e.key > 0x7f && e.scancode >= SDL_SCANCODE_A && e.scancode <= SDL_SCANCODE_Z)
+        return (ImGuiKey)(ImGuiKey_A + (e.scancode - SDL_SCANCODE_A));
+    switch (e.scancode) {
     case SDL_SCANCODE_UP: return ImGuiKey_UpArrow;
     case SDL_SCANCODE_DOWN: return ImGuiKey_DownArrow;
     case SDL_SCANCODE_LEFT: return ImGuiKey_LeftArrow;
@@ -34,9 +40,6 @@ static ImGuiKey key_of(SDL_Scancode sc) {
     case SDL_SCANCODE_PAGEDOWN: return ImGuiKey_PageDown;
     case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: return ImGuiKey_LeftShift;
     case SDL_SCANCODE_LCTRL: case SDL_SCANCODE_RCTRL: return ImGuiKey_LeftCtrl;
-    case SDL_SCANCODE_V: return ImGuiKey_V;   // Ctrl+V pastes in the text entry
-    case SDL_SCANCODE_Q: return ImGuiKey_Q;   // previous tab
-    case SDL_SCANCODE_E: return ImGuiKey_E;   // next tab
     default: return ImGuiKey_None;
     }
 }
@@ -47,7 +50,11 @@ static ImGuiKey key_of(SDL_Scancode sc) {
 static void send_key(const SDL_Event *e) {
     menu_event_key(ImGuiMod_Ctrl, (e->key.mod & SDL_KMOD_CTRL) != 0);
     menu_event_key(ImGuiMod_Shift, (e->key.mod & SDL_KMOD_SHIFT) != 0);
-    if (ImGuiKey k = key_of(e->key.scancode)) menu_event_key(k, e->type == SDL_EVENT_KEY_DOWN);
+    if (e->type == SDL_EVENT_KEY_DOWN && e->key.repeat) return;   // as menu_window_msg: held since before the menu opened
+    if (ImGuiKey k = key_of(e->key)) menu_event_key(k, e->type == SDL_EVENT_KEY_DOWN);
+    // "/" by its character: it is on another key, or with Shift, on most layouts
+    if (e->type == SDL_EVENT_KEY_DOWN && SDL_GetKeyFromScancode(e->key.scancode, e->key.mod, false) == '/')
+        menu_event_key(ImGuiKey_Slash, 1), menu_event_key(ImGuiKey_Slash, 0);
 }
 
 extern "C" void menu_sdl_event(const SDL_Event *e) {
@@ -70,18 +77,37 @@ extern "C" void menu_sdl_event(const SDL_Event *e) {
                                (e->key.scancode == SDL_SCANCODE_ESCAPE && !menu_is_open()))) {
             // A Deck's B arrives as Esc under Steam's Desktop Layout: the menu still opens, with a tip once (#571)
             if (e->key.scancode == SDL_SCANCODE_ESCAPE && deck_keys_tip_take()) menu_deck_keys_tip();
-            menu_toggle();
+            if (e->key.scancode == SDL_SCANCODE_ESCAPE) menu_escape();   // Esc closes the Feats screen when it is up
+            else menu_toggle();
             return;
         }
+        // the Screenshot binding; Ctrl+F12 is the frame dump's (vk_dump.c)
+        if (!e->key.repeat && !menu_keys_off() && !(e->key.scancode == SDL_SCANCODE_F12 && (e->key.mod & SDL_KMOD_CTRL)) &&
+            input_shot_key(input_key_of_scancode(e->key.scancode)))
+            menu_hotkey(MENU_KEY_SHOT);
         if (!menu_keys_off() &&
-            (e->key.scancode == SDL_SCANCODE_F10 || (e->key.scancode == SDL_SCANCODE_F2 && input_overlay_f2()))) {
+            (e->key.scancode == SDL_SCANCODE_F10 || (e->key.scancode == SDL_SCANCODE_F2 && input_key_free(KEY_F2)))) {
             if (!e->key.repeat) menu_perf_cycle();
             return;
+        }
+        // F3, F5, F6 while no button is bound to them; not with Alt
+        if (!menu_keys_off() && !(e->key.mod & SDL_KMOD_ALT)) {
+            const SDL_Scancode k = e->key.scancode;
+            int hot = k == SDL_SCANCODE_F3 && input_key_free(KEY_F3) ? MENU_KEY_CHEATS
+                    : k == SDL_SCANCODE_F5 && input_key_free(KEY_F5) ? MENU_KEY_WINDOW
+                    : k == SDL_SCANCODE_F6 && input_key_free(KEY_F6) ? MENU_KEY_PRESENT : 0;
+            if (hot) {
+                if (!e->key.repeat) menu_hotkey(hot);
+                return;
+            }
         }
         [[fallthrough]];
     case SDL_EVENT_KEY_UP:
         if (!menu_is_open()) return;
         send_key(e);
+        return;
+    case SDL_EVENT_TEXT_INPUT:   // typing into the menu's own text fields (menu.cpp turns text input on for them)
+        if (menu_is_open()) menu_event_text(e->text.text);
         return;
     case SDL_EVENT_MOUSE_MOTION:
         if (ui) menu_event_mouse_pos(e->motion.x * d, e->motion.y * d);

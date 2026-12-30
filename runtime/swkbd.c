@@ -36,10 +36,8 @@
 #include "platform/platform.h"
 
 // KeyboardConfig then the work buffer {pointer, size}: offsets read from the SDK setters (MNG) and checked against
-// the SDK by --probe-services. SDK 20.5 (1.4.3) put a text-check callback at +0x4c8 and grew KeyboardConfig from
-// 0x4d0 to 0x518 bytes (SetInitialText, SetUserWordList read the work buffer there); the fields below +0x3d8 stay.
-// XCX uses the larger layout too; its build marker is 0, independent of the inherited TotK version numbers.
-#define ARG_WORK ((rt_game_version == 0 || RT_V143) ? 0x518 : 0x4d0)
+// the XCX 2.0.0 SDK by --probe-services (SetInitialText, SetUserWordList read the work buffer at +0x518).
+#define ARG_WORK 0x518
 #define ARG_WORK_SIZE (ARG_WORK + 8)
 enum {
     KB_TYPE = 0x00, KB_OK_TEXT = 0x04, KB_DISABLED = 0x1c, KB_HEADER = 0x24, KB_SUB = 0xa6, KB_GUIDE = 0x1a8,
@@ -108,6 +106,7 @@ size_t swkbd_utf8_to_utf16(const char *s, uint16_t *out, size_t cap) {
 // bits as the applet's: 1 space, 2 '@', 3 '%', 4 '/', 5 '\', 6 digits.
 int swkbd_allowed(uint16_t c, uint32_t disabled, int digits_only) {
     int digit = c >= '0' && c <= '9';
+    if (digits_only == SWKBD_ADDRESS) return digit || c == '.' || c == ':' || c == ',' || c == ' ';
     if (digits_only && !digit) return 0;
     if (c < 0x20 || c == 0x7f) return 0;
     if ((disabled & 1u << 1 && c == ' ') || (disabled & 1u << 2 && c == '@') || (disabled & 1u << 3 && c == '%')) return 0;

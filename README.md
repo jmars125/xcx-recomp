@@ -2,7 +2,7 @@
 
 <a href="https://recomplauncher.com/game/xcx-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-**XCX Recomp** is a static recompilation of *Xenoblade Chronicles X: Definitive Edition* (Nintendo Switch, 2025) into a native Windows x86-64 application ([docs/architecture.md](docs/architecture.md)). It is a fork of [TotK Recomp](https://github.com/valentderah/totk-pc-recomp) by Valiantsin Dzerakh.
+**XCX Recomp** is a static recompilation of *Xenoblade Chronicles X: Definitive Edition* (Nintendo Switch, 2025) into a native x86-64 application for Windows and Linux ([docs/architecture.md](docs/architecture.md)). It is a fork of [TotK Recomp](https://github.com/valentderah/totk-pc-recomp) by Valiantsin Dzerakh.
 
 > [!IMPORTANT]
 > **No game files are included.** You need your own legally obtained copy of *Xenoblade Chronicles X: Definitive Edition*, dumped from your own console: the base game and the 2.0.0 update (the add-on content is optional). Instructions for obtaining those files will not be provided.
@@ -11,7 +11,7 @@
 
 ## Status
 
-Early development. New Game, cutscenes and gameplay run on Windows with sound, text and the menu, at 60 fps by
+Early development. New Game, cutscenes and gameplay run on Windows and Linux, the Steam Deck included, with sound, text and the menu, at 60 fps by
 default (30 to 360 in the settings; above 60 is experimental).
 
 Report problems as issues, following [CONTRIBUTING.md](CONTRIBUTING.md). Ideas and feature requests go to
@@ -21,8 +21,13 @@ Report problems as issues, following [CONTRIBUTING.md](CONTRIBUTING.md). Ideas a
 
 - Native code, not emulation
 - Update 2.0.0 and the Exploration Support Package add-on content
-- XCX-Setup: builds the game from your own NSP files and `prod.keys`
-- In-game settings menu (F1) and performance overlay (F10)
+- XCX-Setup for Windows and Linux: builds the game from a folder with your extracted 2.0.0 game (`exefs` and `romfs`), or a `.nup` file of it
+- Settings menu (F1) and performance overlay (F10)
+- Mods from inside the game: the [Mod Catalog](docs/mod-catalog.md) installs them, updates them and turns them on and off, and nine come with the game
+- [Simulated online](docs/sim-online/README.md): squads, squad tasks and the Player List with no server
+- [Co-op with friends](docs/coop-with-friends.md) on other computers, or in [split screen](docs/split-screen.md) on one Windows PC (alpha)
+- [Ultrawide](docs/ultrawide.md) and other screen shapes
+- [Updates from inside the game](docs/in-game-updates.md)
 - HDR10 output with peak, game and HUD brightness settings
 - Keyboard, mouse and gamepad
 - Surround sound on 5.1 speaker systems
@@ -39,27 +44,50 @@ Missing entries use English. Chinese, Japanese and Korean need a system font. On
 Additional menu translations are machine-assisted. Corrections are welcome, especially from native speakers.
 Please include the language, the setting and the wording you suggest.
 
-## Experimental source mods
+## Making mods
 
-This feature branch supports explicitly enabled Lua source packages, settings/actions in F1/Esc → Mods, optional trusted native providers and one checked Online-menu shortcut to the existing Mods page. Start with the [mod-author guide](docs/mods/README.md). Linux candidate tests are recorded in the [reviewer guide](docs/review/lua-mod-support.md); native Windows acceptance for these additions is pending. This is separate from emulator asset mods and does not expose gameplay APIs or game-native content windows.
-
-## Planned
-
-- Linux and the Steam Deck
-- Mods made for emulators: unpack a mod into a `mods` folder
-- Custom aspect ratios, including ultrawide
-- VRR
+A mod can change the game's files, run a script in Lua, or both, on Windows and Linux. A Lua mod needs no compiler: it can add settings and buttons to its page in the Mod Catalog, react to what happens in the game and give the player items. Start with the [mod-author guide](docs/mods/README.md).
 
 ## Installing
 
-Requirements: Windows 10 or later, an x86-64 CPU with AVX2, a GPU with Vulkan 1.3 and `VK_EXT_external_memory_host`, about 36 GiB free during setup (20 GiB after). On a CPU without AVX2 but with SSE4.2 and POPCNT (most since Intel Nehalem, 2008, and AMD Bulldozer, 2011), Setup builds a slower version of the game by itself.
+You need:
+
+- **The game with its 2.0.0 update:** a folder with the extracted game (`exefs` and `romfs`), or a `.nup` file
+- **Windows:** Windows 10 or later
+- **Linux:** kernel 6.7 or later and glibc 2.34 or later (Ubuntu 22.04, Debian 12, Fedora 35, SteamOS 3 or newer have that glibc; check the kernel with `uname -r`)
+- **Both:** an x86-64 CPU with AVX2, a GPU with Vulkan 1.3 and `VK_EXT_external_memory_host`, and about 21 GiB free during setup (18 GiB after)
+
+On a CPU without AVX2 but with SSE4.2 and POPCNT (most since Intel Nehalem, 2008, and AMD Bulldozer, 2011), Setup builds a slower version of the game by itself. [Tested systems](docs/tested-systems.md) lists the frame rates players get.
+
+### Windows
 
 1. Download `XCX-Setup-<version>-windows.zip` from [Releases](../../releases/latest) and unpack it.
 2. Start `XCX-Setup.exe`. If SmartScreen warns about an unsigned app, choose *More info*, then *Run anyway*.
-3. Pick your game files, the language and an install folder, and press *Start*. The setup builds the game once.
+3. Pick your game folder or `.nup`, the language and an install folder, and press *Start*. The setup builds the game once.
 4. Press *Play*, or start `xcx.exe` from the install folder. Started again, `XCX-Setup.exe` opens on *Play* while the build is current.
 
-To update, run a newer `XCX-Setup.exe` on the same folder; saves and settings are kept. Settings are in the in-game menu and in `xcx.ini` ([xcx.ini.example](xcx.ini.example) lists every key), or for one run on the command line (`xcx.exe --fullscreen --set fps_limit=40`, [docs/command-line.md](docs/command-line.md)). Controls: [docs/controls.md](docs/controls.md). Started from [RecompLauncher](https://recomplauncher.com), the game reports Recomp Achievements ([docs/achievements.md](docs/achievements.md)).
+### Linux and Steam Deck
+
+1. Download `XCX-Setup-<version>-linux.AppImage` from [Releases](../../releases/latest). On a Steam Deck, do this in Desktop Mode.
+2. Make it executable (its *Properties > Permissions*, or `chmod +x`) and start it.
+3. Pick your game folder or `.nup`, the language and an install folder, and press *Start*. The setup builds the game once.
+4. Press *Play*, or start `xcx` from the install folder. *Create desktop shortcut* and *Add to applications menu* on the *Play* tab make a launcher for it.
+
+If AppImages don't run on your system, unpack `XCX-Setup-<version>-linux.tar.gz` and start `xcx-setup` in it. Use the Linux version on Linux, not the Windows one through Proton. Steam Deck settings: [docs/steam-deck.md](docs/steam-deck.md).
+
+### Updating
+
+From 0.3.0 on, the game says when a newer release is out and can install it for you: F1, then the version at the top right ([In-game updates](docs/in-game-updates.md)). Started from RecompLauncher, the launcher installs it.
+
+From an older version, or whenever you prefer: download the newer Setup for your system, start it, pick the same install folder and press *Start*. On Linux, make the new AppImage executable first. Saves and settings are kept, and steps that did not change are skipped. Setup does not ask for the game again, whatever files the folder was first installed from.
+
+### Installing mods
+
+Press F1, open **Mods** and choose **Open the Mod Catalog**. [Installing a mod](docs/installing-a-mod.md) goes through it one step at a time, for Windows, Linux and Steam Deck. If you used mods or Target Lines in 0.2, read [Coming from 0.2](docs/mod-catalog.md#coming-from-02).
+
+### Settings and more
+
+Settings are in the F1 menu and in `xcx.ini` ([xcx.ini.example](xcx.ini.example) lists every key), or for one run on the command line (`xcx.exe --fullscreen --set fps_limit=40`, on Linux `./xcx` with the same options, [docs/command-line.md](docs/command-line.md)). Controls: [docs/controls.md](docs/controls.md). Started from [RecompLauncher](https://recomplauncher.com), the game reports Recomp Achievements ([docs/achievements.md](docs/achievements.md)).
 
 On RecompLauncher, a new release shows on the game's GitHub page right away, and the launcher offers it as an update once its store has checked it. *Install Anyway* gets it sooner, but pauses the launcher's automatic updates for the game until you're back on the newest version.
 
@@ -80,13 +108,13 @@ Loading can take longer and some scenes may stutter. Total memory still depends 
 
 **Collaborators**
 
-- [jmars125](https://github.com/jmars125): Started XCX Recomp and leads it: the recompiler and the Vulkan renderer, DLSS and the upscalers, HDR, ultrawide, XCX Setup (installs from NSP, NSZ or a game folder, updates, Play), the mod manager and the mods library, loose game-file mods, code cheats, crash and bug reports, and most of the original settings
-- [TechnoOerba](https://github.com/TechnoOerba): Mods that work together: Nexus Mods installs, mods merged at run time (data tables, map pieces, file patches), and mods that add regions, enemies and collectibles of their own, with the region mod guide. Simulated online and the Online modes. Draw distance (grass, objects, crowds), ambient occlusion, bloom, depth of field, rain droplets, day and night, shader preparation, stick dead zones, battle results, battle spoils and battle music, and frame-rate fixes above 30 fps. Test hooks that let scripts drive the game: menus, warps, weather, time of day, game state and performance
-- [WarpedEdge](https://github.com/WarpedEdge): Co-op from its first working version, the co-op add-on, and Lua mod support with hooks into the game's own Online and squad screens. The name entry and controller keyboard, button icons and their styles, Data > Load in the F1 menu, hair sparkle fixes, and the character creator's hairstyles and facial hair, with the modify tool hair/facial for more user customization
+- [jmars125](https://github.com/jmars125): Started XCX Recomp and leads it: the recompiler and the Vulkan renderer, DLSS and the upscalers, HDR, ultrawide, XCX Setup (install, updates, Play), the mod manager and the mods library, loose game-file mods, code cheats, crash and bug reports, and most of the original settings
+- [TechnoOerba](https://github.com/TechnoOerba): Mods that work together: Nexus Mods installs, mods merged at run time (data tables, map pieces, file patches), and mods that add regions, enemies and collectibles of their own, with the region mod guide. Simulated online, the Online modes and how co-op plugs into them, split-screen co-op on one PC (after m90403's split-screen launcher), and co-op stability fixes. Draw distance (grass, objects, crowds), ambient occlusion, bloom, depth of field, rain droplets, day and night, shader preparation, water reflections, stick dead zones, battle results, battle spoils and battle music, and frame-rate fixes above 30 fps. Test hooks that let scripts drive the game: menus, warps, weather, time of day, game state and performance
+- [WarpedEdge](https://github.com/WarpedEdge): An early co-op before the current engine, the game's own Online and squad screens opened up for co-op, room size, and rooms that carry on when their creator leaves. Lua mod support with hooks into those screens. The name entry and controller keyboard, button icons and their styles, Data > Load in the F1 menu, hair sparkle fixes, and the character creator's hairstyles and facial hair, with the modify tool hair/facial for more user customization
 
 **Contributors**
 
-- [Fainted93 (m90403 on GitHub)](https://github.com/m90403): Development of the seamless open-world co-op engine, including player synchronization, shared combat, Skell synchronization and multiplayer progression
+- [Fainted93 (m90403 on GitHub)](https://github.com/m90403): Development of the seamless open-world co-op engine, including player synchronization, shared combat, Skell synchronization and multiplayer progression, the shared world, enemies and companions, and encrypted rooms between computers, opened with an invite
 - [wdiasjunior](https://github.com/wdiasjunior): The Linux port: the runtime built and run natively on Linux, the Linux setup as an AppImage, the Steam Deck profile, picture fit on screens of other shapes, and cleaner shadows on AMD and Intel GPUs
 - [valentderah](https://github.com/valentderah): TotK Recomp, which XCX Recomp is forked from. Here: stability on AMD GPUs, reports when the GPU is lost, 3D compressed textures and Linux fixes
 - [JulienLEUILLIER](https://github.com/JulienLEUILLIER): AMD FSR 4, the shared upscaler layer it plugs into beside DLSS, the HDR shadow curve, and a fix for RDNA 4 GPUs
@@ -99,8 +127,8 @@ Loading can take longer and some scenes may stutter. Total memory still depends 
 - [tuwary](https://github.com/tuwary): An alpha-to-coverage fix for older AMD GPUs
 - [h-a-forster](https://github.com/h-a-forster): A large CPU saving on Linux: each thread asks for its id once, not on every lock
 - [simonwjackson](https://github.com/simonwjackson): Linux builds from folders with special characters in their path
-- [ShannoonRuaaa](https://github.com/ShannoonRuaaa): Low memory mode, the frame queue, Vulkan memory diagnostics and screen-space ray ambient occlusion
-- [HK47196](https://github.com/HK47196): Wayland HDR10 surface format fix
+- [ShannoonRuaaa](https://github.com/ShannoonRuaaa): Low memory mode, the frame queue, Vulkan memory diagnostics, screen-space ray ambient occlusion, movie shape keeping, background gamepad input, play time and color adjustment
+- [HK47196](https://github.com/HK47196): Wayland HDR10 surface format fix, render targets above 1080p, and the squad and co-op room design
 - [ulvvi](https://github.com/ulvvi): Overdrive music: the idea, and where the game starts the Overdrive theme
 
 Each setting in the F1 menu names who added it under its description; the Credits tab lists the people above, the authors whose mods the mod library lists, the projects below and the community cheat list's authors.
@@ -118,7 +146,6 @@ XCX Recomp builds on the projects below. What was taken from each, with its lice
 - [SavageWindRecomp](https://github.com/Revivedx/SavageWindRecomp)
 - [Ryujinx](https://github.com/Ryujinx/Ryujinx)
 - [deko3d](https://github.com/devkitPro/deko3d)
-- [hactool](https://github.com/SciresM/hactool)
 - [SDL 3](https://libsdl.org), [Dear ImGui](https://github.com/ocornut/imgui), [AMD FSR 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR), [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator), [libopus](https://opus-codec.org), [libvpx](https://chromium.googlesource.com/webm/libvpx), [Zstandard](https://github.com/facebook/zstd)
 - [Audune Prompts](https://audune.itch.io/audune-prompts) by Audune, the Xbox and PlayStation button artwork of the button icon styles. The adapted icons are credited under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See the [asset notice](assets/appendage-glyph/audune/NOTICE.txt) for attribution and changes
 - [Kenney Input Prompts](https://kenney.nl/assets/input-prompts) by Kenney, the keyboard, mouse and Steam Controller button artwork of the button icon styles (CC0)

@@ -1,6 +1,6 @@
 # Provider commands and Mods actions
 
-Your Lua package can add transient action buttons to F1/Esc → Mods, send typed asynchronous commands to its explicitly activated native provider, and show copied status and results. Ordinary source-only Lua mods can use actions and status without native binaries. This experimental bridge has been tested with inert C/C++ services; it does not add networking or gameplay access.
+Your Lua package can add transient action buttons to the **Settings** tab of its page in the Mod Catalog (F1 > **Mods**), send typed asynchronous commands to its explicitly activated native provider, and show copied status and results. Ordinary source-only Lua mods can use actions and status without native binaries. This experimental bridge has been tested with inert C/C++ services; it does not add networking or gameplay access.
 
 ## Register actions
 
@@ -44,7 +44,7 @@ Success returns a request string. Failure returns `nil, reason`: busy means capa
 
 `provider.event` receives a newly copied table. Both kinds contain `handle`, `kind` and `message`. A `result` additionally contains `request` and `result`; a `status` is the latest coalesced text. There are no native-to-Lua callbacks. All Lua calls run on the existing dispatch worker inside protected calls with allocation and instruction limits.
 
-Closing the overlay, changing tabs/mod selection, starting text entry or losing the renderer cancels only unaccepted UI intents. Accepted work continues and can finish while the page is closed. Owner script faults and process shutdown instead revoke outstanding delivery and stop/join the provider before Lua shutdown or state closure. Shutdown cannot submit new work.
+Closing the overlay, changing to another tab of the F1 menu, starting text entry or losing the renderer cancels only unaccepted UI intents. Accepted work continues and can finish while the page is closed. Owner script faults and process shutdown instead revoke outstanding delivery and stop/join the provider before Lua shutdown or state closure. Shutdown cannot submit new work.
 
 ## Native ABI 2.0 reference
 
@@ -71,4 +71,4 @@ Duplicate, unknown, malformed, stale or cross-owner records fault and retire tha
 
 Activation, package association, secure loading, hash verification and dependency restrictions remain as described in [native-providers.md](native-providers.md). Libraries stay mapped until process exit; there is no runtime unloading/replacement. Exit first, update compatible native files and their manifest hashes or Lua/assets, then restart. The host need not relink for a compatible provider-only or script-only update. Ordinary settings remain persisted; transient actions do not replay. A script can deliberately submit from a future startup handler, which is its own policy.
 
-Linux C/C++ ABI, worker, Lua, sanitizer and UI checks are executed. Windows execution is pending. On native Windows with MSYS2 UCRT64 Clang and Python, run `powershell -File tests/actions/windows-check.ps1`, then its `-Sanitize` variant where the sanitizer runtime is available. This runs loader and service/Lua tests without game data. Windows game build, selftest and a coordinated action/close/reopen/quit check remain separate requirements; Linux results do not prove them.
+For native provider commands, the Linux C/C++ ABI, worker, Lua, sanitizer and UI checks are executed; Windows execution is pending. On native Windows with MSYS2 UCRT64 Clang and Python, run `powershell -File tests/actions/windows-check.ps1`, then its `-Sanitize` variant where the sanitizer runtime is available. This runs loader and service/Lua tests without game data. Windows game build, selftest and a coordinated action/close/reopen/quit check remain separate requirements; Linux results do not prove them.

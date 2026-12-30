@@ -1,0 +1,13 @@
+{
+  "about": "Old names: one that is no id, one still in use, one for a setting the page doesn't have, one without its \"key\"",
+  "game": {
+    "page": "used",
+    "was": "lost"
+  },
+  "notes": [
+    "warning bad-id entry mod.json:55 was.settings.speed[0]",
+    "warning key-missing entry mod.json:65 was.settings.camera[0]",
+    "warning old-name-skipped entry mod.json:0 was.settings.mode.fast",
+    "warning old-name-skipped entry mod.json:0 was.settings.zoom"
+  ]
+}

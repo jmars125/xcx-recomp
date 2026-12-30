@@ -1,4 +1,4 @@
-// The shape and the motion of the Target lines (XCX_TARGET_LINES): target_lines.c picks the arcs, vk_lines.c draws the
+// The shape and the motion of the arcs of Target Lines, the mod target-lines: target_lines.c picks the arcs, vk_lines.c draws the
 // triangles this file makes of them. Plain arithmetic: no game memory, no Vulkan (tests/target_lines_test.py runs it).
 //
 // The arc is a curve in the world, rising over the fighters (a quadratic from one fighter to the other through a point

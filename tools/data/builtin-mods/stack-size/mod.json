@@ -1,0 +1,44 @@
+{
+  "id": "stack-size",
+  "version": "1.0.0",
+  "all_or_nothing": true,
+  "features": [
+    "stack-size"
+  ],
+  "scope": "all",
+  "coop": "local",
+  "saves_need": {"which": "none"},
+  "applies": "live",
+  "card": {
+    "author": "TechnoOerba",
+    "tagline": "Room for more than 99 of an item.",
+    "points": [
+      "Materials, collectibles, data probes, precious resources and battle items stack to 255",
+      "Your save stays a normal save: switch it off and big stacks are kept",
+      "Loot is only sold off once the bigger stack is full"
+    ],
+    "category": "quality-of-life",
+    "tags": [
+      "inventory",
+      "bag",
+      "stacks",
+      "materials"
+    ],
+    "hue": 150,
+    "cover": "pictures/cover.jpg",
+    "gallery": [
+      "pictures/1.jpg"
+    ],
+    "text": {
+      "zh-Hans": {
+        "name": "更大的物品堆叠",
+        "tagline": "同一种物品可持有超过99个。",
+        "points": [
+          "素材、收集品、数据探测器、贵重资源和战斗道具最多可堆叠255个",
+          "存档仍是普通存档：关闭后，已有的大量堆叠会保留",
+          "只有更大的堆叠装满后，多余的战利品才会被卖掉"
+        ]
+      }
+    }
+  }
+}

@@ -9,8 +9,65 @@
 #include "host.h"
 #include "swkbd.h"
 
-// save_pages.c calls the guest through these; the checks below never reach them.
-uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) { (void)c, (void)fn, (void)n; return 0; }
+// save_pages.c calls the guest through rt_call; widget integration checks below record these calls.
+typedef struct {
+    uint64_t fn, a0, a1, a2;
+    int n;
+    int title_busy;
+    char text[160];
+} SpCall;
+static SpCall sp_calls[64];
+static int sp_ncalls;
+static int sp_record;
+static int sp_fail_find;
+static int sp_fail_as_text;
+static uint64_t sp_vtable[8];
+static uint8_t sp_panes[16][0x80];
+static int sp_next_pane;
+static uint64_t sp_vis_fn = 0x7000999900ull;
+
+static int sp_title_busy_peek(void);
+
+uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
+    uint64_t a0 = 0, a1 = 0, a2 = 0;
+    va_list ap;
+    va_start(ap, n);
+    if (n > 0) a0 = va_arg(ap, uint64_t);
+    if (n > 1) a1 = va_arg(ap, uint64_t);
+    if (n > 2) a2 = va_arg(ap, uint64_t);
+    va_end(ap);
+
+    if (!sp_record) { (void)c; return 0; }
+
+    if (sp_ncalls < (int)(sizeof sp_calls / sizeof sp_calls[0])) {
+        SpCall *rec = &sp_calls[sp_ncalls++];
+        memset(rec, 0, sizeof *rec);
+        rec->fn = fn;
+        rec->n = n;
+        rec->a0 = a0;
+        rec->a1 = a1;
+        rec->a2 = a2;
+        rec->title_busy = sp_title_busy_peek();
+        if (fn == 0x700091720cull && a1) {
+            snprintf(rec->text, sizeof rec->text, "%s", (const char *)(uintptr_t)a1);
+        }
+    }
+    // Clobber volatile state to verify ui_widgets preserves Cpu.
+    c->x[0] = 0xdead0000ull;
+    c->nzcv ^= 0xf0000000u;
+
+    if (fn == 0x700055f16cull) {
+        if (sp_fail_find) return 0;
+        int idx = sp_next_pane++ & 15;
+        uint64_t vt = (uint64_t)(uintptr_t)sp_vtable;
+        memcpy(sp_panes[idx], &vt, 8);
+        return (uint64_t)(uintptr_t)sp_panes[idx];
+    }
+    if (fn == 0x7000915110ull) {
+        return sp_fail_as_text ? 0 : a0;
+    }
+    return 0;
+}
 void rt_log(const char *fmt, ...) { (void)fmt; }
 // The name entry and the profile file are not reached by the checks below, except the file's text through these.
 static char file_text[2048];
@@ -33,8 +90,21 @@ int fs_save_busy(void) { return save_busy; }
 void input_block(int on) { (void)on; }
 int kern_core_away(void) { return 0; }
 void kern_core_back(int *away) { (void)away; }
+int kern_host_track;
+void kern_host_left(void *thread) { (void)thread; }
+
+#include "../runtime/ui_widgets.c"
+#include "../runtime/saves_need.h"
+// runtime/saves_need.c: the question before a save loads is up, and a slot's label
+static int asking;
+int saves_need_held(void) { return asking; }
+static int screens;
+void saves_need_screen_opens(void) { screens++; }
+int saves_need_label(const char *slot, char *out, size_t cap) { (void)slot; if (cap) out[0] = 0; return 0; }
 
 #include "../runtime/save_pages.c"
+
+static int sp_title_busy_peek(void) { return title.busy; }
 
 static int fails;
 #define CHECK(cond, ...) do { if (!(cond)) { fails++; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -182,6 +252,10 @@ int main(void) {
         }
         r = rt_save_pages_pad((uint64_t)(uintptr_t)scene, A);
         CHECK(r == A && save_pages_current() == 1, "A alone goes through: %#x", r);
+        asking = 1;
+        r = rt_save_pages_pad((uint64_t)(uintptr_t)scene, A | PAD_R);
+        CHECK(r == 0 && save_pages_current() == 1, "the question about a save is up: nothing moves: %#x page %d", r, save_pages_current());
+        asking = 0;
         r = rt_save_pages_pad((uint64_t)(uintptr_t)scene, A | PAD_L | PAD_R);
         CHECK(r == (A | PAD_L | PAD_R) && save_pages_current() == 1, "L and R together change nothing: %#x", r);
         save_busy = 1;
@@ -235,6 +309,125 @@ int main(void) {
     CHECK(strlen(sp1) <= MAX_SPACES && strspn(sp1, " ") == strlen(sp1), "an empty name stays in range");
     name_spacer("\xe4\xb8\xad\xe3\x81\x82\xe4\xb8\xad\xe3\x81\x82", sp2, sizeof sp2);
     CHECK(strlen(sp2) > 0 && strlen(sp2) < strlen(sp1), "full-width characters count as wide");
+
+    // widget integration: rt_save_pages_rows() + title_label() via ui_widgets
+    {
+        memset(sp_vtable, 0, sizeof sp_vtable);
+        sp_vtable[4] = sp_vis_fn;   // +0x20 visibility slot
+        memset(sp_panes, 0, sizeof sp_panes);
+        uint8_t title_widget[0x80] = {0};
+        title_widget[STYLE_FLAG] = 1;
+        title_widget[STYLE_KIND] = 2;
+        uint16_t style_id = 0x0345;
+        memcpy(title_widget + STYLE_ID, &style_id, 2);
+
+        uint8_t scene_buf[0x300] = {0};
+        uint64_t scene = (uint64_t)(uintptr_t)scene_buf;
+
+        save_pages_set(1);   // page 2 -> slots No. 04..06
+        save_pages_set_name(1, "Boss Prep");
+        load_screen = 1;
+        title.state = TITLE_HAVE;
+        title.busy = 0;
+        title.widget = (uint64_t)(uintptr_t)title_widget;
+        snprintf(title.text, sizeof title.text, "Load Game");
+        snprintf(title.empty, sizeof title.empty, "No save data");
+        frame_handle[0] = 0x12345678ull;
+        frame_handle[1] = 3;
+
+        Cpu c;
+        memset(&c, 0, sizeof c);
+        c.x[0] = scene;
+        c.x[5] = 0x55551234ull;
+        c.nzcv = 0x40000000u;
+        rt_fpcr_sync(&c);
+        Cpu snap = c;
+
+        // 1. All widgets resolve: 3 rows * 4 calls + 3*2 empty * 3 calls + title(1) + 2 title panes * 4 calls = 39 calls
+        sp_record = 1; sp_ncalls = 0; sp_next_pane = 0; sp_fail_find = 0; sp_fail_as_text = 0;
+        rt_save_pages_rows(&c);
+        CHECK(sp_ncalls == 39, "expected 39 guest calls when all widgets resolve, got %d", sp_ncalls);
+        CHECK(memcmp(&c, &snap, sizeof c) == 0, "rt_save_pages_rows must preserve full Cpu");
+        CHECK(title.busy == 0, "title.busy must return to 0");
+        // Verify row 1..3 handles, pane pointer identity, labels, and visibility calls
+        for (int r = 0; r < 3; r++) {
+            int base = r * 4;
+            uint64_t want_pane = (uint64_t)(uintptr_t)sp_panes[r];
+            char want[24];
+            snprintf(want, sizeof want, "No. %02d", 4 + r);
+            CHECK(sp_calls[base + 0].fn == MAIN + 0x55f16c &&
+                  sp_calls[base + 0].a0 == scene + ROW_GROUPS + (uint64_t)(r + 1) * ROW_GROUP_SIZE &&
+                  sp_calls[base + 0].a1 == MAIN + S_TYPE_LABEL, "row %d find", r + 1);
+            CHECK(sp_calls[base + 1].fn == MAIN + 0x915110 && sp_calls[base + 1].a0 == want_pane,
+                  "row %d as_text pane", r + 1);
+            CHECK(sp_calls[base + 2].fn == MAIN + 0x91720c && sp_calls[base + 2].a0 == sp_calls[base + 1].a0 &&
+                  !strcmp(sp_calls[base + 2].text, want),
+                  "row %d text '%s' want '%s'", r + 1, sp_calls[base + 2].text, want);
+            CHECK(sp_calls[base + 3].fn == sp_vis_fn && sp_calls[base + 3].a0 == sp_calls[base + 1].a0 &&
+                  sp_calls[base + 3].a1 == 1, "row %d show", r + 1);
+        }
+        // Verify empty-row handles, dual pane paths, pane pointer identity, text, and title.busy == 1 during set
+        for (int r = 0; r < 3; r++) {
+            char want[64];
+            snprintf(want, sizeof want, "No save data   No. %02d", 4 + r);
+            for (int k = 0; k < 2; k++) {
+                int base = 12 + (r * 2 + k) * 3;
+                uint64_t want_pane = (uint64_t)(uintptr_t)sp_panes[3 + r * 2 + k];
+                CHECK(sp_calls[base + 0].fn == MAIN + 0x55f16c &&
+                      sp_calls[base + 0].a0 == scene + EMPTY_GROUPS + (uint64_t)(r + 1) * ROW_GROUP_SIZE &&
+                      sp_calls[base + 0].a1 == MAIN + (k ? S_EMPTY_LABEL2 : S_EMPTY_LABEL),
+                      "empty row %d.%d find", r + 1, k);
+                CHECK(sp_calls[base + 1].fn == MAIN + 0x915110 && sp_calls[base + 1].a0 == want_pane,
+                      "empty row %d.%d as_text pane", r + 1, k);
+                CHECK(sp_calls[base + 2].fn == MAIN + 0x91720c && sp_calls[base + 2].a0 == sp_calls[base + 1].a0 &&
+                      !strcmp(sp_calls[base + 2].text, want) && sp_calls[base + 2].title_busy == 1,
+                      "empty row %d.%d text '%s' busy=%d", r + 1, k, sp_calls[base + 2].text, sp_calls[base + 2].title_busy);
+            }
+        }
+        // Verify title ("Load Game" shortened to "Load"), spacer, and coloured name with matched style
+        CHECK(sp_calls[30].fn == MAIN + 0x91720c && sp_calls[30].a0 == title.widget &&
+              sp_calls[30].title_busy == 1 && !strcmp(sp_calls[30].text, "Load   [ST:icon p1=l] Page 2/10 [ST:icon p1=r]"),
+              "title text '%s'", sp_calls[30].text);
+        CHECK(sp_calls[31].fn == MAIN + 0x55f16c && !strcmp((const char *)(uintptr_t)sp_calls[31].a1, SPACER_PANE),
+              "spacer pane lookup");
+        CHECK(sp_calls[32].fn == MAIN + 0x915110 && sp_calls[32].a0 == (uint64_t)(uintptr_t)sp_panes[9],
+              "spacer as_text pane");
+        CHECK(sp_calls[33].fn == MAIN + 0x91720c && sp_calls[33].a0 == sp_calls[32].a0, "spacer text pane");
+        CHECK(sp_calls[34].fn == sp_vis_fn && sp_calls[34].a0 == sp_calls[32].a0 && sp_calls[34].a1 == 1,
+              "spacer visible");
+        CHECK(sp_calls[35].fn == MAIN + 0x55f16c && !strcmp((const char *)(uintptr_t)sp_calls[35].a1, NAME_PANE),
+              "name pane lookup");
+        CHECK(sp_calls[36].fn == MAIN + 0x915110 && sp_calls[36].a0 == (uint64_t)(uintptr_t)sp_panes[10],
+              "name as_text pane");
+        CHECK(sp_calls[37].fn == MAIN + 0x91720c && sp_calls[37].a0 == sp_calls[36].a0 &&
+              !strcmp(sp_calls[37].text, "[ST:col p1=lightblue3]Boss Prep") &&
+              sp_calls[37].title_busy == 1, "name text '%s'", sp_calls[37].text);
+        CHECK(sp_calls[38].fn == sp_vis_fn && sp_calls[38].a0 == sp_calls[36].a0 && sp_calls[38].a1 == 1,
+              "name visible");
+        if (sp_ncalls > 37 && sp_calls[37].a0) {
+            const uint8_t *name_pane_mem = (const uint8_t *)(uintptr_t)sp_calls[37].a0;
+            uint16_t copied_style = 0;
+            memcpy(&copied_style, name_pane_mem + STYLE_ID, 2);
+            CHECK(name_pane_mem[STYLE_FLAG] == 1 && name_pane_mem[STYLE_KIND] == 2 && copied_style == style_id,
+                  "name pane style copied from title widget");
+        }
+
+        // 2. Child lookup fails: 3 + 6 + 1(title) + 2 = 12 calls
+        sp_ncalls = 0; sp_fail_find = 1; sp_fail_as_text = 0;
+        rt_save_pages_rows(&c);
+        CHECK(sp_ncalls == 12 && title.busy == 0, "expected 12 calls when find fails, got %d", sp_ncalls);
+
+        // 3. Text cast fails: (3 + 6 + 2) * 2 + 1(title) = 23 calls
+        sp_ncalls = 0; sp_fail_find = 0; sp_fail_as_text = 1;
+        rt_save_pages_rows(&c);
+        CHECK(sp_ncalls == 23 && title.busy == 0, "expected 23 calls when as_text fails, got %d", sp_ncalls);
+
+        sp_record = 0;
+    }
+
+    const int opened = screens;
+    rt_save_pages_open();
+    CHECK(screens == opened + 1, "a screen that opens drops a pick held on the one before");
 
     puts(fails ? "save_pages_check: FAILED" : "save_pages_check: ok");
     return fails != 0;

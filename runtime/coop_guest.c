@@ -55,6 +55,18 @@ uint64_t coop_actor(uint32_t handle) {
     return coop_u32(actor, 0x130) == handle ? actor : 0;
 }
 
+int coop_motion_ready(uint64_t actor) {
+    uint64_t part = coop_u64(actor, 0x1f8), loader = part ? coop_u64(part, 0x20) : 0;
+    return loader && coop_u8(loader, 0x20);
+}
+
+void coop_event_post(Cpu *c, uint64_t actor, uint8_t *buffer, uint16_t event, uint16_t movement, uint64_t parameter) {
+    memset(buffer, 0, COOP_EVENT_BYTES);
+    uint32_t id = event;
+    memcpy(buffer, &id, 4), memcpy(buffer + 4, &movement, 2), memcpy(buffer + 8, &parameter, 8);
+    coop_call(c, COOP_MAIN(0x1f07dc), actor, coop_address(buffer), 0, 0, 0);
+}
+
 static Block *block_of(uint64_t control) { return (Block *)(uintptr_t)(control - offsetof(Block, control)); }
 
 // The control block's two functions, called by the game's release: the last owner went, and the last weak owner went.

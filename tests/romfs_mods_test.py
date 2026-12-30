@@ -1,8 +1,8 @@
 """runtime/romfs_mods.c's "what changed since start-up" and its file patch rules (tests/romfs_mods_check.c): mod files
-are looked at only after a list change and when the Mods tab asks, one look serves every row, bdat_merge_auto waits
+are looked at only after a list change and when the Mods tab asks, one look serves every row, a merge ahead waits
 until the files stay put, a merge made ahead isn't made again and again, and between file patches and whole copies the
-higher mod's file wins. A facial hair head mod's files are the game's unless the build links the
-avatar_beard_hooks_built that gen.py writes into main_table.c (recomp/avatar_beard.py TABLE_TEXT): the check is built
+higher mod's file wins. The avatar_beard_hooks_built that gen.py writes into main_table.c (recomp/avatar_beard.py
+TABLE_TEXT) is linked over the runtime library's weak copy: the check is built
 and run both ways.
 
     python tests/romfs_mods_test.py        (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>)
@@ -41,26 +41,20 @@ class RomfsModsTest(unittest.TestCase):
         libs = ['-lwinmm', '-lbcrypt'] if os.name == 'nt' else ['-lpthread', '-lm', '-ldl']
         rt = ROOT / 'runtime'
         stub = []
-        if os.name != 'nt':   # linux.c's one SDL call, without an SDL3 package (as the workflow's compile step)
-            sdl = tmp / 'sdl'
-            (sdl / 'SDL3').mkdir(parents=True)
-            (sdl / 'SDL3' / 'SDL_clipboard.h').write_text(
-                '#include <stdbool.h>\nbool SDL_SetClipboardText(const char *text);\n')
-            (sdl / 'sdl_stub.c').write_text(
-                '#include <stdbool.h>\nbool SDL_SetClipboardText(const char *text) { (void)text; return 0; }\n')
-            stub = [f'-I{sdl}', str(sdl / 'sdl_stub.c')]
         if hooks:   # the part of main_table.c that gen.py writes for a build with the Mustache and Beard hooks
             table = tmp / 'main_table.c'
-            table.write_text('// main_table.c of a build lifted with --avatar-hair-hook, as gen.py writes it\n' +
+            table.write_text('// main_table.c of a build of the 2.0.0 main, as gen.py writes it\n' +
                              avatar_beard.TABLE_TEXT)
             stub.append(str(table))
         subprocess.run([clang(), '-std=gnu11', '-O1', '-Wall', f'-I{rt}', f'-I{rt / "platform"}', *stub,
-                        str(ROOT / 'tests/romfs_mods_check.c'), str(rt / f'platform/{plat}.c'),
+                        str(ROOT / 'tests/romfs_mods_check.c'), str(ROOT / 'tests/mod_room_stub.c'),
+                        str(rt / f'platform/{plat}.c'),
                         str(rt / 'platform/common.c'), *libs, '-o', str(exe)], check=True)
         mods = tmp / 'mods'
         for mid in ('a', 'b'):
             (mods / mid / 'romfs' / 'bdat').mkdir(parents=True)
             (mods / mid / 'romfs' / 'bdat' / 'x.bdat').write_text(f"{mid}'s copy")
+        (mods / 'a' / 'romfs' / 'bdat' / 'y.bdat').write_text("a's own table")   # a lone mod's table
         for zone, kind, mid, name in (('1501', 'locationdata', 'a', None), ('1501', 'npcpopdata', 'a', None),
                                       ('1501', 'locationdata', 'b', 'r.json'), ('1501', 'npcpopdata', 'b', 'r.json'),
                                       ('1502', 'npcpopdata', 'b', 'r.json'), ('1504', 'itempopdata', 'a', None),
@@ -79,7 +73,7 @@ class RomfsModsTest(unittest.TestCase):
                     'b/f/fail.bin', 'a/f/failonly.bin.xpatch',
                     # mods whose requirements are unmet (runtime/mod_state.c's mod_requires_unmet stands in)
                     'needy/f/needy_only.bin', 'badlist/f/badlist_only.bin',
-                    'numbered/f/numbered_only.bin', 'waits/f/waits_only.bin',
+                    'numbered/f/numbered_only.bin', 'made/f/made_only.bin', 'alone/f/alone_only.bin', 'waits/f/waits_only.bin',
                     # all or nothing (runtime/mod_whole.c stands in): another game version, a file that doesn't fit
                     'oldgame/f/oldgame_only.bin', 'unfit/f/unfit_only.bin',
                     # placement files: a patch of one no mod combines is served; one of a combined file is left out

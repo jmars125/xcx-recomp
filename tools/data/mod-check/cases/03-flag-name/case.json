@@ -1,0 +1,5 @@
+{
+  "about": "An action on a flag that is not in \"flags\"",
+  "game": {"rules": "lost"},
+  "notes": ["error rules-refused rules mod.json:25 logic.rules[1].do[0]"]
+}

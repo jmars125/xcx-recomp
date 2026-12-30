@@ -37,10 +37,14 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "coop_couch.h"
 #include "gfx.h"
 #include "grass_bend.h"
 #include "host.h"
 #include "platform/platform.h"
+#include "prof.h"
+#include "shader_outputs.h"
+#include "water.h"
 
 #define CONTROL_SIZE 0x880
 #define CODE_SKIP 0x30                                     // graphics code starts after the first 0x30 bytes of the program
@@ -86,6 +90,9 @@ struct GfxShader {
     GfxShaderIo in[32], out[32];
     uint32_t local[3];
     uint32_t mvprev_banks;                                 // .res.json "mvprev_banks" (patch 0012), 0 none
+    struct GfxShader *water;                               // gfx_shader_water: the version with reflections, or NULL
+    int water_tried;                                       // it was asked for (render thread)
+    int water_sea;                                         // it draws the open sea
 };
 
 static PlatMutex cache_lock = PLAT_MUTEX_INIT;                  // memory cache
@@ -124,6 +131,8 @@ static struct {                                            // translations in fl
 
 #define PATH_CAP 1024                                  // bytes of a UTF-8 path
 static char cache_dir[PATH_CAP];
+static ShaderOutputs outputs;
+static volatile int32_t loose_used;
 static char xlate_exe[PATH_CAP];
 static uint8_t xlate_id[32];                               // translator identity (see the keys at the top)
 static int xlate_kind;                                     // where it came from: XLATE_* below
@@ -268,7 +277,13 @@ static void init_paths(void *param) {
     xlate_identity();
     // once: the inline translation writes into it without a check per shader. Without a translator nothing is written.
     if (cache_dir[0] && xlate_kind != XLATE_NONE) mkdir_p(cache_dir);
-    if (cache_dir[0]) mask_load();
+    if (cache_dir[0]) {
+        mask_load();
+        char path[PATH_CAP + 32];
+        snprintf(path, sizeof path, "%s/" SHADER_OUTPUT_FILE, cache_dir);
+        outputs_open(&outputs, path);
+        if (outputs.count) rt_log("gfx_shader: %u packed shader pairs", outputs.count);
+    }
 }
 
 static void paths(void) { plat_once(&paths_once, init_paths, NULL); }
@@ -510,6 +525,7 @@ static GfxShader *mem_find(const uint8_t key[32]) {
 }
 
 static void shader_free(GfxShader *s) {
+    if (s->water) shader_free(s->water);
     for (int k = 0; k < GFX_RES_KINDS; k++) free(s->res[k]);
     free(s->spirv), free(s->reflection), free(s);
 }
@@ -531,12 +547,6 @@ static GfxShader *mem_insert(GfxShader *s) {
     }
     plat_mutex_unlock(&cache_lock);
     return s;
-}
-
-static void key_hex(const uint8_t key[32], char out[65]) {
-    static const char hex[] = "0123456789abcdef";
-    for (int i = 0; i < 32; i++) out[i * 2] = hex[key[i] >> 4], out[i * 2 + 1] = hex[key[i] & 15];
-    out[64] = 0;
 }
 
 // A .res.json the translator wrote: one JSON object that names its stage, no NUL inside. A file an interrupted write
@@ -638,13 +648,38 @@ static GfxShader *disk_load(const uint8_t key[32], const uint8_t *iid) {
     char hex[65], p[PATH_CAP + 80];
     key_hex(key, hex);
     uint64_t spv_size = 0, res_size = 0;
+    uint8_t *res, *spv = NULL;
+    if (outputs_read(&outputs, key, &spv, &spv_size, &res, &res_size)) {
+        GfxShader *packed = shader_make(key, iid, spv, spv_size, res, res_size, hex);
+        if (packed) {
+            shader_finish(packed);
+            return packed;
+        }
+        spv = NULL;   // shader_make freed both buffers. Try the loose pair.
+    }
     snprintf(p, PATH_CAP + 80, "%s/%s.res.json", cache_dir, hex);
-    uint8_t *res = read_file(p, &res_size);
-    if (!res) return NULL;
-    snprintf(p, PATH_CAP + 80, "%s/%s.spv", cache_dir, hex);
-    uint8_t *spv = read_file(p, &spv_size);
+#ifdef _WIN32
+    // A first draw needs both cache files. Overlap their open and read latency on the
+    // replay path only. Preparation already distributes whole shaders across workers.
+    uint32_t tid = plat_thread_id();
+    if (tid == prof_render_tid || tid == prof_replay_tid) {
+        char binary[PATH_CAP + 80];
+        snprintf(binary, sizeof binary, "%s/%s.spv", cache_dir, hex);
+        res = plat_file_read_pair(p, &res_size, binary, &spv_size, &spv);
+    } else
+#endif
+    {
+        res = read_file(p, &res_size);
+        if (!res) return NULL;
+        snprintf(p, PATH_CAP + 80, "%s/%s.spv", cache_dir, hex);
+        spv = read_file(p, &spv_size);
+    }
+    if (!res) return free(spv), NULL;
     GfxShader *s = shader_make(key, iid, spv, spv_size, res, res_size, hex);
-    if (s) shader_finish(s);
+    if (s) {
+        plat_xchg32(&loose_used, 1);
+        shader_finish(s);
+    }
     return s;
 }
 
@@ -2257,6 +2292,32 @@ int gfx_shader_resources(const GfxShader *s, int kind, const GfxShaderRes **res)
     return s->nres[kind];
 }
 
+const GfxShader *gfx_shader_water(const GfxShader *shader, int sea) {
+    GfxShader *s = (GfxShader *)shader;
+    if (s->water_tried) return s->water_sea && !sea ? NULL : s->water;
+    s->water_tried = 1;
+    uint32_t *spv = NULL;
+    uint64_t words = 0, t0 = plat_now_ns();
+    int hist = s->stage == GFX_STAGE_FS ? water_spirv(s->spirv, s->words, &spv, &words, &s->water_sea) : 0;
+    if (!hist) return NULL;
+    static const char what[] = "water reflections";
+    uint8_t key[32], *res = malloc(s->reflection_size + 1);
+    if (!res) return free(spv), NULL;   // the game's shader stays
+    memcpy(res, s->reflection, s->reflection_size), res[s->reflection_size] = 0;
+    rt_sha256(spv, words * 4, key);
+    GfxShader *w = shader_make(key, NULL, (uint8_t *)spv, words * 4, res, s->reflection_size, what);
+    if (!w) return NULL;
+    int nt = w->nres[GFX_RES_TEX];   // the texture the rewrite added: last frame's picture
+    GfxShaderRes *r = realloc(w->res[GFX_RES_TEX], (size_t)(nt + 1) * sizeof *r);
+    if (!r) return shader_free(w), NULL;
+    r[nt] = (GfxShaderRes){.binding = (uint16_t)(hist - 1), .slot = GFX_SLOT_WATER_HIST, .type = 3, .cbuf_slot = -1, .count = 1};
+    w->res[GFX_RES_TEX] = r, w->nres[GFX_RES_TEX] = nt + 1;
+    rt_log("%s: shader %02x%02x%02x%02x rewritten in %.2f ms", what, s->key[0], s->key[1], s->key[2], s->key[3],
+           (double)(plat_now_ns() - t0) / 1e6);
+    s->water = w;
+    return s->water_sea && !sea ? NULL : w;
+}
+
 // The slots of the use mask: answers outside it select the same translation (mask_answers), so a caller may leave
 // their texture and image types zero. Parses the reflection: callers keep the result.
 uint32_t gfx_shader_slot_mask(const GfxShader *s) { return use_of(s).slots; }
@@ -2302,6 +2363,7 @@ typedef struct { uint8_t *p; size_t n, cap; } Bytes;
 static struct {
     PlatMutex lock;
     volatile int32_t on;
+    int reads_only;   // the split screen's second game: nothing is recorded; set before `on`
     char ans_path[PATH_CAP], prg_path[PATH_CAP];
     Set64 pairs, progs;                                    // input ids, code hashes seen (in the files or this run)
     Bytes ans, prg;                                        // pending
@@ -2361,10 +2423,12 @@ static void unpack_answers(const uint8_t *p, GfxShaderAnswers *a) {
 }
 
 // Reads a record file's body (after its header) into *body; 0 when absent, and a file with another header is removed.
-// keep: a file this code never writes (the setup's seed): one of another format or version is ignored, not deleted.
+// keep: a file this code never writes (the setup's seed): one of another format or version is ignored, not deleted. So
+// is every file in the split screen's second game: the first one writes them, and the second only reads (coop_couch.h).
 static int rec_read_as(const char *path, const char *magic, uint32_t version, uint32_t rec_size, uint8_t **body,
                        size_t *n, int keep) {
     *body = NULL, *n = 0;
+    keep |= coop_couch_guest();
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
     RecHeader h;
@@ -2407,7 +2471,7 @@ static size_t prg_walk(const uint8_t *b, size_t n, void (*fn)(const uint8_t *rec
 static void prg_seen(const uint8_t *rec, void *ctx) { set_add(ctx, hash8(rec + 12)); }
 
 static void truncate_to(const char *path, size_t size) {
-    if (!plat_file_truncate(path, size)) return;
+    if (coop_couch_guest() || !plat_file_truncate(path, size)) return;
     rt_log("gfx_shader: %s had a torn tail; cut to %zu bytes", path, size);
 }
 
@@ -2431,8 +2495,10 @@ void gfx_shader_record_at(const char *keys_path) {
         if (whole != n) truncate_to(RC.prg_path, sizeof(RecHeader) + whole);
     }
     free(b);
-    rt_log("gfx_shader: recording answers met in play to %s (%u records, %u programs recorded before)", RC.ans_path,
-           RC.pairs.n, RC.progs.n);
+    rt_log("gfx_shader: %s %s (%u records, %u programs recorded before)",
+           coop_couch_guest() ? "reading the answers in" : "recording answers met in play to", RC.ans_path, RC.pairs.n,
+           RC.progs.n);
+    RC.reads_only = coop_couch_guest();
     plat_xchg32(&RC.on, 1);
     plat_mutex_unlock(&RC.lock);
 }
@@ -2441,7 +2507,7 @@ void gfx_shader_record_at(const char *keys_path) {
 // lookup under a lock per call; gets happen per (program, answers) change in vk_exec_draw's shader table, not per draw.
 static void ans_note(const Req *r, int stage, const uint8_t *control, const uint8_t *code, const GfxShaderAnswers *a,
                      const GfxShader *s) {
-    if (!RC.on) return;
+    if (!RC.on || RC.reads_only) return;
     uint32_t st = (uint32_t)stage;
     plat_mutex_lock(&RC.lock);
     if (set_add(&RC.pairs, hash8(s->iid))) {
@@ -2480,7 +2546,7 @@ void gfx_shader_record_flush(int force) {
     static volatile int64_t last;
     if (force) gfx_shader_packs_sync();
     int64_t now = (int64_t)plat_now_ms();
-    if (!RC.on || (!force && now - last < 2000)) return;
+    if (!RC.on || RC.reads_only || (!force && now - last < 2000)) return;
     last = now;
     // The files are written outside RC.lock, which the render thread takes to record a new answer.
     plat_mutex_lock(&rec_io);
@@ -2725,10 +2791,20 @@ static int prepare_seed(const char *dir, int threads, int procs, int background)
     return ok ? 0 : 1;
 }
 
+static void pack_outputs(int background) {
+    uint64_t start = plat_now_ms();
+    int n = outputs_pack(cache_dir, &outputs, background);
+    if (n > 0) rt_log("gfx_shader: packed %d shader pairs in %llu ms", n, (unsigned long long)(plat_now_ms() - start));
+    if (n < 0) rt_log("gfx_shader: could not refresh " SHADER_OUTPUT_FILE ", keeping the loose shaders");
+    if (!n && background) rt_log("gfx_shader: no shader pack update needed");
+}
+
 int gfx_shader_prepare_seed(const char *dir, int threads, int procs) {
     prep_console = 1;
     int rc = prepare_seed(dir, threads, procs, 0);
     gfx_shader_sweep_finish();
+    if (!rc && cache_dir[0] && xlate_kind != XLATE_NONE && (!outputs.count || loose_used || n_xlated))
+        pack_outputs(0);
     prep_console = 0;
     return rc;
 }
@@ -2779,6 +2855,8 @@ int gfx_shader_prepared_current(const char *dir) {
     return prepared_current(dir);
 }
 
+static void start_output_pack(void);
+
 static void bg_main(void *arg) {
     (void)arg;
     plat_thread_priority(PLAT_PRIO_BELOW_NORMAL);
@@ -2786,16 +2864,19 @@ static void bg_main(void *arg) {
                          "menu)", bg_threads);
     else rt_log("gfx_shader: preparing the setup's shader seed in the background on %d thread(s) (shader_prepare = 0 "
                 "turns this off)", bg_threads);
-    prepare_seed(bg_dir, bg_threads, 0, 1);
+    int rc = prepare_seed(bg_dir, bg_threads, 0, 1);
     plat_xchg64(&bg_total, 0);   // a later press shows no stale percentage
     plat_xchg32(&bg_running, 0);
+    if (!rc) start_output_pack();
 }
 
 // Starts the background pass. asked: from the menu's "Prepare shaders now" (shader_prepare = 0 does not stop it, and
 // a current prepared list is reported rather than redone). Returns GFX_PREPARE_*.
 static int prepare_begin(int asked) {
-    if (!RC.on) {   // no recording: the boot's prewarm has not set up the caches (XCX_PIPE_SYNC, a --shot run)
-        rt_log("gfx_shader: shader preparation is not available: the pipeline record is off");
+    // no recording: the boot's prewarm has not set up the caches (XCX_PIPE_SYNC, a --shot run), or the first of two
+    // games on one screen does the preparing
+    if (!RC.on || RC.reads_only) {
+        rt_log("gfx_shader: shader preparation is not available: the pipeline record is %s", RC.on ? "read only" : "off");
         return GFX_PREPARE_UNAVAILABLE;
     }
     if (bg_running) return GFX_PREPARE_RUNNING;
@@ -2845,7 +2926,7 @@ void gfx_shader_prepare_start(void) {
     const char *test = getenv("XCX_TEST_PREPARE_SHADERS");   // a test key: the environment only, as every test key
     // a --shot image must not depend on background work (rt_boot leaves the pipeline builds synchronous for it too)
     if (!cfg_bool("XCX_SHADER_PREPARE") || (test && !strcmp(test, "1")) || rt_config()->shot) return;
-    prepare_begin(0);
+    if (prepare_begin(0) == GFX_PREPARE_DONE) start_output_pack();
 }
 
 int gfx_shader_prepare_now(void) { return prepare_begin(1); }
@@ -2875,6 +2956,25 @@ typedef struct {
 } SweepList;
 
 static volatile int64_t sweep_busy, sweep_hurry;   // a sweep thread runs; --prepare-shaders waits for it
+
+// At most one scan per launch. Wait out startup and the old translator's sweep. The detached thread
+// never holds up a save or window close. Later translations count towards the next launch's batch.
+static void output_background(void *arg) {
+    (void)arg;
+    plat_thread_priority(PLAT_PRIO_IDLE);
+    plat_sleep_ms(30000);
+    while (sweep_busy || bg_running) plat_sleep_ms(250);
+    rt_log("gfx_shader: background pack check at frame %llu", (unsigned long long)gfx_stats().frames);
+    pack_outputs(1);
+    rt_log("gfx_shader: background pack finished at frame %llu", (unsigned long long)gfx_stats().frames);
+}
+
+static void start_output_pack(void) {
+    static volatile int32_t started;
+    if (!cache_dir[0] || xlate_kind == XLATE_NONE || RC.reads_only || plat_xchg32(&started, 1)) return;
+    if (!plat_thread_spawn(output_background, NULL, "shader pack", 0)) plat_xchg32(&started, 0);
+}
+
 
 static int sweep_name(const char *name) { return strlen(name) >= 64 && strlen(name) < 200 && own_name(name, 0); }
 
@@ -3064,7 +3164,10 @@ static int clear_listed(const char *name, void *ctx) {
     ClearWalk *w = ctx;
     size_t sl = strlen(SWEEP_LIST);
     int pack = w->in ? !strcmp(name, &IN_PACK_DATA[3]) || !strcmp(name, &IN_PACK_IDX[3])   // past "in/"
-                     : !strcmp(name, MASK_PACK) || !strcmp(name, SWEEP_STAMP) || !strcmp(name, SWEEP_LIST) ||
+                     : !strcmp(name, MASK_PACK) || !strcmp(name, SHADER_OUTPUT_FILE) ||
+                           (!strncmp(name, SHADER_OUTPUT_FILE, strlen(SHADER_OUTPUT_FILE)) &&
+                            tmp_tail(name + strlen(SHADER_OUTPUT_FILE))) ||
+                           !strcmp(name, SWEEP_STAMP) || !strcmp(name, SWEEP_LIST) ||
                            (!strncmp(name, SWEEP_LIST, sl) && tmp_tail(name + sl));
     if (!pack && (strlen(name) < 64 || !own_name(name, w->in))) return 1;
     char p[PATH_CAP * 2 + 8];
@@ -3099,7 +3202,7 @@ void gfx_shader_cache_clear_at_start(void) {
     char dir[PATH_CAP], mark[PATH_CAP + 32], keys_dir[PLAT_PATH_MAX * 2], shaders[PATH_CAP];
     if (!gfx_shader_seed_dir(dir, sizeof dir)) return;
     snprintf(mark, sizeof mark, "%s/%s", dir, CLEAR_MARK);
-    if (!plat_file_exists(mark)) return;
+    if (coop_couch_guest() || !plat_file_exists(mark)) return;   // the first game has them open: its next start clears
     // The folder of the pipeline cache and the records, by vk_pipeline.c cache_path_init (XCX_PIPELINE_CACHE when it
     // fits, else <exe>/pipeline-cache.bin) and keys_open (the keys and answers beside it; a bare name: the current
     // folder). File names: vk_pipeline.c (pipeline-cache.bin, pipeline-keys.bin), this file (shader-answers.bin,

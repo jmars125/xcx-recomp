@@ -1,0 +1,6 @@
+{
+  "about": "shown_when names no field before it",
+  "game": {"page": "lost"},
+  "notes": ["error settings-refused settings mod.json:21 settings.fields[1].shown_when"],
+  "setup": {"kind": "romfs"}
+}

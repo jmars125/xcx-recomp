@@ -7,14 +7,13 @@ XCX Recomp pipeline (`..\..\totk-pc-recomp`). Everything under `build\` and `gen
 
 | File | Title id | Notes |
 |---|---|---|
-| base `[v0].nsp` | `0100453019AA8000` | 14.4 GB |
-| update `[v196608][UPD2.0.0].nsp` | `0100453019AA8800` | 117 MB; ships a full ExeFS, RomFS via BKTR |
+| base | `0100453019AA8000` | 14.4 GB |
+| update 2.0.0 | `0100453019AA8800` | 117 MB; ships a full ExeFS |
 | Exploration Support Package | `0100453019AA9001` | DLC, not needed for boot |
 
 ## What was done
 
-1. ExeFS extracted with MacNativeGames' `extract_exefs.py`, retargeted to the XCX title ids
-   (`tools\vendor\macnativegames\extract_exefs.py`) into `build\extracted\{v0,upd}\exefs`.
+1. ExeFS of the base game and the update put into `build\extracted\{v0,upd}\exefs`.
 2. Modules surveyed. Same layout as XCX: `main`, `sdk`, `subsdk0` (`movie`), `rtld`.
    - NintendoSDK 19.3.2, NVN 19.3.2 (XCX 1.4.3 is SDK 20.5.22; 1.2.1 is older).
    - `main` (17.8 MB, text 0x1735050): Havok Physics 2023.2, NPLN online stack (gRPC/WebRTC/OpenSSL), 831 imports.
@@ -35,14 +34,13 @@ XCX Recomp pipeline (`..\..\totk-pc-recomp`). Everything under `build\` and `gen
 
 ```powershell
 uv venv --python 3.12 .venv
-uv pip install --python .venv\Scripts\python.exe cryptography capstone lz4 numpy
-.venv\Scripts\python -I tools\vendor\macnativegames\extract_exefs.py "<update.nsp>" --keys <prod.keys> --update --output build\extracted\upd\exefs
+uv pip install --python .venv\Scripts\python.exe capstone lz4 numpy
 .venv\Scripts\python ..\..\totk-pc-recomp\recomp\gen.py --exefs build\extracted\upd\exefs --out generated\upd
 ```
 
 ## Road to first boot
 
-- RomFS: extract base + BKTR-merge the update (XCX's patched hactool, in the XCX setup's `bin\`).
+- RomFS: the base game's with the update's files over it.
 - Fork the XCX runtime and strip what is XCX-specific: version detection by `main` hash, patch page and
   resolution sites, `ov_zstd` entry points, RomFS index, title id and save paths.
 - Build: compile `generated\upd` with the bundled llvm-mingw and link the runtime (`build_game.py --runtime-lib` path).

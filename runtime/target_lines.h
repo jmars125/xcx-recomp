@@ -1,4 +1,4 @@
-// Target lines (target_lines.c picks the arcs, target_arcs.c shapes them, vk_lines.c draws them): XCX_TARGET_LINES
+// Target Lines, the mod target-lines: target_lines.c picks the arcs, target_arcs.c shapes them, vk_lines.c draws them
 #pragma once
 #include <stdint.h>
 
@@ -8,7 +8,7 @@ typedef struct {
     float from_feet, to_feet;      // the height (y) of their feet
     int kind;                      // RT_TL_*
     uint32_t from_id, to_id;       // the fighter and its target: the same pair keeps them from frame to frame
-    int to_part;                   // the player's own arc: the body part of the target it ends at, 0 the chest
+    int to_part;                   // the body part of the target the arc ends at (the one its fighter goes for), 0 the chest
 } RtTargetLine;
 int rt_target_lines_available(void);   // this game build has the addresses (the 2.0.0 update)
 int rt_target_lines_mode(void);        // 0 off, 1 enemies on you, 2 only enemies, 3 all

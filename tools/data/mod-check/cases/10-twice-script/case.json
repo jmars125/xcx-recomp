@@ -1,0 +1,6 @@
+{
+  "about": "\"script\" given twice, the second one wrong",
+  "game": {"script": "used"},
+  "notes": ["info key-twice none mod.json:6 script"],
+  "setup": {"kind": "lua"}
+}

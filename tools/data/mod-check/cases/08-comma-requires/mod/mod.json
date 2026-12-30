@@ -1,0 +1,6 @@
+{
+  "id": "reef",
+  "api": 2
+  "requires": ["game-events"],
+  "script": "main.lua"
+}

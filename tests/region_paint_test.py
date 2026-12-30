@@ -151,6 +151,18 @@ class RegionPaint(unittest.TestCase):
         self.has(notes, 'raster: low: 2 cell(s) painted')
         self.has(notes, 'left out: low: 2 of its raster cells')
 
+    def test_256_mods(self):
+        # the last mod's cells are its own (the mark of who set a cell holds 256), and the top one wins a shared cell
+        mods = [('m%03d' % k, [('a', {'runs': [[0, 0, 1, 1 + k % 200]] + ([[1, 0, 3, 50]] if k in (0, 255) else []) +
+                                             ([[2, 0, 2, 60]] if k == 255 else [])})]) for k in range(256)]
+        cells, notes, _ = self.combine(*mods)
+        self.assertEqual((cells[0][0], cells[1][:3], cells[2][:2]), (1, [50] * 3, [60] * 2))
+        self.has(notes, 'raster: m255: 2 cell(s) painted')
+        mods[255] = ('m255', [('a', {'runs': [[1, 0, 3, 51]]})])
+        cells, notes, _ = self.combine(*mods)
+        self.assertEqual(cells[1][:3], [50] * 3)
+        self.has(notes, 'left out: m255: 3 of its raster cells')
+
     def test_same_region_is_not_lost(self):
         _, notes, _ = self.combine(('high', [('a', {'runs': [[1, 0, 4, 50]]})]),
                                    ('low', [('a', {'runs': [[1, 2, 4, 50]]})]))

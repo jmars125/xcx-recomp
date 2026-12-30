@@ -1,0 +1,347 @@
+{
+  "x-note": [
+    "What the game takes in a mod's files, and what it does with a mistake. tools/gen_mod_rules.py writes the game's note table",
+    "(runtime/mod_notes_rules.inc) from it. The files that read a mod for real decide;",
+    "tests/mod_check_test.py holds this file against them. README.md here says what each word means."
+  ],
+  "format": 1,
+  "files": {
+    "mod.json": {"type": "top", "bytes": 1048576, "bytes-with-script": 65536, "levels": 32},
+    "mod.ini": {"type": "ini", "bytes": 4096}
+  },
+  "script": {"bytes": 65536},
+  "words": {
+    "categories": ["other", "battle", "exploration", "story", "characters", "gear", "visuals", "audio", "interface", "quality-of-life", "cheats", "online", "classic", "progress", "content"],
+    "languages": ["en", "ja", "fr", "de", "it", "es", "ko", "nl", "pt", "zh-Hans", "zh-Hant"],
+    "events": ["enemy.defeated", "save.loaded", "zone.entered", "fast.traveled", "party.wiped", "zone.moved", "city.entered", "chest.dropped"],
+    "actions": ["set", "add", "sub", "flag", "give", "toast", "tutorial", "feat-add", "feat-raise"]
+  },
+  "types": {
+    "any": {"x-note": "Not looked at here.", "kind": "any"},
+    "t64": {"x-note": "The card's texts and lists: runtime/mod_catalog_card.c. What is too long is cut.", "kind": "text", "wrong": "value", "over": "cut", "max": 64},
+    "t96": {"kind": "text", "wrong": "value", "over": "cut", "max": 96},
+    "t160": {"kind": "text", "wrong": "value", "over": "cut", "max": 160},
+    "t399": {"kind": "text", "wrong": "value", "over": "value", "max": 399},
+    "link": {"kind": "link", "wrong": "value"},
+    "picture": {"kind": "picture", "wrong": "value"},
+    "lang160": {"kind": "map", "wrong": "value", "languages": true, "item": "t160"},
+    "points": {"kind": "list", "wrong": "value", "over": "cut", "max": 6, "item": "t160"},
+    "shot-object": {"kind": "object", "wrong": "entry", "keys": {
+      "file": {"takes": "picture", "need": true},
+      "caption": {"takes": "t160"},
+      "text": {"takes": "lang160"}
+    }},
+    "shot": {"kind": "picture", "wrong": "entry", "object": "shot-object"},
+    "gallery": {"kind": "list", "wrong": "value", "over": "cut", "max": 8, "item": "shot"},
+    "category": {"kind": "category", "wrong": "value"},
+    "categories": {"kind": "list", "wrong": "value", "item": "category", "text": "category"},
+    "tag": {"kind": "tag", "wrong": "entry"},
+    "tags": {"kind": "list", "wrong": "value", "over": "cut", "max": 8, "item": "tag"},
+    "bool": {"kind": "bool", "wrong": "value"},
+    "hue": {"kind": "whole", "wrong": "value", "max": 359},
+    "links": {"kind": "object", "wrong": "value", "keys": {
+      "docs": {"takes": "link"},
+      "source": {"takes": "link"},
+      "support": {"takes": "link"}
+    }},
+    "card-words": {"kind": "object", "wrong": "value", "keys": {
+      "name": {"takes": "t96"},
+      "tagline": {"takes": "t160"},
+      "points": {"takes": "points"},
+      "saves_need": {"takes": "t399"}
+    }},
+    "card-langs": {"kind": "map", "wrong": "value", "languages": true, "item": "card-words"},
+    "card": {"kind": "object", "wrong": "value", "keys": {
+      "author": {"takes": "t64"},
+      "tagline": {"takes": "t160"},
+      "points": {"takes": "points"},
+      "category": {"takes": "categories"},
+      "tags": {"takes": "tags"},
+      "library": {"takes": "bool"},
+      "cover": {"takes": "picture"},
+      "icon": {"takes": "picture"},
+      "gallery": {"takes": "gallery"},
+      "shots": {"takes": "gallery"},
+      "hue": {"takes": "hue"},
+      "video": {"takes": "link"},
+      "links": {"takes": "links"},
+      "text": {"takes": "card-langs"}
+    }},
+    "credit-names": {"kind": "list", "wrong": "value", "over": "cut", "max": 16, "item": "t64"},
+    "credit": {"kind": "object", "wrong": "entry", "keys": {
+      "group": {"takes": "t96", "need": true},
+      "names": {"takes": "credit-names"},
+      "line": {"takes": "t160"},
+      "text": {"takes": "lang160"}
+    }},
+    "credits": {"kind": "list", "wrong": "value", "over": "cut", "max": 8, "item": "credit"},
+    "saves-which": {"kind": "word", "wrong": "saves", "words": ["every", "new", "marked", "none"]},
+    "saves-flag": {"kind": "name", "wrong": "saves", "over": "saves", "min": 1, "max": 95},
+    "saves-need": {"kind": "object", "wrong": "saves", "keys": {
+      "which": {"takes": "saves-which", "need": true},
+      "flag": {"takes": "saves-flag"},
+      "text": {"takes": "t399"}
+    }},
+    "scope": {"kind": "word", "wrong": "default", "words": ["all", "save"]},
+    "coop": {"kind": "word", "wrong": "default", "words": ["shared", "local", "never"]},
+    "applies": {"kind": "word", "wrong": "default", "words": ["live", "area", "load", "restart"]},
+    "mod-id": {"kind": "id", "wrong": "entry", "max": 64},
+    "mod-range": {"x-note": "A mod with a range that can't be used stays in the list, and counts as not met.", "kind": "text", "wrong": "value", "over": "value", "max": 31},
+    "dep-object": {"kind": "object", "wrong": "entry", "keys": {
+      "id": {"takes": "mod-id", "need": true},
+      "version": {"takes": "mod-range"}
+    }},
+    "dep": {"kind": "id", "wrong": "entry", "max": 64, "object": "dep-object"},
+    "deps": {"kind": "list", "wrong": "value", "over": "cut", "max": 16, "item": "dep"},
+    "capability": {"kind": "id", "wrong": "mod", "max": 63},
+    "requires": {"x-note": "What keeps a whole mod out: runtime/mod_state.c (mod_requires_unmet), runtime/mod_whole.c.", "kind": "list", "wrong": "mod", "item": "capability"},
+    "game-version": {"kind": "versions", "wrong": "mod"},
+    "game-versions": {"kind": "list", "wrong": "mod", "over": "mod", "max": 8, "item": "game-version"},
+    "all-or-nothing": {"kind": "bool", "wrong": "mod"},
+    "when": {"kind": "when", "wrong": "mod"},
+    "folder": {"kind": "folder", "wrong": "mod"},
+    "variant": {"kind": "object", "wrong": "mod", "unknown": "mod", "x-keys": true, "keys": {
+      "when": {"takes": "when", "need": true},
+      "romfs": {"takes": "folder", "need": true}
+    }},
+    "variants": {"kind": "list", "wrong": "mod", "over": "mod", "max": 8, "item": "variant"},
+    "name": {"x-note": "The names of what a mod adds: runtime/mod_state.c (manifest_read), runtime/mod_strict.c. A list that is something else is skipped; a wrong entry, or a name it can't keep, loses them all.", "kind": "name", "wrong": "names", "over": "names", "min": 1, "max": 95},
+    "number32": {"kind": "whole", "wrong": "names", "max": "u32"},
+    "answer": {"kind": "answer", "wrong": "value"},
+    "neighbor": {"kind": "name", "wrong": "value", "over": "value", "max": 159},
+    "region-set": {"kind": "id", "wrong": "value", "max": 63},
+    "game-region": {"kind": "whole", "wrong": "names", "over": "entry", "max": 23},
+    "ref": {"kind": "name", "wrong": "names"},
+    "refs": {"kind": "list", "wrong": "value", "over": "cut", "max": 8, "item": "ref"},
+    "table": {"kind": "name", "wrong": "names", "min": 1, "max": 0},
+    "flag": {"kind": "object", "wrong": "names", "keys": {
+      "name": {"takes": "name", "need": true},
+      "type": {"takes": "number32"},
+      "answer": {"takes": "answer"},
+      "id": {"takes": "number32", "number": true}
+    }},
+    "region-object": {"kind": "object", "wrong": "names", "keys": {
+      "name": {"takes": "name", "need": true},
+      "after": {"takes": "neighbor"},
+      "before": {"takes": "neighbor"},
+      "set": {"takes": "region-set"},
+      "game": {"takes": "game-region"},
+      "id": {"takes": "number32", "number": true}
+    }},
+    "reward": {"kind": "object", "wrong": "names", "keys": {
+      "name": {"takes": "name", "need": true},
+      "index": {"takes": "number32", "number": true}
+    }},
+    "row": {"kind": "object", "wrong": "names", "keys": {
+      "name": {"takes": "name", "need": true},
+      "table": {"takes": "table", "need": true},
+      "refs": {"takes": "refs", "number": true},
+      "id": {"takes": "number32", "number": true}
+    }},
+    "place": {"kind": "object", "wrong": "names", "keys": {
+      "name": {"takes": "name", "need": true},
+      "id": {"takes": "number32", "number": true}
+    }},
+    "flags": {"kind": "list", "wrong": "value", "item": "flag"},
+    "rewards": {"kind": "list", "wrong": "value", "item": "reward"},
+    "rows": {"kind": "list", "wrong": "value", "item": "row"},
+    "places": {"kind": "list", "wrong": "value", "item": "place"},
+    "regions": {"kind": "list", "wrong": "value", "over": "cut", "max": 16, "item": "region-object"},
+    "feature": {"kind": "id", "wrong": "names", "max": 63},
+    "features": {"kind": "list", "wrong": "value", "over": "cut", "max": 8, "item": "feature"},
+    "option": {"kind": "option", "wrong": "value"},
+    "option-keys": {"kind": "map", "wrong": "value", "item": "option"},
+    "options": {"kind": "map", "wrong": "value", "item": "option-keys"},
+    "p96": {"x-note": "The settings page: runtime/mod_page.c. One mistake and there is no page.", "kind": "text", "wrong": "settings", "over": "settings", "min": 1, "max": 96},
+    "p400": {"kind": "text", "wrong": "settings", "over": "settings", "min": 1, "max": 400},
+    "p32": {"kind": "text", "wrong": "settings", "over": "settings", "min": 1, "max": 32},
+    "page-id": {"kind": "id", "wrong": "settings", "max": 64},
+    "page-bool": {"kind": "bool", "wrong": "settings"},
+    "page-whole": {"kind": "whole", "wrong": "settings", "min": -1000000, "max": 1000000},
+    "page-type": {"kind": "word", "wrong": "settings", "words": ["bool", "integer", "enum"]},
+    "page-applies": {"kind": "word", "wrong": "settings", "words": ["live", "next-start"]},
+    "page-aliases": {"kind": "list", "wrong": "settings", "over": "settings", "max": 8, "item": "p32"},
+    "page-needs": {"kind": "text", "wrong": "settings", "over": "settings", "min": 1, "max": 96},
+    "page-form": {"kind": "text", "wrong": "settings", "over": "settings"},
+    "page-option": {"kind": "object", "wrong": "settings", "unknown": "settings", "x-keys": true, "keys": {
+      "id": {"takes": "page-id", "need": true, "once": true},
+      "label": {"takes": "p96", "need": true, "once": true},
+      "description": {"takes": "p400", "once": true}
+    }},
+    "page-options": {"kind": "list", "wrong": "settings", "over": "settings", "min": 2, "max": 8, "item": "page-option"},
+    "field": {"x-note": "\"default\", \"min\", \"max\" and \"options\" follow the field's \"type\"; the walk picks page-bool, page-whole, page-form or page-options.", "kind": "object", "wrong": "settings", "unknown": "settings", "x-keys": true, "keys": {
+      "id": {"takes": "page-id", "need": true, "once": true},
+      "label": {"takes": "p96", "need": true, "once": true},
+      "type": {"takes": "page-type", "need": true, "once": true},
+      "default": {"takes": "any", "need": true, "once": true},
+      "min": {"takes": "any", "once": true},
+      "max": {"takes": "any", "once": true},
+      "options": {"takes": "any", "once": true},
+      "description": {"takes": "p400", "once": true},
+      "applies": {"takes": "page-applies", "once": true},
+      "shown_when": {"takes": "page-form", "once": true},
+      "aliases": {"takes": "page-aliases", "once": true},
+      "needs": {"takes": "page-needs", "once": true}
+    }},
+    "fields": {"kind": "list", "wrong": "settings", "over": "settings", "min": 1, "max": 8, "item": "field"},
+    "section": {"kind": "object", "wrong": "settings", "unknown": "settings", "x-keys": true, "keys": {
+      "id": {"takes": "page-id", "need": true, "once": true},
+      "title": {"takes": "p96", "need": true, "once": true},
+      "description": {"takes": "p400", "once": true},
+      "fields": {"takes": "fields", "need": true, "once": true}
+    }},
+    "sections": {"kind": "list", "wrong": "settings", "over": "settings", "min": 1, "max": 4, "item": "section"},
+    "page-version": {"kind": "whole", "wrong": "settings", "min": 1, "max": 2},
+    "page-lang": {"kind": "map", "wrong": "settings", "item": "any"},
+    "page-langs": {"kind": "map", "wrong": "settings", "over": "settings", "max": 8, "item": "page-lang"},
+    "page-2": {"kind": "object", "wrong": "settings", "unknown": "settings", "x-keys": true, "keys": {
+      "version": {"takes": "page-version", "need": true, "once": true},
+      "id": {"takes": "page-id", "need": true, "once": true},
+      "title": {"takes": "p96", "need": true, "once": true},
+      "description": {"takes": "p400", "once": true},
+      "fields": {"takes": "fields", "once": true},
+      "sections": {"takes": "sections", "once": true},
+      "text": {"takes": "page-langs", "once": true}
+    }},
+    "field-1": {"x-note": "A version 1 page skips keys it doesn't know, so what only version 2 reads is an unknown key there.", "kind": "object", "wrong": "settings", "keys": {
+      "id": {"takes": "page-id", "need": true, "once": true},
+      "label": {"takes": "p96", "need": true, "once": true},
+      "type": {"takes": "page-type", "need": true, "once": true},
+      "default": {"takes": "any", "need": true, "once": true},
+      "min": {"takes": "any", "once": true},
+      "max": {"takes": "any", "once": true},
+      "options": {"takes": "any", "once": true}
+    }},
+    "fields-1": {"kind": "list", "wrong": "settings", "over": "settings", "min": 1, "max": 8, "item": "field-1"},
+    "page-1": {"kind": "object", "wrong": "settings", "keys": {
+      "version": {"takes": "page-version", "need": true, "once": true},
+      "id": {"takes": "page-id", "need": true, "once": true},
+      "title": {"takes": "p96", "need": true, "once": true},
+      "fields": {"takes": "fields-1", "need": true, "once": true},
+      "actions": {"takes": "any", "once": true}
+    }},
+    "settings": {"kind": "settings", "wrong": "settings"},
+    "l-text": {"x-note": "\"logic\": runtime/mod_rules.c (compile). One mistake and none of the rules run, a key it doesn't know included, \"x-\" too.", "kind": "text", "wrong": "rules", "over": "rules", "min": 1, "max": 0},
+    "l-keep": {"kind": "word", "wrong": "rules", "over": "rules", "words": ["save", "load"]},
+    "l-max": {"kind": "whole", "wrong": "rules", "over": "rules", "max": "u32"},
+    "l-value": {"kind": "object", "wrong": "rules", "over": "rules", "unknown": "rules", "keys": {
+      "keep": {"takes": "l-keep"},
+      "max": {"takes": "l-max"}
+    }},
+    "l-values": {"kind": "map", "wrong": "rules", "over": "rules", "names": true, "max": 32, "item": "l-value"},
+    "l-toast": {"kind": "text", "wrong": "rules", "over": "rules", "min": 1, "max": 95},
+    "l-row": {"kind": "list", "wrong": "rules", "over": "rules", "min": 2, "max": 2, "item": "l-max"},
+    "l-table": {"kind": "list", "wrong": "rules", "over": "rules", "min": 1, "max": 32, "item": "l-row"},
+    "l-tables": {"kind": "map", "wrong": "rules", "over": "rules", "names": true, "max": 8, "item": "l-table"},
+    "l-langs": {"kind": "map", "wrong": "rules", "over": "rules", "min": 1, "max": 10, "item": "l-toast"},
+    "l-texts": {"kind": "map", "wrong": "rules", "over": "rules", "names": true, "max": 16, "item": "l-langs"},
+    "l-answer": {"kind": "object", "wrong": "rules", "over": "rules", "unknown": "rules", "keys": {
+      "from": {"takes": "l-text", "need": true},
+      "through": {"takes": "l-text"}
+    }},
+    "l-answers": {"x-note": "One for each question the game asks (runtime/mod_rules.c: questions).", "kind": "map", "wrong": "rules", "over": "rules", "max": 1, "item": "l-answer"},
+    "l-feat-name": {"kind": "text", "wrong": "rules", "over": "rules", "min": 1, "max": 63, "object": "l-feat-name-langs"},
+    "l-feat-name-langs": {"kind": "map", "wrong": "rules", "over": "rules", "max": 10, "item": "l-feat-name-text"},
+    "l-feat-name-text": {"kind": "text", "wrong": "rules", "over": "rules", "min": 1, "max": 63},
+    "l-feat-desc": {"kind": "text", "wrong": "rules", "over": "rules", "min": 1, "max": 191, "object": "l-feat-desc-langs"},
+    "l-feat-desc-langs": {"kind": "map", "wrong": "rules", "over": "rules", "max": 10, "item": "l-feat-desc-text"},
+    "l-feat-desc-text": {"kind": "text", "wrong": "rules", "over": "rules", "min": 1, "max": 191},
+    "l-feat-id": {"kind": "id", "wrong": "rules", "over": "rules", "max": 24},
+    "l-goals": {"kind": "list", "wrong": "rules", "over": "rules", "min": 4, "max": 4, "item": "l-max"},
+    "l-record": {"kind": "object", "wrong": "rules", "over": "rules", "unknown": "rules", "keys": {
+      "id": {"takes": "l-feat-id", "need": true},
+      "name": {"takes": "l-feat-name", "need": true},
+      "desc": {"takes": "l-feat-desc", "need": true},
+      "goals": {"takes": "l-goals", "need": true}
+    }},
+    "l-records": {"kind": "list", "wrong": "rules", "over": "rules", "min": 1, "max": 8, "item": "l-record"},
+    "l-bool": {"kind": "bool", "wrong": "rules", "over": "rules"},
+    "l-feats": {"kind": "object", "wrong": "rules", "over": "rules", "unknown": "rules", "keys": {
+      "title": {"takes": "l-feat-name", "need": true},
+      "compact": {"takes": "l-bool"},
+      "records": {"takes": "l-records", "need": true}
+    }},
+    "l-event": {"kind": "word", "wrong": "rules", "min": 1, "words": "events"},
+    "l-events": {"kind": "list", "wrong": "rules", "over": "rules", "min": 1, "max": 0, "item": "l-event", "text": "l-event"},
+    "l-lines": {"kind": "list", "wrong": "rules", "over": "rules", "max": 8, "item": "l-text"},
+    "l-action": {"kind": "first-word", "wrong": "rules", "min": 1, "words": "actions"},
+    "l-actions": {"kind": "list", "wrong": "rules", "over": "rules", "max": 8, "item": "l-action"},
+    "l-rule": {"kind": "object", "wrong": "rules", "over": "rules", "unknown": "rules", "keys": {
+      "on": {"takes": "l-events", "need": true},
+      "if": {"takes": "l-lines"},
+      "do": {"takes": "l-actions"},
+      "else": {"takes": "l-actions"}
+    }},
+    "l-rules": {"kind": "list", "wrong": "rules", "over": "rules", "max": 64, "item": "l-rule"},
+    "l-logic": {"kind": "object", "wrong": "rules", "over": "rules", "unknown": "rules", "keys": {
+      "values": {"takes": "l-values"},
+      "tables": {"takes": "l-tables"},
+      "texts": {"takes": "l-texts"},
+      "feats": {"takes": "l-feats", "once": true},
+      "answers": {"takes": "l-answers"},
+      "rules": {"takes": "l-rules"}
+    }},
+    "was-name-object": {"kind": "object", "wrong": "entry", "keys": {
+      "key": {"takes": "mod-id", "need": true},
+      "values": {"takes": "was-values"}
+    }},
+    "was-values": {"kind": "map", "wrong": "entry", "over": "cut", "max": 16, "item": "any"},
+    "was-name": {"kind": "id", "wrong": "entry", "max": 64, "object": "was-name-object"},
+    "was-names": {"kind": "list", "wrong": "entry", "over": "cut", "max": 8, "item": "was-name"},
+    "was-settings": {"kind": "map", "wrong": "entry", "item": "was-names"},
+    "was": {"x-note": "Old names of settings and options: runtime/mod_was.c. A mistake costs its own entry. What needs the settings page (a name it doesn't have, one still in use) is that file's own answer.", "kind": "object", "wrong": "entry", "keys": {
+      "settings": {"takes": "was-settings"}
+    }},
+    "top-id": {"kind": "id", "wrong": "names", "max": 63},
+    "top-version": {"kind": "name", "wrong": "names", "over": "names", "max": 31},
+    "script": {"kind": "script", "wrong": "script"},
+    "art": {"x-note": "Arts done from a foe's back or side: runtime/squad_position.c.", "kind": "whole", "wrong": "entry", "over": "entry", "min": 1, "max": 2047},
+    "arts": {"kind": "list", "wrong": "value", "item": "art"},
+    "positions": {"kind": "object", "wrong": "value", "keys": {"back": {"takes": "arts"}, "side": {"takes": "arts"}}},
+    "api": {"kind": "whole", "wrong": "script", "min": 1, "max": 2},
+    "build": {"kind": "word", "wrong": "mod", "words": ["facial-hair"]},
+    "top": {"x-note": "mod.json itself.", "kind": "object", "wrong": "file", "keys": {
+      "id": {"takes": "top-id"},
+      "name": {"takes": "t96"},
+      "version": {"takes": "top-version"},
+      "card": {"takes": "card"},
+      "scope": {"takes": "scope"},
+      "coop": {"takes": "coop"},
+      "applies": {"takes": "applies"},
+      "depends": {"takes": "deps"},
+      "conflicts": {"takes": "deps"},
+      "settings": {"takes": "settings", "once": true},
+      "was": {"takes": "was"},
+      "requires": {"takes": "requires"},
+      "game_versions": {"takes": "game-versions"},
+      "all_or_nothing": {"takes": "all-or-nothing"},
+      "logic": {"takes": "l-logic"},
+      "script": {"takes": "script"},
+      "tutorial": {"takes": "any"},
+      "draw": {"takes": "any"},
+      "menu": {"takes": "any"},
+      "positions": {"takes": "positions"},
+      "api": {"takes": "api"},
+      "build": {"takes": "build"},
+      "features": {"takes": "features"},
+      "options": {"takes": "options"},
+      "variants": {"takes": "variants"},
+      "flags": {"takes": "flags"},
+      "regions": {"takes": "regions"},
+      "rewards": {"takes": "rewards"},
+      "rows": {"takes": "rows"},
+      "sites": {"takes": "places"},
+      "credits": {"takes": "credits"},
+      "saves_need": {"takes": "saves-need"}
+    }},
+    "ini": {"x-note": "mod.ini: runtime/mod_package.c (manifest). Any mistake and the script doesn't run.", "kind": "object", "wrong": "script", "unknown": "script", "keys": {
+      "id": {"takes": "any", "need": true},
+      "api": {"takes": "any", "need": true},
+      "language": {"takes": "any", "need": true},
+      "version": {"takes": "any", "need": true},
+      "name": {"takes": "any"},
+      "coop": {"takes": "any"},
+      "requires": {"takes": "any"}
+    }}
+  }
+}

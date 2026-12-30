@@ -1,0 +1,30 @@
+{
+  "id": "reef",
+  "name": "Reef",
+  "version": "1.0.0",
+  "flags": [
+    {
+      "name": "found",
+      "type": 1
+    }
+  ],
+  "logic": {
+    "values": {
+      "n": {}
+    },
+    "rules": [
+      {
+        "on": "enemy.defeated",
+        "do": [
+          "add n 1"
+        ]
+      },
+      {
+        "on": "enemy.defeated",
+        "do": [
+          "flag seen 1"
+        ]
+      }
+    ]
+  }
+}

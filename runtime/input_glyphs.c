@@ -109,7 +109,9 @@ static GlyphDecision decide(int preference, int source, int family, int layout, 
         uint8_t inputs[INPUT_BINDING_MAX];
         int count = d.style == GLYPH_KEYBOARD ? input_map_keys_of(map, actions[n], inputs, sizeof inputs) :
                     input_map_pads_of(map, actions[n], layout, inputs, sizeof inputs);
-        if (count != 1) { d.reason = "Original virtual labels: a guide action is unbound or has multiple bindings"; goto fallback; }
+        // Of several keys the prompts show the first, as the Controls tab lists them.
+        if (!count) { d.reason = "Original virtual labels: a guide action is unbound"; goto fallback; }
+        if (d.style != GLYPH_KEYBOARD && count > 1) { d.reason = "Original virtual labels: a guide action has several controller buttons"; goto fallback; }
         if (d.style == GLYPH_KEYBOARD && inputs[0] == KEY_NONE) { d.reason = "Original virtual labels: unsupported keyboard label"; goto fallback; }
         if (d.style == GLYPH_KEYBOARD) {
             for (int i = 0; i < map->nkeys; i++) if (map->keys[i].key == inputs[0] && map->keys[i].action != actions[n]) {

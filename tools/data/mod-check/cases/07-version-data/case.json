@@ -1,0 +1,6 @@
+{
+  "about": "A version of two numbers, no script",
+  "game": {"rules": "used"},
+  "notes": [],
+  "setup": {"kind": "romfs"}
+}

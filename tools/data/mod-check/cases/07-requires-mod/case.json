@@ -1,0 +1,13 @@
+{
+  "about": "requires names another mod, where only what the game can do goes",
+  "game": {
+    "whole": "lost",
+    "rules": "used"
+  },
+  "notes": [
+    "error requires-unmet mod mod.json:5 requires"
+  ],
+  "setup": {
+    "kind": "romfs"
+  }
+}

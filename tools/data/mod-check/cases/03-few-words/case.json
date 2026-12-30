@@ -1,0 +1,5 @@
+{
+  "about": "An action that ends before its number",
+  "game": {"rules": "lost"},
+  "notes": ["error rules-refused rules mod.json:22 logic.rules[1].else[0]"]
+}

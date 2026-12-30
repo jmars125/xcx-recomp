@@ -167,6 +167,40 @@ class ModIds(unittest.TestCase):
 
     # ---- two region mods with the same hand-picked numbers
 
+    @needs_c
+    def test_a_row_of_an_older_whole_table_finds_its_number(self):
+        # the mod's copy is from before the game got condition rows 20 and 21 (its own row was number 20 then)
+        g, m = game(), game()
+        del m[1].rows[19:]
+        m[1].rows.append((0x5001, 777))                       # its row 19, declared
+        end = g[1].base + len(g[1].rows)
+        local = g[1].base + 19
+
+        def ids(number):
+            return {'a': [{'kind': 'row', 'name': 'cond', 'table': '<%08X>' % COND, 'local': local, 'number': number}]}
+        m[0].rows[3] = m[0].rows[3][:2] + (local,) + m[0].rows[3][3:]      # points at it
+        for number in (end, end + 3):
+            out, notes = self.merge(g, [('a', m, {})], ids(number))
+            self.assertEqual(out[COND].rows[:len(g[1].rows)], g[1].rows)
+            self.assertEqual(out[COND].rows[number - g[1].base], (0x5001, 777))
+            self.assertEqual(out[NAMES].rows[3][2], number)
+            self.assertEqual([r[2] for i, r in enumerate(out[NAMES].rows) if i != 3], [r[2] for i, r in enumerate(g[0].rows) if i != 3])
+            self.assertFalse([n for n in notes if n.startswith(('left out', 'caveat'))], notes)
+        # given the number its file uses, which is the game's now: the row is there, and the report says what finds it
+        out, notes = self.merge(g, [('a', m, {})], ids(local))
+        self.assertEqual(out[COND].rows, g[1].rows + [(0x5001, 777)])
+        self.has(notes, 'left out: a: its row "cond"', 'the game has a row of its own at the number it was given')
+        self.has(notes, 'caveat: a: table %08X: 1 of the rows it adds comes after' % COND)
+
+    @needs_c
+    def test_a_declared_row_is_never_the_games_with_another_key(self):
+        g, m = game(), game()
+        m[1].rows[20] = (0x5001, 20)                          # all else in it is the game's row 21's
+        local = g[1].base + 20
+        ids = {'a': [{'kind': 'row', 'name': 'cond', 'table': '<%08X>' % COND, 'local': local, 'number': local + 1}]}
+        out, notes = self.merge(g, [('a', m, {})], ids)
+        self.assertEqual(out[COND].rows, g[1].rows + [(0x5001, 20)])
+
     def test_two_mods_with_the_same_numbers_combine_once_the_lower_ones_move(self):
         a, b = region_mod(b'a'), region_mod(b'b')
         ids = {'a': ids_of(), 'b': ids_of(given=((26, 27), 0xC002, 0x8004, 33, 24))}

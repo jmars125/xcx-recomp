@@ -33,7 +33,8 @@ static int question_up(uint64_t ui, uint64_t now) {
         return __atomic_load_n(&answer, __ATOMIC_RELAXED);
     uint64_t a = ui + CREATOR_UI_STATE, page = a & ~0xfffull, end;
     int st = plat_mem_state(page, page + 0x1000, &end);
-    int up = (st == PLAT_PROT_RW || st == PLAT_PROT_READ) && LD32(a) == CREATOR_UI_QUESTION;
+    uint32_t state = st == PLAT_PROT_RW || st == PLAT_PROT_READ ? LD32(a) : 0;
+    int up = state == CREATOR_UI_QUESTION || state == CREATOR_UI_QUESTION_EDIT;
     __atomic_store_n(&answer, up, __ATOMIC_RELAXED);
     __atomic_store_n(&asked_ui, ui, __ATOMIC_RELAXED);
     __atomic_store_n(&asked_at, now, __ATOMIC_RELEASE);
@@ -50,4 +51,10 @@ uint64_t creator_ui(void) {
     if (__atomic_compare_exchange_n(&ui_obj, &ui, 0, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
         rt_log("creator: UI object %#llx gone", (unsigned long long)ui);
     return 0;
+}
+
+uint64_t creator_ui_ctl(uint64_t ui) {
+    uint64_t holder = LD64(ui + CREATOR_UI_CHAR);
+    uint64_t w = holder ? LD64(holder + 0x28) : 0;
+    return w ? LD64(w + 0x7e8) : 0;
 }

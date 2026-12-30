@@ -1,5 +1,6 @@
 # The data table merge's tests on Linux and Windows: the writer's round trip and the merge rules of docs/bdat-merge.md
-# (tests/bdat_merge_test.py, through tests/bdat_merge_check.c built from runtime/bdat_merge.c and gimk_merge.c), the
+# (tests/bdat_merge_test.py, through tests/bdat_merge_check.c built from runtime/bdat_merge.c and gimk_merge.c), the same
+# on damaged files (tests/bdat_merge_damage_test.py), the files kept of a merge (tests/bdat_merge_serve_test.py), the
 # world raster's paint files of docs/region-paint.md (tests/region_paint_test.py, through the same driver) and the
 # charts past it (tests/far_zone_test.py, runtime/far_zone.c with the rest stubbed out), a zone's
 # placement files combined (tests/gimk_merge_test.py), and the F1 Mods tab's
@@ -29,6 +30,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run of its previous one. A run on master is never canceled: the next one
+# waits, and of several quick merges only the newest is kept waiting (as in pr-checks.yml).
+concurrency:
+  group: bdat-merge-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     strategy:
@@ -40,6 +47,7 @@ jobs:
           - runner: windows-2025
             clang: C:\msys64\ucrt64\bin\clang.exe
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -64,6 +72,9 @@ jobs:
           # The tests skip themselves without clang; here that would be a pass that tested nothing.
           "$XCX_CLANG" --version
           python tests/bdat_merge_test.py -v
+          python tests/bdat_merge_serve_test.py -v
+          # damaged files, with the address checker (Linux: the Windows runner's clang has none of its own)
+          if [ "$RUNNER_OS" = Linux ]; then python tests/bdat_merge_damage_test.py -v; fi
           python tests/region_paint_test.py -v
           python tests/far_zone_test.py -v
           python tests/mods_priority_test.py -v
@@ -88,19 +99,15 @@ jobs:
       # the library's lists in mod_library.c; Restart in main.c) and the platform file it needs file times, file
       # identities and the restart's process start from are built only with the whole game, which these runners don't
       # build; compile them here so a mistake on either system shows.
-      # linux.c's one SDL call gets a declaration of its own, since the runner has no SDL3 package.
       - name: Compile the merge's game side
         shell: bash
         env:
           CLANG: ${{ matrix.clang }}
         run: |
           export PATH="/c/msys64/ucrt64/bin:$PATH"
-          stub="$RUNNER_TEMP/sdl"
-          mkdir -p "$stub/SDL3"
-          printf '#include <stdbool.h>\nbool SDL_SetClipboardText(const char *text);\n' > "$stub/SDL3/SDL_clipboard.h"
           plat=runtime/platform/linux.c
           if [ "$RUNNER_OS" = Windows ]; then plat=runtime/platform/win32.c; fi
           for f in runtime/bdat_merge_serve.c runtime/gimk_merge.c runtime/mod_ids.c runtime/mod_strict.c runtime/mod_whole.c runtime/romfs_mods.c runtime/creator_layout.c runtime/mod_library.c runtime/main.c \
                    runtime/fs_host.c "$plat"; do
-            "$CLANG" -std=gnu11 -fsyntax-only -Wall -Werror=implicit-function-declaration -Iruntime -I"$stub" "$f"
+            "$CLANG" -std=gnu11 -fsyntax-only -Wall -Werror=implicit-function-declaration -Iruntime "$f"
           done

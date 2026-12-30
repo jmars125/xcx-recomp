@@ -1,0 +1,6 @@
+{
+  "about": "\"version\" given twice",
+  "game": {"rules": "used"},
+  "notes": ["info key-twice none mod.json:5 version"],
+  "setup": {"kind": "romfs"}
+}

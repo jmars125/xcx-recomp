@@ -1,0 +1,6 @@
+{
+  "about": "A script named by mod.json, right as it is",
+  "game": {"script": "used", "coop": "shared"},
+  "notes": [],
+  "setup": {"kind": "lua"}
+}

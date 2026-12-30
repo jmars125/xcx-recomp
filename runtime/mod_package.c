@@ -92,7 +92,7 @@ static int manifest(ModPackage *m,char *s,size_t size) {
             else if (!strcmp(line,"language")) { field=4; if (strcmp(value,"lua55-basic-v1")) {strcpy(m->diagnostic,"Incompatible language: requires lua55-basic-v1.");return 0;} }
             else if (!strcmp(line,"version")) { field=8; if (!version(value)) {strcpy(m->diagnostic,"Invalid package version; expected three numeric components.");return 0;} strcpy(m->version,value); }
             else if (!strcmp(line,"name")) { field=32; if (!*value || strlen(value)>96) return 0; strcpy(m->name,value); }
-            else if (!strcmp(line,"coop")) { field=64; if (strcmp(value,"shared") && strcmp(value,"local")) {strcpy(m->diagnostic,"Invalid coop; expected shared or local.");return 0;} m->local=value[0]=='l'; }
+            else if (!strcmp(line,"coop")) { field=64; if (strcmp(value,"shared") && strcmp(value,"local") && strcmp(value,"never")) {strcpy(m->diagnostic,"Invalid coop; expected shared, local or never.");return 0;} m->local=value[0]=='l'; }
             else if (!strcmp(line,"requires")) {
                 field=16;
                 while (*value) {
@@ -112,26 +112,31 @@ static int manifest(ModPackage *m,char *s,size_t size) {
     return (fields&15)==15;
 }
 // A package without mod.ini: its mod.json (the data mods' file, docs/mod-state.md) may name its script
-// ("script": "main.lua", a file name of lower case letters, digits, '_' and '-' ending in .lua) with "version" (x.y.z;
-// a bare number N reads as N.0.0), "name", "api" (1 or 2, default 2) and "coop" ("shared", the default, or "local"). Its "id", when there, must be the folder's.
+// ("script": "main.lua", a file name of lower case letters, digits, '_' and '-' ending in .lua, or in .wasm: mod_wasm.h) with "version" (x.y.z;
+// a bare number N reads as N.0.0), "name", "api" (1 or 2, default 2) and "coop" ("shared", the default, "local", or "never":
+// the mod isn't for co-op, runtime/mod_catalog_running.h). Its "id", when there, must be the folder's.
 // Only these top-level members are read. Escaped characters in strings are stepped over (so a card's "Kill \"Chain\""
 // placed before "script" loses nothing); a value read here that holds one is not read, and the key sought never has
 // one. 1 with the script's file name in script.
 static int json_manifest(ModPackage *m,const char *s,size_t size,char *script,size_t cap) {
     const char *end=s+size,*v;size_t n;int str;
     if((v=json_value(s,end,"id",&str,&n))&&(!str||n!=strlen(m->id)||memcmp(v,m->id,n)))return 0;
-    if(!(v=json_value(s,end,"script",&str,&n))||!str||n<5||n>=cap||memcmp(v+n-4,".lua",4))return 0;
-    for(size_t i=0;i<n-4;++i)if(!((v[i]>='a'&&v[i]<='z')||(v[i]>='0'&&v[i]<='9')||v[i]=='_'||v[i]=='-'))return 0;
+    if(!(v=json_value(s,end,"script",&str,&n))||!str||n>=cap)return 0;
+    const size_t stem=json_script_stem(v,n);if(!stem)return 0;m->wasm=stem==n-5;
+    for(size_t i=0;i<stem;++i)if(!((v[i]>='a'&&v[i]<='z')||(v[i]>='0'&&v[i]<='9')||v[i]=='_'||v[i]=='-'))return 0;
     memcpy(script,v,n);script[n]=0;
+    // a build that can't run it leaves the whole mod out only when mod.json says what it needs
+    if(m->wasm&&!json_lists(s,end,"requires","wasm-mods")){strcpy(m->diagnostic,"a .wasm script needs \"requires\": [\"wasm-mods\"] in mod.json");return 0;}
     m->api=2;if((v=json_value(s,end,"api",&str,&n))){if(str||n!=1||(v[0]!='1'&&v[0]!='2'))return 0;m->api=v[0]-'0';}
+    if(m->wasm&&m->api!=2){strcpy(m->diagnostic,"a .wasm script is api 2");return 0;}
     snprintf(m->version,sizeof m->version,"0.0.0");
     if((v=json_value(s,end,"version",&str,&n))&&str&&n&&n<24){char t[32];memcpy(t,v,n);t[n]=0;
         if(version(t))snprintf(m->version,sizeof m->version,"%s",t);else{int digits=1;for(size_t i=0;i<n;++i)digits&=t[i]>='0'&&t[i]<='9';if(digits&&n<10)snprintf(m->version,sizeof m->version,"%s.0.0",t);}}
     if((v=json_value(s,end,"name",&str,&n))&&str&&n&&n<=96){memcpy(m->name,v,n);m->name[n]=0;}
-    if((v=json_value(s,end,"coop",&str,&n))){if(!str||!((n==6&&!memcmp(v,"shared",6))||(n==5&&!memcmp(v,"local",5)))){strcpy(m->diagnostic,"Invalid \"coop\" in mod.json; expected \"shared\" or \"local\".");return 0;}m->local=n==5;}
+    if((v=json_value(s,end,"coop",&str,&n))){if(!str||!((n==6&&!memcmp(v,"shared",6))||(n==5&&(!memcmp(v,"local",5)||!memcmp(v,"never",5))))){strcpy(m->diagnostic,"Invalid \"coop\" in mod.json; expected \"shared\", \"local\" or \"never\".");return 0;}m->local=v[0]=='l';}
     return 1;
 }
-ModPlan *mod_packages_read(const char *root,ModLog log) {
+static ModPlan *plan_read(const char *root,ModLog log,void (*publish)(const ModView *)) {
     size_t length=0;
     char *enabled=snapshot(root,NULL,"enabled.txt",MOD_LIST_BYTES,&length);
     if (!enabled) { if (length) {diagnostic(log,"enabled.txt","unsafe, unreadable or oversized configuration; no packages loaded");return NULL;} enabled=calloc(1,1);length=0;if(!enabled)return NULL; }
@@ -181,18 +186,18 @@ ModPlan *mod_packages_read(const char *root,ModLog log) {
         if (!text && !length) { // no mod.ini: a mod.json that names a script
             text=snapshot(root,m->id,"mod.json",65536,&length);
             m->json=1;
-            if (!text || memchr(text,0,length) || !json_manifest(m,text,length,script,sizeof script)) { m->rejected=1; if(!m->diagnostic[0])strcpy(m->diagnostic,"no mod.ini, and no mod.json naming a .lua script with a valid id/api/version");diagnostic(log,m->id,m->diagnostic); }
+            if (!text || memchr(text,0,length) || !json_manifest(m,text,length,script,sizeof script)) { m->rejected=1; if(!m->diagnostic[0])strcpy(m->diagnostic,"no mod.ini, and no mod.json naming a .lua or .wasm script with a valid id/api/version");diagnostic(log,m->id,m->diagnostic); }
         } else if (!text || !manifest(m,text,length)) { m->rejected=1; if(!m->diagnostic[0])strcpy(m->diagnostic,"invalid manifest/API/language/version");diagnostic(log,m->id,m->diagnostic); }
         if (!m->api) m->api=1;
         free(text);
         if (m->rejected || !m->enabled) {
             ModView view={0};strcpy(view.id,m->id);snprintf(view.name,sizeof view.name,"%s",m->name[0]?m->name:m->id);strcpy(view.version,m->version);
             view.status=m->enabled?MOD_INCOMPATIBLE:MOD_DISABLED;
-            snprintf(view.diagnostic,sizeof view.diagnostic,"%s",m->enabled?"Manifest/API/language/version rejected":"Not enabled; restart after editing enabled.txt.");mod_ui_publish(&view);
+            snprintf(view.diagnostic,sizeof view.diagnostic,"%s",m->enabled?"Manifest/API/language/version rejected":"Not enabled; restart after editing enabled.txt.");publish(&view);
             m->rejected=1;continue;
         }
-        m->source=snapshot(root,m->id,script,MOD_SOURCE_LIMIT,&m->source_size);
-        if (!m->source || (m->source_size && (unsigned char)m->source[0]==27)) { m->rejected=1; strcpy(m->diagnostic,"missing/unsafe/oversized source or bytecode");diagnostic(log,m->id,m->diagnostic); }
+        m->source=snapshot(root,m->id,script,m->wasm?MOD_WASM_LIMIT:MOD_SOURCE_LIMIT,&m->source_size);
+        if (!m->source || (!m->wasm && m->source_size && (unsigned char)m->source[0]==27)) { m->rejected=1; strcpy(m->diagnostic,"missing/unsafe/oversized source or bytecode");diagnostic(log,m->id,m->diagnostic); }
     }
     for (int pass=0;pass<plan->count;++pass) for (int i=0;i<plan->count;++i) {
         ModPackage *m=&plan->mods[i]; if (m->rejected) continue;
@@ -210,11 +215,22 @@ ModPlan *mod_packages_read(const char *root,ModLog log) {
     for(int i=0;i<plan->count;++i) {
         ModPackage *m=&plan->mods[i];ModView view={0};strcpy(view.id,m->id);snprintf(view.name,sizeof view.name,"%s",m->name[0]?m->name:m->id);strcpy(view.version,m->version);
         view.status=!m->enabled?MOD_DISABLED:m->rejected?MOD_INCOMPATIBLE:MOD_STARTING;
-        if(view.status==MOD_DISABLED) strcpy(view.diagnostic,"Not enabled. Changes require restart.");
+        if(view.status==MOD_DISABLED) strcpy(view.diagnostic,"Not enabled.");
         if(view.status==MOD_INCOMPATIBLE) snprintf(view.diagnostic,sizeof view.diagnostic,"%s",m->diagnostic[0]?m->diagnostic:"Package rejected; see log.");
-        mod_ui_publish(&view);
+        publish(&view);
     }
-    if (!any) { mod_packages_free(plan); return NULL; }
+    plan->runnable=any;
     return plan;
 }
+ModPlan *mod_packages_read(const char *root, ModLog log) {
+    ModPlan *plan=plan_read(root,log,mod_ui_publish);
+    if (plan && !plan->runnable) { mod_packages_free(plan); return NULL; }
+    return plan;
+}
+static void unpublished(const ModView *view) { (void)view; }
+int mod_package_needed(const ModPlan *p,int at) {
+    for (int j=0;j<p->count;++j) if (p->mods[j].enabled && !p->mods[j].rejected && mod_set_has(&p->mods[j].dependencies,at)) return 1;
+    return 0;
+}
+ModPlan *mod_packages_look(const char *root, ModLog log) { return plan_read(root,log,unpublished); }
 void mod_packages_free(ModPlan *plan) { if (plan) { for (int i=0;i<plan->count;++i) free(plan->mods[i].source); free(plan); } }

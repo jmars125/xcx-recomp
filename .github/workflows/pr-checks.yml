@@ -69,16 +69,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # One runner per system for the tests that run at the same time (TOGETHER in tools/ci_tests.py). Those that run
+        # alone are the longest wait of a pull request, so they are shared out: every one runs, on one of the runners.
         include:
-          - runner: ubuntu-24.04
-          - runner: windows-2025
+          - {runner: ubuntu-24.04, part: together}
+          - {runner: ubuntu-24.04, part: alone, shard: 1/2}
+          - {runner: ubuntu-24.04, part: alone, shard: 2/2}
+          - {runner: windows-2025, part: together}
+          - {runner: windows-2025, part: alone, shard: 1/3}
+          - {runner: windows-2025, part: alone, shard: 2/3}
+          - {runner: windows-2025, part: alone, shard: 3/3}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        # The 3.14 the runner has: installing another takes 40 s on Windows. The package jobs below stay on 3.14.9, the
+        # Python in the Windows package.
         with:
-          python-version: "3.14.9"
+          python-version: "3.14"
       # The installer's packages (as the release bundles them) and the ones the CPU, spin-wait, glyph and Collectopedia
       # picture tests use, at the versions tools/requirements.txt pins.
       - run: python -m pip install -r tools/requirements-installer.txt capstone==5.0.9 unicorn==2.1.4 pillow==12.3.0
@@ -88,7 +97,7 @@ jobs:
         run: |
           C:\msys64\usr\bin\bash.exe -lc "pacman -Syu --noconfirm"
           C:\msys64\usr\bin\bash.exe -lc "pacman -Syu --noconfirm"
-          C:\msys64\usr\bin\bash.exe -lc "pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-clang"
+          C:\msys64\usr\bin\bash.exe -lc "pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld"
       # Linux: LLVM 23 from the Linux release's pinned download (tools/make_release_linux.py), with the sanitizer
       # runtimes the Load menu test links. Unpacking those members reads the whole 2 GB .tar.xz (about 2.5 min), so
       # the unpacked folder is cached, keyed on the pin and the member list. tar_extract() finds its .unpacked stamp
@@ -128,13 +137,13 @@ jobs:
           "$CC" --version
           "$CXX" --version
           if [ "$RUNNER_OS" = Windows ]; then
-            python tools/ci_tests.py
+            python tools/ci_tests.py --part ${{ matrix.part }} ${{ matrix.shard && format('--shard {0}', matrix.shard) }}
           else
-            xvfb-run -a python tools/ci_tests.py
+            xvfb-run -a python tools/ci_tests.py --part ${{ matrix.part }} ${{ matrix.shard && format('--shard {0}', matrix.shard) }}
           fi
 
   # The steps of release.yml's windows and linux jobs; keep them in step with it. Unlike a release, these restore the
-  # unpacked Linux toolchain and the built hactool, xcx_xlate and Tcl/Tk from caches (keys: tools/ci_cache_keys.py).
+  # unpacked Linux toolchain and the built xcx_xlate and Tcl/Tk from caches (keys: tools/ci_cache_keys.py).
   windows:
     if: github.event_name != 'push' || github.ref != 'refs/heads/master' || github.repository == 'jmars125/xcx-recomp'
     runs-on: windows-2025
@@ -153,15 +162,9 @@ jobs:
         with:
           path: toolchain/release-dl
           key: dl-${{ runner.os }}-${{ steps.keys.outputs.dl-windows }}
-      # hactool and the translator, keyed on their sources (tools/build_hactool.py identity(), tools/build_xlate.py
-      # identity()) and the month: MSYS2's gcc, the .NET SDK and the runner's Visual Studio linker are not pinned, so a
-      # cached build is made again with today's at least monthly. A hit skips installing gcc (hactool) or the .NET SDK
-      # (xcx_xlate); only these builds use them.
-      - id: hactool
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: toolchain/hactool
-          key: hactool-${{ runner.os }}-${{ steps.keys.outputs.hactool-windows }}
+      # The translator, keyed on its sources (tools/build_xlate.py identity()) and the month: the .NET SDK and the runner's
+      # Visual Studio linker are not pinned, so a cached build is made again with today's at least monthly. A hit skips
+      # installing the .NET SDK, which only this build uses.
       - id: xlate
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -170,16 +173,6 @@ jobs:
             build/xlate/xcx_xlate.id
           key: xlate-${{ runner.os }}-${{ steps.keys.outputs.xlate-windows }}
       - uses: ./.github/actions/software-vulkan
-      # A core update (pacman, bash, msys2-runtime) makes the first -Syu close MSYS2 before it installs anything, so
-      # update twice, then install. A bare -Sy before -S is a partial upgrade.
-      - name: MSYS2 gcc and make for hactool
-        if: steps.hactool.outputs.cache-hit != 'true'
-        run: |
-          C:\msys64\usr\bin\bash.exe -lc "pacman -Syu --noconfirm"
-          C:\msys64\usr\bin\bash.exe -lc "pacman -Syu --noconfirm"
-          C:\msys64\usr\bin\bash.exe -lc "pacman -S --noconfirm --needed make mingw-w64-ucrt-x86_64-gcc"
-      - if: steps.hactool.outputs.cache-hit != 'true'
-        run: python tools/build_hactool.py
       - if: steps.xlate.outputs.cache-hit != 'true'
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -210,7 +203,7 @@ jobs:
       - id: keys
         run: python tools/ci_cache_keys.py
       - run: python -m pip install pillow==12.3.0
-      # The downloads except the LLVM and sniper archives (3 GB of the 3.3): make_release_linux.py reads those only to
+      # The downloads except the LLVM and sniper archives (3.3 GB of the 3.6): make_release_linux.py reads those only to
       # unpack the members cached in the next step, whose .unpacked stamps it finds. The path list comes from
       # ci_cache_keys.py, as in release.yml, which restores this cache.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -224,16 +217,9 @@ jobs:
             toolchain/release-work/llvm-linux
             toolchain/release-work/sniper
           key: llvm-linux-${{ runner.os }}-${{ steps.keys.outputs.llvm-linux }}
-      # hactool, xcx_xlate and Tcl/Tk as built against that LLVM and sysroot, with their .built stamps
+      # xcx_xlate and Tcl/Tk as built against that LLVM and sysroot, with their .built stamps
       # (make_release_linux.py tool_stamp). The translator's key also names the month, as on Windows. A hit on it skips
       # the .NET SDK, which only the translator's build uses.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            toolchain/release-work/hactool-linux/hactool
-            toolchain/release-work/hactool-linux/LICENSE
-            toolchain/release-work/hactool-linux/.built
-          key: hactool-linux-${{ runner.os }}-${{ steps.keys.outputs.hactool-linux }}
       - id: xlate
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -251,10 +237,15 @@ jobs:
         with:
           dotnet-version: "10.0.x"
       - uses: ./.github/actions/software-vulkan
-      - run: sudo apt-get install -y make pkg-config
+      # glslang-tools compiles the shaders of libffx_fsr3_vk.so (tools/fsr3lib/build.py), spirv-tools checks each of them
+      - run: sudo apt-get install -y make pkg-config glslang-tools spirv-tools
       - run: >-
           xvfb-run -a python tools/make_release_linux.py --out build/release/XCX-Setup-linux
           --appimage build/release/${{ env.PACKAGE }} --tarball build/release/${{ env.TARBALL }}
+      # The FSR 3.1 library just built upscales known pictures on lavapipe (software-vulkan above; a runner has no GPU,
+      # so it is the one device), before anything is uploaded
+      - run: python tools/make_release_linux.py --out build/release/XCX-Setup-linux --check-fsr3-lib
+        timeout-minutes: 10
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.PACKAGE }}

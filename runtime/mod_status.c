@@ -20,7 +20,7 @@ static Line lines[MOD_STATUS_MAX];
 static int count;   // written under the lock; read without it only to skip the lock when 0 (mod_status_line): a
                     // stale 0 hides a line set that moment until the next frame, a stale nonzero costs one lookup
 
-// Cuts s to at most cap - 1 bytes, never inside a UTF-8 character (the menu's Russian and Chinese text).
+// Cuts s to at most cap - 1 bytes, never inside a UTF-8 character (the menu's translated text).
 static void cut_whole(char *s, size_t cap) {
     size_t n = strlen(s);
     if (n < cap) return;
@@ -92,7 +92,7 @@ void mod_status_clear(const char *mod_id) {
     plat_mutex_unlock(&lock);
 }
 
-int mod_status_line(const char *mod_id, char *out, size_t cap) {
+static int status_line(const char *mod_id, char *out, size_t cap, int rules_only) {
     if (cap) out[0] = 0;
     if (!mod_id || !cap || !__atomic_load_n(&count, __ATOMIC_RELAXED)) return 0;   // none set: no lock taken
     uint32_t loads = mod_state_loads();
@@ -102,6 +102,10 @@ int mod_status_line(const char *mod_id, char *out, size_t cap) {
     if (i >= 0) l = lines[i];
     plat_mutex_unlock(&lock);
     if (i < 0 || l.loads != loads) return 0;
+    if (rules_only && l.text != UI_MODS_STATUS_RULES_LEFT_OUT && l.text != UI_MODS_STATUS_RULES_LEFT_OUT_RULE) return 0;
     mod_status_format(menu_text(l.text), l.args, l.nargs, out, cap);
     return out[0] != 0;
 }
+
+int mod_status_line(const char *mod_id, char *out, size_t cap) { return status_line(mod_id, out, cap, 0); }
+int mod_status_rules_off(const char *mod_id, char *out, size_t cap) { return status_line(mod_id, out, cap, 1); }

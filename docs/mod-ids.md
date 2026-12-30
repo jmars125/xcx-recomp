@@ -149,9 +149,9 @@ new name keeps it. Any other gets a new key, and a mod that edits the row by the
 without a `mod.json` writes its keys by hand, as before. A patch that changes such a mod's rows by their keys has no
 names to call them by, so it ships without a `mod.json` too.
 
-Release 0.2.0 doesn't make keys: it leaves a table out when one of its rows has none, so half the mod would be missing.
+Releases 0.2.0 and 0.2.1 don't make keys: they leave a table out when one of its rows has none, so half the mod would be missing.
 A mod that uses them says **`"requires": ["row-keys"]`** in its `mod.json` ([mod-state.md](mod-state.md), "Mods that
-need a capability"): 0.2.0 then doesn't load the mod at all, and the Mods tab says what it needs.
+need a capability"): they then don't load the mod at all, and their Mods tab says what it needs.
 
 ### Rows of another mod
 
@@ -175,7 +175,7 @@ is the spelling a region's `"after"` has.
 - English rows standing in for another language ([bdat-merge.md](bdat-merge.md), "Text in every language") change only
   rows that are English there too: a fix of a mod's English text leaves the mod's own French alone, and gives way to a
   French translation by a third mod.
-- A build that doesn't know `"$of"` leaves the whole file out, 0.2.0 among them. Such a mod says
+- A build that doesn't know `"$of"` leaves the whole file out, 0.2.0 and 0.2.1 among them. Such a mod says
   `"requires": ["row-keys"]` too ("Row keys" above), also when it adds no row of its own.
 
 The file is left out, with a line, for an `"$of"` that isn't an id, `/` and a name, names the mod's own row, has no
@@ -245,7 +245,7 @@ the other cells, as a game location's row has them, left out here):
 - The game finds a location's row by the label's 32-bit hash, so two labels can meet there, rarely (one name in about
   9 million has the key of a game location). Of two mods' named locations with one key the lower mod's is refused, in its
   rows and its boxes; one with the key of a row the table has (a game location's) is refused in the rows, and one with
-  the key of a label its location file has in the boxes. Each has a line in the log and the Mods tab: give the
+  the key of a label its location file has in the boxes. Each has a line in the log and on the Load order tab: give the
   location another name. A refused name leaves out all of the mod's `FLD_Location.json`, and of its boxes the JSON file
   that says it (or, for a key the location file has, all its records for that file); boxes it has elsewhere stay and
   find nothing, or with a game location's key that location, until the name is changed.
@@ -266,8 +266,8 @@ the other cells, as a game location's row has them, left out here):
 ### Only names for what a mod adds
 
 A mod with a `mod.json` that gives something it adds a number of its own is **left out whole**: none of its files are
-loaded, its row in the Mods tab is gray, and one line there and in the log names the file and what to write instead (the
-first such file by name, and how many more). A second mod could have picked the same number, and half a region mod would
+loaded, and a line on its page in the Mod Catalog, on the Load order tab and in the log names the file and what to
+write instead (the first such file by name, and how many more). A second mod could have picked the same number, and half a region mod would
 be worse than none. `"requires"` ([mod-state.md](mod-state.md), "Mods that need a capability") is looked at first: a mod
 whose requirements aren't met says that, and its files aren't read.
 
@@ -289,7 +289,7 @@ whose requirements aren't met says that, and its files aren't read.
 | a new location with its label written by hand: a row put on `FLD_Location` with `"$name"`, or with a key or a `name` the game's table lacks, whose `ID` or `name` is not `"@label:"`; a record of `arrangement_locationdata` with a label that is no location of the game's (in neither the game's file for that zone nor its `FLD_Location`) | for a row, `"$name": "<name>"` and `"@label:<name>"` as its `name`, with no key; for a record, `"@label:<name>"`; the row declared in `mod.json`'s `rows` ("Labels of new locations") |
 | a key written by hand on a row added to a table of the game's, but for the cases in "Row keys" | no key on a row with `"$name"` or a label; else `"$name"` where other rows point at it, `"$key": "<name>"` where nothing does; `"$of": "<mod id>/<name>"` for a row another mod adds |
 
-Numbers of things the game has are fine everywhere: rows edited by `"$id"` or left out of a whole copy, the game's
+Numbers of things the game has are fine everywhere: rows edited or removed by `"$id"`, the game's
 regions, zones (their `gimmick/<zone>/` folders are below 20000), enemies, flags and items, a raster or zone table that
 only changes the game's own regions, whole placement files of the game's zones. So are positions and map pieces, which
 hold no such numbers, and the game's own location labels.
@@ -304,7 +304,7 @@ their names and their Enemy Index entries (`STRICT_REFS` and `ROW_REFS` there). 
 the story is, not a flag.) A number in a column not listed is not noticed, and stays what the mod wrote.
 
 The check reads the mod's data tables, paint files and records once when the enabled mods change (at start, or on the
-frame of a click in the Mods tab). A mod with only names costs about 2 ms with its map pieces. The game's own table file
+frame of a click that turns one on or off). A mod with only names costs about 2 ms with its map pieces. The game's own table file
 is read too when a mod has rows with a `"$id"`, numbers in a column that points at rows, or a whole copy (about 10 ms
 for a whole `common.bdat`), and when a row of `FLD_Location` without `"$id"` or `"$name"` has a key or a `name` written
 by hand. The same goes for a row of any table with a key by hand that the row alone doesn't settle (for a text table,
@@ -314,7 +314,7 @@ Before the game has mounted its files such a mod can't be told yet: it is looked
 before any data table is served.
 
 **A mod without a `mod.json`** (one made before all this, or for other loaders) is never left out for its numbers or
-keys. When it adds rows to the game's tables by number, the merge report and the Mods tab have a caveat saying how many
+keys. When it adds rows to the game's tables by number, the merge report and the Load order tab have a caveat saying how many
 and where: another such mod may add its own under the same numbers.
 
 ## How numbers are given
@@ -322,13 +322,13 @@ and where: another such mod may add its own under the same numbers.
 - A name keeps the number it was given at an earlier start for as long as no other mod holds it, also while its mod
   is off. So the numbers stay the same from one start to the next, a save made with a mod finds its regions where they
   were, and adding a new mod never moves another mod's numbers.
-- Then the rest get the first free number of their kind, in Mod priority order among names new to the records.
+- Then the rest get the first free number of their kind, in load order among names new to the records.
 - A row is numbered from where its table ends: past the game's rows and past every row an enabled mod
   adds to that table without declaring rows of it (a mod without a `mod.json`, such as one with a whole copy of the
   file, whose rows keep their ids). Before the first data table is merged (at start-up, or for a merge made ahead),
   the files those rows' tables belong to (the files of the mods' JSON tables of them, and for a text table the same
   file in every language a mod has a copy of) are read for where each table ends; a table ends at the largest of
-  those, and every waiting row is handed out from there in Mod priority order; the log says where each table's rows
+  those, and every waiting row is handed out from there in load order; the log says where each table's rows
   start. A table's cells may name a row of another file (a region's row names its place name's text), so all of them
   are numbered before any is merged. That read costs one pass over those files (the game's copy and each mod's) on the
   first data table open, and is not made when no row waits. From then on the number is recorded like any other:
@@ -342,9 +342,9 @@ and where: another such mod may add its own under the same numbers.
   that doesn't read as a record (a hand edit, a damaged file), or holds a number outside its kind's range, is ignored,
   and the file as it was is kept as `mod-ids.txt.bad` before it is written again; a line of a kind a later build adds
   is kept as it is; a file that is there but can't be read is never written over.
-- The log has a line for a name that got no number. The Mods tab lists, under the Mod priority list, each content
-  mod's regions and how many numbers it was given, then the names that got none in orange (for the mods the game
-  started with).
+- The log has a line for a name that got no number. The Mod Catalog's Load order tab lists, under the mods, the names
+  that got none in orange, and under **Details for mod authors** each content mod's regions and how many numbers it
+  was given (for the mods the game started with, until you change which mods are on or their order).
 
 ## Putting the numbers in
 
@@ -404,7 +404,7 @@ In a file patch ([file-patches.md](file-patches.md), "Numbers of the mod's own f
   zone with labels of its own is not looked at (the location's row in `FLD_Location` is), nor is a spare row of the
   game's given another key or label in a whole copy. A set's item list is told by its spelled name (`Litemlist20005`),
   not by its hash as a file name.
-- XCX Setup's Mods window doesn't make this check: it shows a mod left out for its numbers or keys as on.
+- XCX Setup's Mods tab doesn't make this check: it shows a mod left out for its numbers or keys as on.
 - A flag or row number in a column the check doesn't list is not noticed ("Only names for what a mod adds").
 - A mod without a `mod.json` may still number its region sets (`FLD_RegionSet<id>`, a `gimmick/<number>/` folder,
   [regions.md](regions.md)): such a set is never moved, and two such mods that pick the same number share it. What the

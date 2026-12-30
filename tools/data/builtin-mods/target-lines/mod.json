@@ -1,0 +1,97 @@
+{
+  "id": "target-lines",
+  "version": "1.1.0",
+  "all_or_nothing": true,
+  "features": [
+    "target-lines"
+  ],
+  "scope": "all",
+  "coop": "local",
+  "saves_need": {"which": "none"},
+  "applies": "live",
+  "card": {
+    "author": "TechnoOerba",
+    "tagline": "See who every fighter is attacking.",
+    "points": [
+      "An arc from each fighter to the one it is attacking: blue from your party, red from enemies",
+      "Thicker from an enemy attacking you, so you see what to deal with first",
+      "Show every arc, only the enemies' or only those on you",
+      "Every arc to an enemy ends at the body part its fighter is going for",
+      "Under the game's own HUD, and hidden in cutscenes"
+    ],
+    "category": "battle",
+    "tags": [
+      "arcs",
+      "aggro",
+      "targets",
+      "battle-lines"
+    ],
+    "hue": 352,
+    "cover": "pictures/cover.jpg",
+    "gallery": [
+      "pictures/1.jpg",
+      "pictures/2.jpg",
+      "pictures/3.jpg"
+    ],
+    "text": {
+      "zh-Hans": {
+        "name": "目标连线",
+        "tagline": "看清每个战斗者在攻击谁。",
+        "points": [
+          "从每个战斗者到其攻击目标的弧线：队伍为蓝色，敌人为红色",
+          "攻击你的敌人弧线更粗，一眼看出先对付谁",
+          "可显示全部弧线、仅敌人的，或仅指向你的",
+          "指向敌人的每条弧线，终点都落在该战斗者瞄准的部位",
+          "位于游戏界面之下，过场动画中隐藏"
+        ],
+        "perf_deck": "对帧率没有明显影响（每帧约 0.11 毫秒）"
+      }
+    },
+    "perf_deck": "No noticeable effect on the frame rate (about 0.11 ms a frame)"
+  },
+  "settings": {
+    "version": 2,
+    "id": "options",
+    "title": "Target Lines",
+    "fields": [
+      {
+        "id": "arcs",
+        "type": "enum",
+        "default": "all",
+        "label": "Arcs shown",
+        "description": "In a fight, an arc from each fighter to the one it is attacking: blue from your party, red from enemies, thicker from an enemy attacking you. Enemies on you shows only the thicker ones, Only enemies leaves out your party's. Shown while your character fights; hidden in cutscenes.",
+        "aliases": [
+          "target lines",
+          "battle lines",
+          "arcs",
+          "aggro",
+          "enemies"
+        ],
+        "options": [
+          {
+            "id": "on_you",
+            "label": "Enemies on you"
+          },
+          {
+            "id": "enemies",
+            "label": "Only enemies"
+          },
+          {
+            "id": "all",
+            "label": "All"
+          }
+        ]
+      }
+    ],
+    "text": {
+      "zh-Hans": {
+        "title": "目标连线",
+        "arcs": "显示的弧线",
+        "arcs.desc": "战斗中，从每个战斗者到其攻击对象画一条弧线：我方队伍为蓝色，敌人为红色，正在攻击你的敌人弧线更粗。“攻击你的敌人”只显示较粗的弧线，“仅敌人”不显示我方队伍的弧线。仅在你的角色战斗时显示，过场动画中隐藏。",
+        "arcs.on_you": "攻击你的敌人",
+        "arcs.enemies": "仅敌人",
+        "arcs.all": "全部"
+      }
+    }
+  }
+}

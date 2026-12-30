@@ -1,0 +1,10 @@
+{
+  "name": "map-ch08",
+  "about": "After chapter 8 with the map asked for: places found, FrontierNav probes, tyrants beaten, survey rates and Collectopedia entries",
+  "after": "8",
+  "landmarks": ["primordia", "noctilum"],
+  "fn_sites": {"primordia": 12, "203": 2},
+  "tyrants": ["primordia"],
+  "survey": {"primordia": 60, "noctilum": 30},
+  "collectopedia": ["primordia"]
+}

@@ -8,6 +8,8 @@
 #include <execinfo.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <link.h>
+#include <poll.h>
 #include <locale.h>
 #include <pwd.h>
 #include <linux/fs.h>
@@ -30,6 +32,7 @@
 #include <sys/un.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
+#include <sys/statvfs.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/utsname.h>
@@ -841,6 +844,8 @@ int64_t plat_file_size(const char *path) {
     return stat(path, &st) ? -1 : (int64_t)st.st_size;
 }
 
+int64_t plat_file_time_unix(int64_t mtime_ns) { return mtime_ns / 1000000000; }
+
 int plat_file_stat(const char *path, int64_t *size, int64_t *mtime_ns) {
     struct stat st;
     if (stat(path, &st)) return 0;
@@ -1159,50 +1164,66 @@ void plat_reexec(void) {
     _exit(70);
 }
 
-// Whether environment entry e ("NAME=value") is named name.
+// Whether environment entry e ("NAME=value") is named name, up to name's end or its own '='.
 static int env_named(const char *e, const char *name) {
-    size_t n = strlen(name);
+    size_t n = strcspn(name, "=");
     return !strncmp(e, name, n) && e[n] == '=';
 }
 
-int plat_start_copy(const char *set, const char *const *drop) {
+// plat_restart: armed, the next plat_exit(0) replaces this process with a fresh start of the program (restart_exec).
+static volatile int32_t restart_armed;
+static const char *const *restart_drop;
+
+int plat_restart(const char *const *set, const char *const *drop) {
+    (void)set;   // the same process id: nothing to wait for
+    restart_drop = drop;
+    __atomic_store_n(&restart_armed, 1, __ATOMIC_SEQ_CST);
+    return 3;
+}
+
+// The end of plat_exit(0) after plat_restart: the program again in this process (execve keeps the process id, so the
+// launcher, Steam's reaper and the test network go on seeing the same game), with the same arguments and this
+// environment less restart_drop. Every descriptor past stderr is marked close-on-exec first, whether or not it was
+// opened with O_CLOEXEC: a lock file still held would make the new start see another game, and the window system's and
+// the GPU's connections belong to the old start. Marked, not closed: the old start's other threads (the Vulkan submit
+// thread among them) still run until execve ends them, and closing the GPU's descriptor under them loses the device and
+// ends the program in the crash handler before execve is reached. Returns only when execve failed.
+static void restart_exec(void) {
     static char args[16384];
     char *argv[256];
     int argc = 0;
-    FILE *f = fopen("/proc/self/cmdline", "rbe");
-    size_t n = f ? fread(args, 1, sizeof args - 1, f) : 0;
-    if (f) fclose(f);
+    int fd = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
+    ssize_t n = fd >= 0 ? read(fd, args, sizeof args - 1) : -1;
+    if (fd >= 0) close(fd);
+    if (n <= 0) return;
     args[n] = 0;
-    for (size_t i = 0; i < n && argc < 255; i += strlen(args + i) + 1) argv[argc++] = args + i;
+    for (ssize_t i = 0; i < n && argc < 255; i += (ssize_t)strlen(args + i) + 1) argv[argc++] = args + i;
     argv[argc] = NULL;
-    if (!argc) return 0;
-    // the copy's environment: this process's, less drop and set's name, plus set; this process's own isn't touched
-    char setname[256] = "";
-    const char *eq = set ? strchr(set, '=') : NULL;
-    if (eq && (size_t)(eq - set) < sizeof setname) memcpy(setname, set, (size_t)(eq - set));
     size_t count = 0;
     for (char **e = environ; e && *e; e++) count++;
-    char **envp = malloc((count + 2) * sizeof *envp);
-    if (!envp) return 0;
+    char **envp = malloc((count + 1) * sizeof *envp);
+    if (!envp) return;
     size_t k = 0;
     for (char **e = environ; e && *e; e++) {
-        int skip = setname[0] && env_named(*e, setname);
-        for (const char *const *d = drop; d && *d && !skip; d++) skip = env_named(*e, *d);
+        int skip = 0;
+        for (const char *const *d = restart_drop; d && *d && !skip; d++) skip = env_named(*e, *d);
         if (!skip) envp[k++] = *e;
     }
-    if (set) envp[k++] = (char *)set;
     envp[k] = NULL;
-    // no descriptor of this process goes to the copy, whether or not it was opened with O_CLOEXEC
-    posix_spawn_file_actions_t fa;
-    int have_fa = posix_spawn_file_actions_init(&fa) == 0;
-#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34))
-    if (have_fa) posix_spawn_file_actions_addclosefrom_np(&fa, 3);
+#ifdef SYS_close_range
+    if (syscall(SYS_close_range, 3u, ~0u, 4u /* CLOSE_RANGE_CLOEXEC, Linux 5.11 */) != 0)
 #endif
-    pid_t pid;
-    int ok = posix_spawn(&pid, "/proc/self/exe", have_fa ? &fa : NULL, NULL, argv, envp) == 0;
-    if (have_fa) posix_spawn_file_actions_destroy(&fa);
+    {
+        struct rlimit rl;
+        long top = getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < 1048576 ? (long)rl.rlim_cur : 65536;
+        for (long f = 3; f < top; f++) {
+            int fl = fcntl((int)f, F_GETFD);
+            if (fl >= 0 && !(fl & FD_CLOEXEC)) fcntl((int)f, F_SETFD, fl | FD_CLOEXEC);
+        }
+    }
+    execve("/proc/self/exe", argv, envp);
+    fprintf(stderr, "restart: starting the game again failed (%s)\n", strerror(errno));
     free(envp);
-    return ok;
 }
 
 // Ended: no /proc entry, or a zombie its parent hasn't reaped yet (the launcher may not wait for it).
@@ -1280,6 +1301,7 @@ PlatFile *plat_file_open(const char *path) {
 }
 
 PlatFile *plat_file_open_shared(const char *path) { return plat_file_open(path); }   // renames never block here
+PlatFile *plat_file_open_live(const char *path) { return plat_file_open(path); }     // nor writers, and fstat is live
 
 PlatFile *plat_file_open_unbuffered(const char *path) {
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_DIRECT);
@@ -1470,6 +1492,30 @@ int plat_file_lock(PlatFile *f, uint32_t timeout_ms) {
 
 void plat_file_unlock(PlatFile *f) { flock(fd_of(f), LOCK_UN); }
 
+// xdg-user-dirs' file: XDG_DOWNLOAD_DIR="$HOME/Downloads", or an absolute path; without it the usual name.
+int plat_downloads_dir(char *out, size_t cap) {
+    const char *home = getenv("HOME"), *config = getenv("XDG_CONFIG_HOME");
+    if (cap) out[0] = 0;
+    if (!home || home[0] != '/') return 0;
+    char path[4096], line[4096];
+    if (config && config[0] == '/') snprintf(path, sizeof path, "%s/user-dirs.dirs", config);
+    else snprintf(path, sizeof path, "%s/.config/user-dirs.dirs", home);
+    int n = snprintf(out, cap, "%s/Downloads", home);
+    FILE *f = fopen(path, "re");
+    while (f && fgets(line, sizeof line, f)) {
+        static const char key[] = "XDG_DOWNLOAD_DIR=\"";
+        char *value = line + strspn(line, " \t"), *end;
+        if (strncmp(value, key, sizeof key - 1) || !(end = strrchr(value += sizeof key - 1, '"'))) continue;
+        *end = 0;
+        if (!strncmp(value, "$HOME/", 6) && value[6]) n = snprintf(out, cap, "%s/%s", home, value + 6);
+        else if (value[0] == '/') n = snprintf(out, cap, "%s", value);
+    }
+    if (f) fclose(f);
+    if (n > 0 && (size_t)n < cap) return 1;
+    if (cap) out[0] = 0;
+    return 0;
+}
+
 int plat_temp_dir(char *out, size_t cap) {
     const char *t = getenv("TMPDIR");
     if (!t || !*t) t = "/tmp";
@@ -1654,6 +1700,7 @@ void plat_exit(int code) {
     plat_exit_hook_run();   // after the mods' shutdown: a hang in it that the player ends still counts
     fflush(stdout);
     fflush(stderr);
+    if (!code && __atomic_load_n(&restart_armed, __ATOMIC_SEQ_CST)) restart_exec();   // returns only when that failed
     _exit(code);
 }
 
@@ -1824,6 +1871,8 @@ int plat_open_folder(const char *path) {
     return xdg_open(path);
 }
 
+int plat_left_shift_down(void) { return 0; }   // only a window's own events tell, and there is no window yet
+
 // A link the menu offers (the update window's Release page): https only, to the desktop's browser through xdg-open.
 int plat_open_url(const char *url) { return strncmp(url, "https://", 8) ? 0 : xdg_open(url); }
 
@@ -1832,6 +1881,11 @@ int plat_open_url(const char *url) { return strncmp(url, "https://", 8) ? 0 : xd
 void *plat_lib_open(const char *name) { return dlopen(name, RTLD_NOW | RTLD_LOCAL); }
 void *plat_lib_sym(void *lib, const char *name) { return lib ? dlsym(lib, name) : NULL; }
 void plat_lib_close(void *lib) { if (lib) dlclose(lib); }
+int plat_lib_path(void *lib, char *out, size_t cap) {
+    struct link_map *m = NULL;
+    if (!lib || dlinfo(lib, RTLD_DI_LINKMAP, &m) || !m || !m->l_name || !*m->l_name) return 0;
+    return (size_t)snprintf(out, cap, "%s", m->l_name) < cap;
+}
 
 // ---- machine load: /proc/stat and /proc/self/stat for the CPU, hwmon for the temperature, the amdgpu sysfs files of
 // the render device for the GPU.
@@ -2037,6 +2091,8 @@ void plat_child_stop(PlatChild *c) {
     free(c);
 }
 
+void plat_child_kill(PlatChild *c) { kill(c->pid, SIGKILL); }   // it stays a zombie, its id its own, until stop or finish
+
 // Raising a process's nice value needs no privilege; lowering it again would, so this is for good.
 void plat_child_lower(PlatChild *c) {
     if (c && c->pid > 0) setpriority(PRIO_PROCESS, (id_t)c->pid, nice_of(PLAT_PRIO_LOWEST));
@@ -2044,14 +2100,70 @@ void plat_child_lower(PlatChild *c) {
 
 int plat_child_lowers(void) { return 1; }
 
-// A child that died makes the write fail with EPIPE; SIGPIPE is ignored for the process (main.c), as Windows has none.
-int plat_child_write(PlatChild *c, const void *data, size_t n) { return write_all(c->in, data, n); }
+int plat_child_finish(PlatChild *c, uint32_t ms) {
+    if (!c) return -1;
+    close(c->in);
+    int st = 0, code = -1;
+    for (uint32_t waited = 0;; waited += 20) {
+        pid_t r = waitpid(c->pid, &st, WNOHANG);
+        if (r == c->pid) {
+            code = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+            break;
+        }
+        if (r < 0 && errno != EINTR) break;
+        if (waited >= ms) {
+            kill(c->pid, SIGKILL);
+            waitpid(c->pid, NULL, 0);
+            break;
+        }
+        plat_sleep_ms(20);
+    }
+    if (c->out >= 0) close(c->out);
+    free(c);
+    return code;
+}
+
+// A child that died makes the write fail with EPIPE. The SIGPIPE that comes with it would end the game: it is held back on
+// this thread and taken away, unless one was waiting before.
+int plat_child_write(PlatChild *c, const void *data, size_t n) {
+    sigset_t set, old, waiting;
+    sigemptyset(&set);
+    sigaddset(&set, SIGPIPE);
+    pthread_sigmask(SIG_BLOCK, &set, &old);
+    sigpending(&waiting);
+    int ok = write_all(c->in, data, n);
+    if (!ok && !sigismember(&waiting, SIGPIPE)) {
+        const struct timespec now = {0, 0};
+        while (sigtimedwait(&set, NULL, &now) < 0 && errno == EINTR) {}
+    }
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+    return ok;
+}
 
 long plat_child_read(PlatChild *c, void *buf, size_t cap) {
     ssize_t k;
     do k = read(c->out, buf, cap);
     while (k < 0 && errno == EINTR);
     return (long)k;
+}
+
+long plat_child_read_for(PlatChild *c, void *buf, size_t cap, uint32_t ms) {
+    const uint64_t end = plat_now_ms() + ms;
+    for (;;) {
+        const uint64_t now = plat_now_ms();
+        struct pollfd p = {.fd = c->out, .events = POLLIN};
+        int n = poll(&p, 1, now < end ? (int)(end - now) : 0);
+        if (n > 0) return plat_child_read(c, buf, cap);
+        if (n < 0 && errno != EINTR) return -1;
+        if (!n && plat_now_ms() >= end) return PLAT_CHILD_QUIET;
+    }
+}
+
+// RLIMIT_DATA counts what the process writes to (its data, the heap, private mappings), not the program's file.
+int plat_helper_process(uint64_t memory_bytes) {
+    const struct rlimit mem = {(rlim_t)memory_bytes, (rlim_t)memory_bytes};
+    prctl(PR_SET_DUMPABLE, 0);   // no dump at all: RLIMIT_CORE does not stop one that goes to a program (systemd-coredump)
+    return !setrlimit(RLIMIT_DATA, &mem);
 }
 
 // ---- local channel (platform.h plat_ipc_*): a Unix stream socket the other program listens on
@@ -2093,4 +2205,87 @@ void plat_ipc_close(PlatIpc *c) {
     if (!c) return;
     close(c->fd);
     free(c);
+}
+
+// plat_start_detached and plat_proc_start: the child's pid into *out when out is given. Its own session either way (so
+// the helper's own priority, Setup's lower_priority, also lowers its session's autogroup and never the game's); low is
+// Setup's to apply on Linux (nice is per process, and the helper lowers itself and what it starts).
+static int start_detached(const char *exe, const char *const *args, const char *cwd, pid_t *out) {
+    char *argv[64];
+    int argc = 0;
+    argv[argc++] = (char *)exe;
+    for (const char *const *a = args; a && *a && argc < 63; a++) argv[argc++] = (char *)*a;
+    argv[argc] = NULL;
+    posix_spawn_file_actions_t fa;
+    posix_spawnattr_t at;
+    if (posix_spawn_file_actions_init(&fa)) return 0;
+    if (posix_spawnattr_init(&at)) { posix_spawn_file_actions_destroy(&fa); return 0; }
+    // no descriptor of the game goes with it (its sockets, its log, the GPU's files)
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34))
+    posix_spawn_file_actions_addclosefrom_np(&fa, 3);
+#else
+    // older glibc (the release builds' 2.31): each open one by name; a close of one that is gone by then is ignored
+    DIR *fds = opendir("/proc/self/fd");
+    if (fds) {
+        for (struct dirent *e; (e = readdir(fds));) {
+            int fd = atoi(e->d_name);
+            if (fd >= 3 && fd != dirfd(fds)) posix_spawn_file_actions_addclose(&fa, fd);
+        }
+        closedir(fds);
+    }
+#endif
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 29))
+    if (cwd) posix_spawn_file_actions_addchdir_np(&fa, cwd);
+#else
+    (void)cwd;
+#endif
+#ifdef POSIX_SPAWN_SETSID
+    posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSID);   // its own session: the terminal or launcher closing the game's
+#endif                                                    // session does not end it
+    pid_t pid;
+    int ok = posix_spawn(&pid, exe, &fa, &at, argv, environ) == 0;
+    posix_spawnattr_destroy(&at);
+    posix_spawn_file_actions_destroy(&fa);
+    if (ok && out) *out = pid;
+    return ok;
+}
+
+int plat_start_detached(const char *exe, const char *const *args, const char *cwd) {
+    return start_detached(exe, args, cwd, NULL);   // not waited for: the helper outlives the game, and init reaps it
+}
+
+struct PlatProc {
+    pid_t pid;
+    int done, code;
+};
+
+PlatProc *plat_proc_start(const char *exe, const char *const *args, const char *cwd, int low) {
+    (void)low;
+    PlatProc *p = calloc(1, sizeof *p);
+    if (!p) return NULL;
+    if (!start_detached(exe, args, cwd, &p->pid)) return free(p), NULL;
+    return p;
+}
+
+int plat_proc_done(PlatProc *p, int *code) {
+    if (!p->done) {
+        int st = 0;
+        pid_t r = waitpid(p->pid, &st, WNOHANG);
+        if (r == 0) return 0;
+        p->done = 1;
+        p->code = r < 0 ? -1 : WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
+    }
+    if (code) *code = p->code;
+    return 1;
+}
+
+void plat_proc_free(PlatProc *p) {
+    // a child still running is left to run (it watches the game and stops itself); init reaps it once the game ends
+    free(p);
+}
+
+int64_t plat_disk_free(const char *path) {
+    struct statvfs v;
+    if (statvfs(path, &v)) return -1;
+    return (int64_t)v.f_bavail * (int64_t)v.f_frsize;
 }

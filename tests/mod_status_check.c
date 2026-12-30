@@ -56,26 +56,24 @@ int main(void) {
 
     // no line until one is set; then the line in the menu language, drawn in the language of the moment
     char out[MOD_STATUS_TEXT] = "x";
-    verify(!mod_status_line("classic-blade", out, sizeof out) && !out[0], "no line before a feature sets one");
-    mod_status_set("classic-blade", UI_MODS_STATUS_NO_SAVE, NULL, 0);
-    verify(!strcmp(line_of("classic-blade"), "No save loaded"), "the line in English");
-    menu_language("ru");
-    verify(!strcmp(line_of("classic-blade"), "Сохранение не загружено"), "the same line in Russian, once the menu is");
+    verify(!mod_status_line("my-mod", out, sizeof out) && !out[0], "no line before a feature sets one");
+    mod_status_set("my-mod", UI_MODS_STATUS_NO_SAVE, NULL, 0);
+    verify(!strcmp(line_of("my-mod"), "No save loaded"), "the line in English");
     menu_language("zh-Hans");
-    verify(!strcmp(line_of("classic-blade"), ui_text_in("zh-Hans", UI_MODS_STATUS_NO_SAVE)) &&
-               strcmp(line_of("classic-blade"), ui_text_in("en", UI_MODS_STATUS_NO_SAVE)),
-           "and in Simplified Chinese, from its own table");
+    verify(!strcmp(line_of("my-mod"), ui_text_in("zh-Hans", UI_MODS_STATUS_NO_SAVE)) &&
+               strcmp(line_of("my-mod"), ui_text_in("en", UI_MODS_STATUS_NO_SAVE)),
+           "the same line in Simplified Chinese, once the menu is");
     menu_language("en");
     verify(!line_of("other-mod")[0], "another mod has no line");
 
     // a line belongs to the mod state it was set in: another save hides it until the feature sets it again
     loads = 2;
-    verify(!mod_status_line("classic-blade", out, sizeof out) && !out[0], "another save loaded: the line is gone");
-    mod_status_set("classic-blade", UI_MODS_STATE_PARTS, three, 2);   // "%d of %d parts on"
-    verify(!strcmp(line_of("classic-blade"), "3 of 120 parts on"), "set again for the new save, with its numbers");
-    mod_status_clear("classic-blade");
-    verify(!line_of("classic-blade")[0], "cleared, the line is gone");
-    mod_status_clear("classic-blade");   // twice is harmless
+    verify(!mod_status_line("my-mod", out, sizeof out) && !out[0], "another save loaded: the line is gone");
+    mod_status_set("my-mod", UI_MODS_STATE_PARTS, three, 2);   // "%d of %d parts on"
+    verify(!strcmp(line_of("my-mod"), "3 of 120 parts on"), "set again for the new save, with its numbers");
+    mod_status_clear("my-mod");
+    verify(!line_of("my-mod")[0], "cleared, the line is gone");
+    mod_status_clear("my-mod");   // twice is harmless
 
     // refused calls change nothing and say so in the log
     int before = logged;
@@ -110,6 +108,11 @@ int main(void) {
     mod_status_set("late", UI_MODS_STATUS_NO_SAVE, NULL, 0);
     verify(!strcmp(line_of("late"), "No save loaded") && count == MOD_STATUS_MAX,
            "another state: an old line makes room for the new one");
+    char off[MOD_STATUS_TEXT];
+    const int32_t rule[1] = {2};
+    verify(!mod_status_rules_off("late", off, sizeof off) && !off[0], "a line about the save is not a fault");
+    mod_status_set("late", UI_MODS_STATUS_RULES_LEFT_OUT_RULE, rule, 1);
+    verify(mod_status_rules_off("late", off, sizeof off) && !strcmp(off, line_of("late")), "rules left out are one");
     verify(!lock_errors && !locked, "every lock taken is let go, never taken twice");
 
     if (!failures) printf("ok %d\n", checks);

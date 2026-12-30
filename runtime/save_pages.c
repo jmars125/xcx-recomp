@@ -10,6 +10,8 @@
 #include "host.h"
 #include "input.h"
 #include "swkbd.h"
+#include "ui_widgets.h"
+#include "saves_need.h"
 #include "platform/platform.h"
 
 static volatile int page;   // read by guest threads (fs_host.c), written by the Save/Load screen's thread
@@ -236,6 +238,7 @@ static int rename_cooldown;   // hook calls (one per frame) that ignore Y after 
                               // still the one the screen reports on the frame the entry returns
 
 uint32_t rt_save_pages_pad(uint64_t scene, uint32_t pad) {
+    if (saves_need_held()) return 0;   // the question about the save under the cursor is up: the cursor stays
     if (rename_cooldown > 0) {
         rename_cooldown--;
         pad &= ~(uint32_t)PAD_Y;
@@ -278,23 +281,23 @@ void rt_save_pages_update(Cpu *c) {
     memcpy(c->x, saved, sizeof saved);
 }
 
-// Game functions that find a child widget by name, take it as a text widget and set its string (the row code at
-// main+0x6665c0 does the same for the date), and the name of the label that marks the auto save row. Every row has
-// one; the manual rows keep theirs hidden, and this code shows it with the slot number.
-enum { F_FIND_CHILD = 0x55f16c, F_AS_TEXT = 0x915110, F_SET_TEXT = 0x91720c, S_TYPE_LABEL = 0x17ce2ee };
+// Name of the label that marks the auto save row (every row has one; the manual rows keep theirs hidden, and this
+// code shows it with the slot number).
+enum { S_TYPE_LABEL = 0x17ce2ee };
 enum { ROW_GROUPS = 0xd8, ROW_GROUP_SIZE = 0x10 };   // per row: a widget handle that holds that row's labels
 
 static void row_label(Cpu *c, uint64_t scene, int row, const char *text) {
-    uint64_t label = rt_call(c, MAIN + F_FIND_CHILD, 2, scene + ROW_GROUPS + (uint64_t)row * ROW_GROUP_SIZE, MAIN + S_TYPE_LABEL);
-    uint64_t t = label ? rt_call(c, MAIN + F_AS_TEXT, 1, label) : 0;
+    uint64_t t = ui_find_text(c, scene + ROW_GROUPS + (uint64_t)row * ROW_GROUP_SIZE,
+                              (const char *)(uintptr_t)(MAIN + S_TYPE_LABEL));
     if (!t) return;
-    rt_call(c, MAIN + F_SET_TEXT, 2, t, (uint64_t)(uintptr_t)text);
-    rt_call(c, LD64(LD64(t) + 0x20), 2, t, 1);   // virtual +0x20: show or hide
+    ui_text_set(c, t, text);
+    ui_pane_set_visible(c, t, 1);
 }
 
 enum { TITLE_NONE, TITLE_ARMED, TITLE_HAVE };
-static struct { int state, busy; uint64_t widget; char text[64], empty[48]; } title;   // touched only by the screen's guest thread
+static struct { int state, busy; uint64_t widget; char text[64], empty[48], autosave[48]; } title;   // touched only by the screen's guest thread
 enum { F_TEXT_CALLER_END = 0x55f5c0 };   // return address inside the by-message-id label setter the frame uses
+enum { F_AUTO_CALLER_END = 0x665b68 };   // the autosave row's own label is set just before those; kept to put a mod's name beside it
 enum { F_EMPTY_CALLER_END = 0x665bb8, S_EMPTY_LABEL = 0x17c6589, S_EMPTY_LABEL2 = 0x17a936d, EMPTY_GROUPS = 0x120 };
 // The text of a row without a save is set by the row code at main+0x665bb4, in rect_TextNon and rect_TextNon02 of the
 // row's second widget group (one per row from EMPTY_GROUPS). The first row's text is kept, so each empty row can show
@@ -364,6 +367,7 @@ void rt_save_pages_request(uint32_t mode) {
 }
 
 void rt_save_pages_open(void) {
+    saves_need_screen_opens();
     names_load();
     save_pages_set(last_page);   // Continue on the title may have moved the page to the newest save's
     rt_log("save pages: the screen opens on page %d", last_page + 1);
@@ -375,6 +379,8 @@ void rt_save_pages_text(Cpu *c) {
     uint64_t str = c->x[1];
     if (c->x[30] == MAIN + F_EMPTY_CALLER_END && str > 0x10000 && !title.busy)   // the first empty-row label's text
         snprintf(title.empty, sizeof title.empty, "%.*s", (int)sizeof title.empty - 1, (const char *)(uintptr_t)str);
+    if (c->x[30] == MAIN + F_AUTO_CALLER_END && str > 0x10000 && !title.busy)
+        snprintf(title.autosave, sizeof title.autosave, "%.*s", (int)sizeof title.autosave - 1, (const char *)(uintptr_t)str);
     if (title.state != TITLE_ARMED || title.busy || str < 0x10000 || c->x[30] != MAIN + F_TEXT_CALLER_END) return;
     title.widget = c->x[0];
     frame_handle[0] = last_label.layout, frame_handle[1] = last_label.idx;
@@ -411,13 +417,12 @@ static void title_label(Cpu *c) {
     const char *shown = load_screen && !strcmp(title.text, "Load Game") ? "Load" : title.text;
     snprintf(label, sizeof label, "%s   [ST:icon p1=l] %s [ST:icon p1=r]", shown, page);
     title.busy = 1;
-    rt_call(c, MAIN + F_SET_TEXT, 2, title.widget, (uint64_t)(uintptr_t)label);
+    ui_text_set(c, title.widget, label);
     for (int k = 0; k < 2 && frame_handle[0]; k++) {
         char spacer[MAX_SPACES + 1];
         name_spacer(name, spacer, sizeof spacer);
         const char *pane_name = k ? NAME_PANE : SPACER_PANE, *text = k ? name : spacer;
-        uint64_t pane = rt_call(c, MAIN + F_FIND_CHILD, 2, (uint64_t)(uintptr_t)frame_handle, (uint64_t)(uintptr_t)pane_name);
-        uint64_t t = pane ? rt_call(c, MAIN + F_AS_TEXT, 1, pane) : 0;
+        uint64_t t = ui_find_text(c, (uint64_t)(uintptr_t)frame_handle, pane_name);
         if (t) {
             char coloured[sizeof name + sizeof NAME_COLOUR];
             if (k) {   // the name pane only; the pane of blanks has no visible text
@@ -425,35 +430,43 @@ static void title_label(Cpu *c) {
                 snprintf(coloured, sizeof coloured, "%s%s", NAME_COLOUR, text);
                 text = coloured;
             }
-            rt_call(c, MAIN + F_SET_TEXT, 2, t, (uint64_t)(uintptr_t)text);
-            rt_call(c, LD64(LD64(t) + 0x20), 2, t, 1);   // virtual +0x20: show
+            ui_text_set(c, t, text);
+            ui_pane_set_visible(c, t, 1);
         }
     }
     title.busy = 0;
 }
 
 void rt_save_pages_rows(Cpu *c) {
-    uint64_t scene = c->x[0], saved[19];
-    memcpy(saved, c->x, sizeof saved);
+    uint64_t scene = c->x[0];
+    // A slot whose save needs a mod that isn't running says which (saves_need.h), beside its number (the autosave: beside
+    // its own label).
+    char needs[160];
+    if (saves_need_label("gamedataa", needs, sizeof needs) && title.autosave[0]) {   // else the game's own label stays
+        char text[224];
+        snprintf(text, sizeof text, "%s   %s", needs, title.autosave);
+        row_label(c, scene, 0, text);
+    }
     for (int row = 1; row <= SAVE_PAGE_SLOTS; row++) {
-        char text[24];
-        snprintf(text, sizeof text, "No. %02d", save_pages_current() * SAVE_PAGE_SLOTS + row);
+        char text[192], slot[MOD_STATE_SLOT_MAX];
+        int number = save_pages_current() * SAVE_PAGE_SLOTS + row;
+        snprintf(slot, sizeof slot, "gamedata%02d", number);
+        int needy = saves_need_label(slot, needs, sizeof needs);
+        snprintf(text, sizeof text, "%s%sNo. %02d", needs, needy ? "   " : "", number);
         row_label(c, scene, row, text);
     }
     for (int row = 1; row <= SAVE_PAGE_SLOTS && title.empty[0]; row++) {
         char text[96];
         snprintf(text, sizeof text, "%s   No. %02d", title.empty, save_pages_current() * SAVE_PAGE_SLOTS + row);
         for (int k = 0; k < 2; k++) {
-            uint64_t w = rt_call(c, MAIN + F_FIND_CHILD, 2, scene + EMPTY_GROUPS + (uint64_t)row * ROW_GROUP_SIZE,
-                                 MAIN + (k ? S_EMPTY_LABEL2 : S_EMPTY_LABEL));
-            uint64_t t = w ? rt_call(c, MAIN + F_AS_TEXT, 1, w) : 0;
+            uint64_t t = ui_find_text(c, scene + EMPTY_GROUPS + (uint64_t)row * ROW_GROUP_SIZE,
+                                      (const char *)(uintptr_t)(MAIN + (k ? S_EMPTY_LABEL2 : S_EMPTY_LABEL)));
             if (t) {
                 title.busy = 1;
-                rt_call(c, MAIN + F_SET_TEXT, 2, t, (uint64_t)(uintptr_t)text);
+                ui_text_set(c, t, text);
                 title.busy = 0;
             }
         }
     }
     title_label(c);
-    memcpy(c->x, saved, sizeof saved);
 }

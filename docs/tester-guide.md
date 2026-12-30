@@ -1,15 +1,15 @@
 # Tester guide: running XCX Recomp on your GPU
 
 This guide is for testing the build on a GPU other than the developer's (AMD RX 9070). You build it from source with
-your own copy of the game and your own console keys. Nothing from the game is in this repository, and nothing you build
+your own copy of the game. Nothing from the game is in this repository, and nothing you build
 from it may be shared.
 
 ## What you need
 
 - Windows 10 or later, an x86-64 CPU with AVX2, about 60 GB free.
 - A GPU with Vulkan 1.3 and `VK_EXT_external_memory_host`, with a current driver.
-- *Xenoblade Chronicles X: Definitive Edition* base game (1.0.0) and the 2.0.0 update (plus the optional add-on content), dumped from your own Switch as NSP or XCI.
-- `prod.keys` dumped from your own Switch. Never send it to anyone, and never paste it into a log or an issue.
+- Your own *Xenoblade Chronicles X: Definitive Edition* with the 2.0.0 update, as a folder with the extracted game
+  (`exefs` and `romfs`, plus the optional add-on content in `aoc`) or a `.nup` file.
 
 ## Build
 
@@ -27,13 +27,13 @@ release back. For a quick switch, `--install` keeps the exe it replaced as `xcx.
 For a build of your own from source:
 
 1. Follow [building.md](building.md): the toolchain, then build steps 1-6 (Python environments, `config.local.toml`
-   with your own paths, extraction, the shader translator, lifting and linking, shader preparation). The result is
-   `build\<ver>\xcx.exe`, with `<ver>` the game version you built (`v143` or `v121`).
-2. Check the build without the game: `build\<ver>\xcx.exe --selftest` must print a pass.
+   with your own path, the import, the shader translator, lifting and linking, shader preparation). The result is
+   `build\upd\xcx.exe` (or `build\<ver>\xcx.exe` if you passed `--version`).
+2. Check the build without the game: `build\upd\xcx.exe --selftest` must print a pass.
 3. To run the build on another of your machines, package a portable folder ([building.md](building.md), "Portable
    folder"). The folder holds game code: for your own machines only.
 4. The installer ([installer.md](installer.md)) is the other route to a machine without the toolchain: it builds the
-   game there from your own files. No installer release is published yet.
+   game there from your own files.
 
 ## Run and collect the log
 
@@ -45,7 +45,7 @@ From `cmd.exe` in the repository root, with the validation layer on:
 
 ```bat
 set XCX_VK_VALIDATION=1
-build\<ver>\xcx.exe
+build\upd\xcx.exe
 ```
 
 `XCX_VK_VALIDATION=1` turns on the Vulkan validation layer (it comes with the Vulkan SDK). It makes the game slower;
@@ -82,7 +82,7 @@ The line `vk: using gpu N: <name>` says which one ran.
 
 [steam-deck.md](steam-deck.md) has the recommended setup (the Linux build, and the *Advanced* setting that lets the Deck
 hold its 40 fps limit), the measurements behind it and the reports that still help: busy places with the performance
-overlay (L3 + R3), a long session on battery, and an LCD Deck's numbers.
+overlay (L3 + R3), and a long session on battery.
 
 ## Switches for the developer's questions
 

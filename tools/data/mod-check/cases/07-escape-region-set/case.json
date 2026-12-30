@@ -1,0 +1,7 @@
+{
+  "about": "A region set's name written with an escape: the region loads without its set",
+  "game": {},
+  "notes": [
+    "warning bad-id value mod.json:8 regions[0].set"
+  ]
+}

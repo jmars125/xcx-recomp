@@ -22,10 +22,11 @@ Ids are those of the 2.0.0 update's data. A mod never writes the ids of the rows
 column, `ID` or `8C7DD24D`): the recomp makes both from the row's `"$name"` ([mod-ids.md](mod-ids.md), "Row keys"). When
 the cells of a game row are copied, its key is left out.
 
-**`CHR_EnList`**: an added row's cells start at 0, so a mod gives it every cell. The simple way is to copy the cells
-of a game enemy it should look, move and fight like (from the player's own data, with a tool such as bdat-toolset),
-one that has an Enemy Index entry of its own (a `BookID` other than 0; most of the game's rows have 0), and change
-these:
+**`CHR_EnList`**: an added row's cells start at 0. `"$like": <row id>` ([bdat-merge.md](bdat-merge.md), "Tables of only
+some rows") starts it as a copy of a game enemy it should look, move and fight like, so the mod ships none of the game's
+cells; its `mod.json` then says `"requires": ["row-like"]` ([mod-state.md](mod-state.md)), as an older build leaves the
+file out. Take one that has an Enemy Index entry of its own (a `BookID` other than 0; most of the game's rows have 0), and
+change these:
 
 - `Name`: the row of the enemy name table.
 - `ZoneID`: the region it belongs to. Its Enemy Index entry shows that region's name as "Region Found", and the
@@ -129,7 +130,7 @@ Two mods that each add enemies get rows of their own: their numbers are handed o
 When a file is left out (a JSON table that can't be used, or a name its `mod.json` doesn't declare, with the reason in
 the merge report), the numbers its names were given still stand, so the cells of the mod's other files that point at its
 rows point past the table's end (or at a gap row, when another mod's rows come after): a spawn group at an enemy row
-that isn't there, a `BookID` or `Name` that isn't there. Check the merge report and the Mods tab with the mod alone
+that isn't there, a `BookID` or `Name` that isn't there. Check the merge report and the Load order tab with the mod alone
 before relying on it.
 
 ## Where it spawns
@@ -157,8 +158,8 @@ group as it reads its own.
 ## Limits
 
 - Where it spawns, above: nothing spawns while the party is on a far region's cells.
-- An added row starts at 0 in every cell it doesn't give, and most cells are known only by their hashes: copy a game
-  enemy's row whole and change the cells above.
+- An added row starts at 0 in every cell it doesn't give, and most cells are known only by their hashes: start from a
+  game enemy's row (`"$like"`, with `"requires": ["row-like"]`) and change the cells above.
 - A copied row takes the game row's fate: a few game rows never spawn in a group of a mod's, for reasons not known yet;
   copy a row seen spawning in a mod's group.
 - When a mod is off and a mod with higher numbers in the same table is on, the off mod's numbers become gap rows:

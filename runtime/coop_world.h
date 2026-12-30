@@ -39,6 +39,11 @@ int coop_world_place(CoopPlace *at);
 // frame update. 0 when it cannot be asked for now (another move waits); ask again later.
 int coop_world_go(const CoopPlace *to);
 int coop_world_go_skip(uint32_t skip_travel_id);
+// The travel asked for last: COOP_GO_WAITING while it waits for the frame that makes it, COOP_GO_NEAR when it moved
+// the player within its zone (made at once, no load), COOP_GO_LOAD when it was a map jump or a fast travel (a load),
+// COOP_GO_NONE when its frame came and no move was made (the dev warp had no player or no guest memory to move).
+enum { COOP_GO_WAITING = -1, COOP_GO_NONE = 0, COOP_GO_NEAR = 1, COOP_GO_LOAD = 2 };
+int coop_world_went(void);
 // How many fast travels this game's player made from the map, and the skip travel id of the last one.
 unsigned coop_world_map_travels(uint32_t *last_id);
 // 1 while this game runs its game over: the party is down and the game takes it back to a landmark.

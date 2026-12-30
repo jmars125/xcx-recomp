@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'tests'))
 from installer import cli, gui, play, recent, state  # noqa: E402
-from installer_test import Bed  # noqa: E402
+from installer_test import Bed, fake_steps  # noqa: E402
 
 FAKE_GAME = 'fake-game.cmd' if os.name == 'nt' else 'fake-game'
 
@@ -76,6 +76,53 @@ class MarkerTest(unittest.TestCase):
     def test_update_marks_the_new_release(self):
         self.bed.run()
         self.assertEqual(self.bed.run(release='1.1').state['complete'], '1.1')
+
+    def done(self):
+        """recomplauncher.json's prepare.done file is in the install folder."""
+        return (self.bed.dest / state.DONE).is_file()
+
+    def test_done_file_follows_the_runs(self):
+        self.bed.run(fail={'compile': 'error'})
+        self.assertFalse(self.done())
+        self.bed.run()
+        self.assertTrue(self.done())
+        self.bed.run()   # nothing to build
+        self.assertTrue(self.done())
+        for how in ('error', 'cancel'):
+            (self.bed.dest / 'compile.out').unlink(missing_ok=True)
+            self.bed.run(fail={'compile': how})
+            self.assertFalse(self.done(), how)
+            self.bed.run()
+            self.assertTrue(self.done(), how)
+
+    def test_done_file_is_gone_while_a_step_changes_the_folder(self):
+        # so a run that is killed, with no chance to clean up, leaves none
+        self.bed.run()
+        (self.bed.dest / 'compile.out').unlink()
+        seen = []
+
+        def watched():
+            steps = fake_steps()
+            for s in steps:
+                if s.id == 'compile':
+                    s.run = lambda ctx, run=s.run: seen.append(self.done()) or run(ctx)
+            return steps
+
+        self.assertEqual(self.bed.run(steps=watched).result, 'ok')
+        self.assertEqual(seen, [False])
+        self.assertTrue(self.done())
+
+    def test_a_folder_built_before_the_done_file_gets_one(self):
+        self.bed.run()
+        (self.bed.dest / state.DONE).unlink()
+        self.bed.run()
+        self.assertTrue(self.done())
+
+    def test_a_done_file_left_over_is_removed_before_a_step_runs(self):
+        self.bed.run(fail={'compile': 'error'})
+        (self.bed.dest / state.DONE).write_text('1.0')   # no `complete` in the record beside it
+        self.bed.run(fail={'compile': 'error'})
+        self.assertFalse(self.done())
 
 
 @mock.patch.object(play, 'GAME_EXE', FAKE_GAME)
@@ -139,6 +186,38 @@ class FindTest(unittest.TestCase):
             self.assertEqual(play.find(lay)[0], dest)
 
 
+    def test_the_record_names_the_setup_that_starts_the_game(self):
+        dest = fake_install(self.base / 'g')
+        lay = layout(self.setup)
+        self.assertEqual(play.setup_place(lay), self.setup)
+        state.note_setup(dest, play.setup_place(lay))
+        self.assertEqual(state.load(dest)['setup'], str(self.setup))
+        self.assertTrue(play.playable(dest, '1.0'))   # the rest of the record stays
+        with mock.patch.object(state, 'save') as save:   # the same again: not written
+            state.note_setup(dest, play.setup_place(lay))
+            save.assert_not_called()
+        image = self.base / 'XCX-Setup.AppImage'
+        with mock.patch.dict(os.environ, {'APPIMAGE': str(image), 'APPDIR': str(self.setup)}):   # the file, not the mount it runs from
+            state.note_setup(dest, play.setup_place(lay))
+        self.assertEqual(state.load(dest)['setup'], str(image))
+        # left by the program that started this Setup
+        with mock.patch.dict(os.environ, {'APPIMAGE': '/x/Launcher.AppImage', 'APPDIR': str(self.base)}):
+            self.assertEqual(play.setup_place(lay), self.setup)
+        with mock.patch.dict(os.environ, {'APPIMAGE': '/x/Launcher.AppImage'}):
+            os.environ.pop('APPDIR', None)
+            self.assertEqual(play.setup_place(lay), self.setup)
+        with mock.patch.object(lay, 'root', Path(f'{self.setup}\udcff')):   # no UTF-8: a build goes on without it
+            self.assertIsNone(play.setup_place(lay))
+        lay.dev = True
+        self.assertIsNone(play.setup_place(lay))
+        state.note_setup(dest, None)
+        self.assertEqual(state.load(dest)['setup'], str(image))
+        state.note_setup(self.base / 'missing', image)   # nothing to write in: no error, no folder
+        self.assertFalse((self.base / 'missing').exists())
+        with mock.patch.object(state, 'save', side_effect=OSError):
+            state.note_setup(dest, self.setup)
+
+
 @unittest.skipIf(os.name == 'nt', 'the Linux location of the remembered install')
 class RecentLinuxTest(unittest.TestCase):
     """installer/recent.py on Linux writes nothing outside the install folder unless asked (XCX_SETUP_RECENT)."""
@@ -182,6 +261,7 @@ class ArgsTest(unittest.TestCase):
         self.assertEqual(game, ['--fullscreen', '--set', 'FPS_LIMIT=30'])
 
     def test_after_double_dash_all_go_to_the_game(self):
+        self.assertEqual(gui.parse(['--lang', 'ru', '--play'])[1], [])   # an older shortcut still starts
         args, game = gui.parse(['--dest', 'D', '--', '--lang', 'ru', '--set=A=1'])
         self.assertEqual((args.dest, args.lang), (Path('D'), None))
         self.assertEqual(game, ['--lang', 'ru', '--set=A=1'])

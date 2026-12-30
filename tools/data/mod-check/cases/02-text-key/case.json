@@ -1,0 +1,6 @@
+{
+  "about": "A translated text for a field the page doesn't have",
+  "game": {"page": "lost"},
+  "notes": ["error settings-refused settings mod.json:19 settings.text.de.snow"],
+  "setup": {"kind": "romfs"}
+}

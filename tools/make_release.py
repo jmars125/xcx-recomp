@@ -12,11 +12,12 @@ cached in toolchain/release-dl/ and checked against the sha256 in PINS; a mismat
                the installer is never run)
     llvm/      llvm-mingw, x86_64 only, the files clang and lld need to compile and link xcx.exe
     runtime/   libxcxrt.a and libxcxrt-v2.a (build_game.py --make-runtime-lib with llvm/, --cpu x86-64-v3 and -v2), the
-               runtime headers, romfs.c, patches.c, ov_zstd.c and mod_menu_adapter.c (compiled per install),
+               runtime headers, romfs.c, patches.c and mod_menu_adapter.c (compiled per install),
                deps/ (headers and import libraries of SDL3, Opus, libvpx, Vulkan and VMA)
-    bin/       xcx_xlate.exe (+ .id), hactool.exe, xcx-unpack.exe (tools/build_unpack.py), SDL3.dll (upstream),
-               libopus-0.dll, ninja.exe
-    recomp/, tools/, data/, installer/, licenses/, THIRD_PARTY_NOTICES.md, xcx.ini.example, docs/mods/, public API references and examples/mods/hello/
+    bin/       xcx_xlate.exe (+ .id), xcx-unpack.exe (tools/build_unpack.py), SDL3.dll (upstream),
+               libopus-0.dll, ninja.exe, wasm2c.exe (tools/build_wasm2c.py; the game runs it on mods, docs/wasm-mods.md)
+    mods/      our mods' folders as the setup installs them (installer/mod_folders.py), from tools/data/builtin-mods
+    recomp/, tools/, data/, installer/, licenses/, THIRD_PARTY_NOTICES.md, xcx.ini.example, docs/mods/, public API references and examples/mods/
     VERSION    the repository's VERSION plus the commit, 0.1.0+973c626 (VERSION alone outside a git checkout); the
                installer's release string
     XCX-Setup.exe  installer/launcher/launcher.c built with llvm/ (-mwindows): starts python/pythonw.exe -m installer.gui
@@ -26,7 +27,7 @@ release, or the TotK Recomp release whose bin/totk_xlate.exe is the same transla
 unpacking them; runtime/, the sources and the launcher are still built from this checkout.
 
 Assembling the folder reads no game files, so it runs on a CI runner (.github/workflows/release.yml), after
-tools/build_hactool.py and tools/build_xlate.py: libxcxrt.a takes the module layout from tools/runtime-layout.
+tools/build_xlate.py: libxcxrt.a takes the module layout from tools/runtime-layout.
 
 --prove compiles generated/upd and links build/release-check/xcx.exe with nothing but the folder's python/, llvm/,
 runtime/ and bin/ (PATH holds the Windows system directory and those), then runs the four probes there. It needs a
@@ -41,6 +42,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -89,7 +91,7 @@ PINS = {
                       '065076fe13d39ab97eea4740596426d5ae741b5044e48e1c9495d04835c92dbe'),
     'vma': (MSYS2 + 'mingw-w64-ucrt-x86_64-vulkan-memory-allocator-3.4.0-1-any.pkg.tar.zst',
             '44c81162337915afecda3185f66fd98268a54454580b2717080c9dfef57fe781'),
-    'zstd': (MSYS2 + 'mingw-w64-ucrt-x86_64-zstd-1.5.7-2-any.pkg.tar.zst',   # static libzstd.a (runtime/resolution.c)
+    'zstd': (MSYS2 + 'mingw-w64-ucrt-x86_64-zstd-1.5.7-2-any.pkg.tar.zst',   # static libzstd.a (rom_archive.c, bdat_merge_serve.c, map_overlay.c, glyph_art.c)
              'dbdb8427280046a2b41697780aa4c52983b708082b0da4755951dc3bea96ca89'),
 }
 # The component MSI inside the python.org installer that carries Tcl/Tk and tkinter (Burn names its payloads a0..a27).
@@ -107,13 +109,14 @@ LLVM_SKIP_DIRS = {'aarch64-w64-mingw32', 'armv7-w64-mingw32', 'i686-w64-mingw32'
 LLVM_SKIP_SUFFIXES = {'.idl', '.tlb'}
 
 # tools/ files the installer steps run (and what they import), copied from the repo.
-TOOLS_FILES = ['build_game.py', 'cfg_rows.py', 'build_shaders.py', 'check_content.py', 'extract.py', 'package_select.py', 'romfs_index.py', 'mod_support.py', 'cheats.py',
+TOOLS_FILES = ['build_game.py', 'cfg_rows.py', 'build_shaders.py', 'check_content.py', 'game_check.py', 'romfs_index.py', 'mod_support.py', 'cheats.py',
                'prepare_shaders.py', 'shader_census.py', 'shader_list.py']   # the setup's shader seed (installer/steps.py Prepare)
-TOOLS_DIRS = ['vendor/macnativegames', 'data']   # data/: expected hashes
+TOOLS_DIRS = ['data']   # data/: expected hashes
 RUNTIME_LAYOUT = ROOT / 'tools' / 'runtime-layout'   # build_game.py --gen of libxcxrt.a
 # The runtime libraries a release ships, by build_game.py --cpu: the installer picks by the host's x86-64 level
 RUNTIME_LIBS = (('x86-64-v3', 'libxcxrt.a'), ('x86-64-v2', 'libxcxrt-v2.a'))
-RUNTIME_SUFFIXES = {'.h', '.inc', '.ico'}   # .ico: the installer window icon
+RUNTIME_SUFFIXES = {'.h', '.inc', '.ico', '.ttf'}   # .ico, .ttf: the installer window's icon and font
+FONT_LICENSE = 'ui/fonts/LICENSE-Roboto.txt'   # in runtime/, ships next to the font
 
 VERSION_TAG = 'upd'   # installer/layout.py version_tag: the generated/ and build/extracted/ name of 2.0.0
 EXPECTED = 'expected-xcx-2.0.0.json'
@@ -221,9 +224,9 @@ def dir_size(p):
 
 
 def mng_license():
-    """MacNativeGames' licence: from refs/ when it is checked out, else the copy beside its vendored extractors."""
+    """MacNativeGames' licence: from refs/ when it is checked out, else the copy in tools/vendor."""
     ref = MAIN_ROOT / 'refs' / 'MacNativeGames' / 'LICENSE'
-    return ref if ref.is_file() else ROOT / 'tools' / 'vendor' / 'macnativegames' / 'LICENSE'
+    return ref if ref.is_file() else ROOT / 'tools' / 'vendor' / 'MacNativeGames-LICENSE'
 
 
 def check_runtime_layout(gen):
@@ -288,14 +291,14 @@ def build_python(out):
     run(['uv', 'pip', 'install', '--target', py / 'Lib' / 'site-packages', '--python', sys.executable,
          '--python-platform', 'windows', '--python-version', '3.14', '--only-binary', ':all:',
          '-r', ROOT / 'tools' / 'requirements-installer.txt'], env=env)
-    shutil.rmtree(py / 'Lib' / 'site-packages' / 'bin', ignore_errors=True)   # numpy/cffi console scripts
+    shutil.rmtree(py / 'Lib' / 'site-packages' / 'bin', ignore_errors=True)   # numpy's console scripts
     tk = tcltk_files()
     for dll in ('_tkinter.pyd', 'tcl90.dll', 'tcl9tk90.dll', 'zlib1.dll'):
         shutil.copy2(tk / 'DLLs' / dll, py / dll)
     copy_tree(tk / 'Lib' / 'tkinter', py / 'tkinter', lambda r: r.startswith('__pycache__'))
     copy_tree(tk / 'tcl', py / 'tcl', lambda r: r.endswith(('.lib', '.sh')) or r.startswith('nmake'))
     check = subprocess.run([str(py / 'python.exe'), '-I', '-c',
-                            'import tkinter, numpy, lz4.block, cryptography, cffi, pycparser; '
+                            'import tkinter, numpy, lz4.block; '
                             'print("python ok: Tcl", tkinter.Tcl().eval("info patchlevel"), "numpy", numpy.__version__)'],
                            env=clean_env(py), capture_output=True, text=True)
     if check.returncode:
@@ -332,7 +335,6 @@ def build_bin(out):
     b.mkdir(parents=True, exist_ok=True)
     for f in ('xcx_xlate.exe', 'xcx_xlate.id'):
         shutil.copy2(MAIN_ROOT / 'build' / 'xlate' / f, b / f)
-    shutil.copy2(MAIN_ROOT / 'toolchain' / 'hactool' / 'hactool.exe', b / 'hactool.exe')
     dll = unpack('sdl3-dll') / 'SDL3.dll'
     if sha256_file(dll) != SDL3_DLL_SHA256:
         sys.exit(f'{dll}: not the pinned SDL3.dll')
@@ -374,7 +376,6 @@ def collect_licenses(out):
         (unpack('sdl3-dll') / 'LICENSE.txt', 'SDL3-LICENSE.txt'),
         (unpack('zstd') / 'ucrt64' / 'share' / 'licenses' / 'zstd' / 'LICENSE', 'zstd-LICENSE.txt'),
         (ROOT / 'runtime' / 'shaders' / 'ffx' / 'LICENSE.txt', 'FidelityFX-FSR-LICENSE.txt'),
-        (MAIN_ROOT / 'toolchain' / 'hactool' / 'LICENSE', 'hactool-LICENSE.txt'),
         (mng_license(), 'MacNativeGames-LICENSE.txt'),
     ]
     for src, name in pairs:
@@ -386,14 +387,18 @@ def collect_licenses(out):
         shutil.copy2(out / 'llvm' / name, lic / 'llvm-mingw-LICENSE.txt')
 
 
+# What earlier releases carried for reading packed game files, by path under python/ and licenses/
+OLD_PIECES = re.compile(r'(^|/)(_?cffi|pycparser|cryptography)[^/]*(/|$)|^(hactool|xcx-builder)-LICENSE')
+
+
 def take_prebuilt(out, src):
     """python/, llvm/, runtime/deps/, bin/ and licenses/ copied from the unpacked release src. The translator is renamed
     to xcx_xlate when src is the TotK Recomp release."""
     for d in ('python', 'llvm', 'licenses'):
-        copy_tree(src / d, out / d, lambda r: '__pycache__' in r)
+        copy_tree(src / d, out / d, lambda r: '__pycache__' in r or OLD_PIECES.search(r))
     copy_tree(src / 'runtime' / 'deps', out / 'runtime' / 'deps')
     (out / 'bin').mkdir(parents=True, exist_ok=True)
-    for name in ('hactool.exe', 'ninja.exe', 'SDL3.dll', 'libopus-0.dll'):
+    for name in ('ninja.exe', 'SDL3.dll', 'libopus-0.dll'):
         shutil.copy2(src / 'bin' / name, out / 'bin' / name)
     stem = 'xcx_xlate' if (src / 'bin' / 'xcx_xlate.exe').is_file() else 'totk_xlate'
     for ext in ('.exe', '.id'):
@@ -429,8 +434,12 @@ def runtime_lib(out, llvm):
     """Build libxcxrt.a, and libxcxrt-v2.a for CPUs without AVX2, with the folder's llvm/ and copy them, the headers and
     the install-side sources into runtime/. The runtime compiles with the update's execution profile when there is one:
     the training build instrumented it as well."""
+    import build_wasm2c
     import mbedtls_units
-    mbedtls_units.copy_license(out / 'licenses')   # the library holds Mbed TLS's code
+    import xz_units
+    mbedtls_units.copy_license(out / 'licenses')   # the library holds Mbed TLS's code, liblzma's
+    xz_units.copy_license(out / 'licenses')
+    build_wasm2c.copy_license(out / 'licenses')    # and WABT's runtime files (runtime/wasm_kit.c)
     rt = out / 'runtime'
     pgo = profile()
     for cpu, name in RUNTIME_LIBS:
@@ -444,6 +453,7 @@ def runtime_lib(out, llvm):
         if p.suffix in RUNTIME_SUFFIXES and p.is_file():
             (rt / p.relative_to(ROOT / 'runtime')).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(p, rt / p.relative_to(ROOT / 'runtime'))
+    shutil.copy2(ROOT / 'runtime' / FONT_LICENSE, rt / FONT_LICENSE)
     from build_game import INSTALL_SIDE
     for name in sorted(INSTALL_SIDE):
         shutil.copy2(ROOT / 'runtime' / name, rt / name)
@@ -455,7 +465,9 @@ def build_sources(out):
         (out / 'tools').mkdir(exist_ok=True)
         shutil.copy2(ROOT / 'tools' / f, out / 'tools' / f)
     for d in TOOLS_DIRS:
-        copy_tree(ROOT / 'tools' / d, out / 'tools' / d, lambda r: '__pycache__' in r or r.endswith('.md'))
+        copy_tree(ROOT / 'tools' / d, out / 'tools' / d,
+                  lambda r: '__pycache__' in r or r.endswith('.md') or r.startswith('builtin-mods/'))
+    build_mods(out)
     copy_tree(ROOT / 'installer', out / 'installer', lambda r: '__pycache__' in r or r.startswith('launcher/'))
     shutil.copy2(ROOT / 'xcx.ini.example', out / 'xcx.ini.example')
     shutil.copy2(ROOT / 'recomplauncher.json', out / 'recomplauncher.json')   # RecompLauncher reads it from the release
@@ -465,6 +477,35 @@ def build_sources(out):
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dest)
     (out / 'VERSION').write_text(version() + '\n', encoding='utf-8')
+    if ships_notes():
+        shutil.copy2(ROOT / 'release-notes.json', out / 'release-notes.json')
+
+
+def build_mods(out):
+    """mods/<id>/ for each of our mods that has a folder of its own (docs/mod-folders.md), laid out as installed."""
+    sys.path.insert(0, str(ROOT))
+    from installer import mod_folders
+    (out / 'mods').mkdir(exist_ok=True)
+    mod_folders.install(ROOT / 'tools' / 'data' / 'builtin-mods', out / 'mods')
+
+
+def ships_notes():
+    """True for a build of the exact tag v<VERSION>: only that package carries release-notes.json (the What's new data
+    of tools/gather_changelog.py --release). A test build or release candidate made later from a branch that still holds
+    the last release's notes would otherwise show them as its own."""
+    if not (ROOT / 'release-notes.json').is_file():
+        return False
+    want = 'v' + (ROOT / 'VERSION').read_text(encoding='utf-8').strip()
+    tag = os.environ.get('GITHUB_REF_NAME', '')
+    if os.environ.get('GITHUB_REF_TYPE', 'tag') != 'tag':
+        tag = ''
+    if not tag:
+        try:
+            r = subprocess.run(['git', '-C', ROOT, 'tag', '--points-at', 'HEAD'], capture_output=True, text=True)
+        except FileNotFoundError:
+            return False
+        return r.returncode == 0 and want in r.stdout.split()   # HEAD may carry other tags too
+    return tag == want
 
 
 def version():
@@ -497,12 +538,11 @@ def c_wide(text):
 
 
 def launcher_header(path):
-    """launcher_text.h: the launcher's two messages in English and Russian, taken from the installer's catalog."""
-    lines = ['/* generated by tools/make_release.py from installer/text/{en,ru}.json */']
-    for lang in ('en', 'ru'):
-        texts = json.loads((ROOT / 'installer' / 'text' / f'{lang}.json').read_text(encoding='utf-8'))
-        for key in ('title', 'python_missing'):
-            lines.append(f'#define LAUNCHER_{key.upper()}_{lang.upper()} {c_wide(texts["launcher." + key])}')
+    """launcher_text.h: the launcher's two messages in English, taken from the installer's catalog."""
+    lines = ['/* generated by tools/make_release.py from installer/text/en.json */']
+    texts = json.loads((ROOT / 'installer' / 'text' / 'en.json').read_text(encoding='utf-8'))
+    for key in ('title', 'python_missing'):
+        lines.append(f'#define LAUNCHER_{key.upper()}_EN {c_wide(texts["launcher." + key])}')
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('\n'.join(lines) + '\n', encoding='ascii')
 
@@ -527,6 +567,16 @@ def build_unpack_tool(out, llvm):
     build_unpack.smoke(exe)
     build_unpack.copy_license(out / 'licenses')
     print(f'xcx-unpack: {exe.stat().st_size} bytes, reads the RAR5 test archives and refuses a symlink')
+
+
+def build_wasm2c_tool(out, llvm):
+    """bin/wasm2c.exe, with which the game makes a mod's .wasm ready (runtime/wasm_setup.c finds it here), and WABT's licenses. Built even
+    with --from: an earlier release may have none."""
+    import build_wasm2c
+    exe = build_wasm2c.build(llvm / 'bin' / 'clang++.exe', out / 'bin' / 'wasm2c.exe', env=clean_env(llvm / 'bin'))
+    build_wasm2c.smoke(exe)
+    build_wasm2c.copy_license(out / 'licenses')
+    print(f'wasm2c: {exe.stat().st_size} bytes')
 
 
 # ---- checks ----------------------------------------------------------------------------------------------------------
@@ -560,7 +610,11 @@ def check_bundle(out):
     r = subprocess.run([py, '-m', 'installer.gui', '--selftest'], cwd=out, env=env, capture_output=True, text=True, timeout=300)
     if r.returncode:
         sys.exit(f'bundle check: window selftest exit {r.returncode}\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}')
-    print('bundle check: the window built every screen in both languages and closed')
+    print('bundle check: the window built every screen and closed')
+    sys.path.insert(0, str(ROOT / 'tools' / 'wasm_mod'))
+    import build_mod
+    build_mod.try_release(out)
+    print('bundle check: its Clang and wasm2c make the library of a mod')
 
 
 def sizes(out):
@@ -668,6 +722,7 @@ def main():
     build_sources(out)
     build_launcher(out, llvm)
     build_unpack_tool(out, llvm)
+    build_wasm2c_tool(out, llvm)
     if not args.src:
         collect_licenses(out)
     check_folder(out)

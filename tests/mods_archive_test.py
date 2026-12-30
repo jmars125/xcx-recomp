@@ -16,6 +16,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -159,17 +160,138 @@ class PlanTest(unittest.TestCase):
             self.assertEqual((p.how, p.top, p.files), (how, 'tweaks mod', {names[0]: 'bdat/common.bdat'}))
             self.assertEqual(p.root_files, {names[1]: 'mod.json', names[2]: 'cheats/EC4E.txt'})
             self.assertEqual((p.added, p.left_out), ([], []))
-        # an archive of only such files holds no game files
+        # an archive of only such files is a mod with its mod.json, without questions; without one it holds nothing
+        for g in (self.G, None):
+            p = mod_layout.plan(members('read me.txt', 'm/mod.json', 'm/cheats/EC4E.txt'), g)
+            self.assertEqual((p.how, p.files, p.left_out), ('data', {}, [('read me.txt', 'doc')]))
+            self.assertEqual(p.root_files, {'m/mod.json': 'mod.json', 'm/cheats/EC4E.txt': 'cheats/EC4E.txt'})
+            self.assertFalse(mod_layout.needs_confirm(p))
+            self.assertEqual(mod_layout.describe(p, lambda i, **k: i)[0], 'layout.data')
+        p = mod_layout.plan(members('m/mod.json', 'm/Collections/mira-skies.json'), None)   # a mod of collections alone
+        self.assertEqual((p.how, p.files, p.root_files['m/Collections/mira-skies.json']), ('data', {}, 'collections/mira-skies.json'))
         with self.assertRaises(mod_layout.LayoutError) as e:
-            mod_layout.plan(members('mod.json', 'cheats/EC4E.txt'), self.G)
+            mod_layout.plan(members('README.md', 'cheats/EC4E.txt'), self.G)
         self.assertEqual(e.exception.id, 'mods.zip_no_romfs')
         with self.assertRaises(mod_layout.LayoutError) as e:
             mod_layout.plan(members('romfs/bdat/common.bdat', 'cheats/a.txt', 'Cheats/A.txt'), self.G)
         self.assertEqual(e.exception.id, 'mods.zip_duplicate')
 
+    def assert_lua(self, script, names, *args):
+        with self.assertRaises(mod_layout.LayoutError) as e:
+            mod_layout.plan(members(*names), *args)
+        self.assertEqual((e.exception.id, e.exception.params), ('mods.zip_script', {'name': script}))
+
+    def test_a_lua_mod_is_refused(self):
+        # a script is no game file: unpacked under romfs/ it would never run
+        sd = 'm/atmosphere/contents/0100453019AA8000/romfs/bdat/common.bdat'
+        cases = [(('main.lua', 'mod.ini'), 'main.lua'),
+                 (('hello/', 'hello/mod.ini', 'hello/main.lua', 'readme.txt'), 'hello/main.lua'),
+                 (('Hello/Mod.JSON', 'hello/Run.LUA'), 'hello/Run.LUA'),
+                 (('pack/a/mod.json', 'pack/a/main.lua', 'pack/docs/guide.txt'), 'pack/a/main.lua'),   # not at the top
+                 (('m/mod.json', 'm/main.lua', 'm/bdat/common.bdat'), 'm/main.lua'),   # with game files, no romfs
+                 (('m/mod.json', 'm/main.lua', 'm/files/bdat/common.bdat'), 'm/main.lua'),
+                 (('m/mod.json', 'm/main.lua', 'm/romfs/bdat/common.bdat'), 'm/main.lua'),
+                 (('m/build.lua', 'm/main.lua', 'm/mod.json'), 'm/main.lua'),   # the message names main.lua first
+                 (('bdat/common.bdat', 'extra/mod.ini', 'extra/main.lua'), 'extra/main.lua'),   # would go under romfs/
+                 (('m/mod.json', 'm/main.lua', sd), 'm/main.lua'),   # above the folder that holds romfs
+                 (('mod.ini', 'main.lua', 'romfs/mod/bdat/common.bdat'), 'main.lua'),
+                 (('m/mod.json', 'm/main.wasm'), 'm/main.wasm'),   # a WebAssembly script runs from there too
+                 (('m/mod.json', 'm/main.wasm', 'm/romfs/bdat/common.bdat'), 'm/main.wasm'),
+                 (('m/mod.json', 'm/Count.WASM', 'm/bdat/common.bdat'), 'm/Count.WASM'),
+                 (('m/a.wasm', 'm/build.lua', 'm/main.wasm', 'm/mod.json'), 'm/main.wasm')]
+        for names, script in cases:
+            for g in (self.G, None):
+                with self.subTest(names=names, known=bool(g)):
+                    self.assert_lua(script, names, g)
+
+    def test_many_mods_in_one_archive_are_looked_at_in_one_pass(self):
+        import time
+        names = members(*(f'm{i}/{n}' for i in range(8000) for n in ('mod.json', 'a.lua')))
+        start = time.perf_counter()
+        with self.assertRaises(mod_layout.LayoutError):
+            mod_layout.plan(names, None, None, lambda card: card == 'm7999/mod.json')
+        self.assertLess(time.perf_counter() - start, 1.0)
+
+    def test_what_is_no_lua_mod_is_still_read(self):
+        cases = [('m/mod.json', 'm/romfs/bdat/common.bdat'),                      # data beside game files
+                 ('m/mod.ini', 'm/bdat/common.bdat'),                             # another tool's mod.ini
+                 ('m/mod.ini', 'm/tool.lua', 'm/bdat/common.bdat'),               # its script is always main.lua
+                 ('m/mod.ini', 'm/main.wasm', 'm/bdat/common.bdat'),
+                 ('m/romfs/bdat/common.bdat', 'm/tools/build.lua', 'm/mod.json'),   # a tool the author left in
+                 ('m/romfs/mod.json', 'm/romfs/x.lua', 'm/romfs/bdat/common.bdat'),   # inside the game's files
+                 ('m/romfs/bdat/common.bdat', 'extra/mod.ini', 'extra/main.lua'),   # beside the mod: left out
+                 ('m/bdat/common.bdat', 'extra/mod.ini', 'extra/main.lua')]
+        for names in cases:
+            for g in (self.G, None):
+                with self.subTest(names=names, known=bool(g)):
+                    p = mod_layout.plan(members(*names), g)
+                    self.assertIn('bdat/common.bdat', p.files.values())
+                    self.assertFalse(any(f.endswith('main.lua') for f in p.files.values()))
+        # two versions beside a Lua mod: the player still picks one, and a version that is a Lua mod is refused then
+        names = ('a/bdat/common.bdat', 'b/bdat/common.bdat', 'b/mod.ini', 'b/main.lua', 'x/mod.ini', 'x/main.lua')
+        for g in (self.G, None):
+            with self.assertRaises(mod_layout.LayoutError) as e:
+                mod_layout.plan(members(*names), g)
+            self.assertEqual(e.exception.params['tops'], ['a', 'b'])
+            self.assertEqual(list(mod_layout.plan(members(*names), g, 'a').files), ['a/bdat/common.bdat'])
+            self.assert_lua('b/main.lua', names, g, 'b')
+
+    def test_a_lua_archive_leaves_the_mods_folder_alone(self):
+        en = json.loads((ROOT / 'installer' / 'text' / 'en.json').read_text(encoding='utf-8'))
+        hello = ROOT / 'examples' / 'mods' / 'hello'
+        ini = {'hello/mod.ini': (hello / 'mod.ini').read_bytes(), 'hello/main.lua': (hello / 'main.lua').read_bytes()}
+        card = {'hello/mod.json': b'{"version": "1.0.0", "script": "main.lua"}', 'hello/main.lua': b'',
+                'hello/romfs/bdat/common.bdat': b'x'}
+        wasm = {'hello/mod.json': b'{"version": "1.0.0", "script": "main.wasm"}', 'hello/main.wasm': b'\0asm\1\0\0\0'}
+        for files, script in ((ini, 'main.lua'), (card, 'main.lua'), (wasm, 'main.wasm'),
+                              ({**wasm, 'hello/romfs/bdat/common.bdat': b'x'}, 'main.wasm'),
+                              ({**wasm, 'hello/mod.json': b'{"draw": "main.wasm"}'}, 'main.wasm'),   # one that only draws
+                              ({**wasm, 'hello/mod.json': b'{"menu": {"list": "intel", "label": "x", "screen": "main.wasm"}}'}, 'main.wasm'),   # one with a page
+                              ({**wasm, 'hello/mod.json': b'{"draw": "main.wasm"' + b' ' * 70000 + b'}'}, 'main.wasm')):
+            with tempfile.TemporaryDirectory() as d:
+                path = Path(d) / 'hello.zip'
+                with zipfile.ZipFile(path, 'w') as z:
+                    for name, data in files.items():
+                        z.writestr(name, data)
+                for add in (mods.preview, mods.add_archive):
+                    with self.assertRaises(mods.ModError) as e:
+                        add(d, path)
+                    self.assertEqual(e.exception.id, 'mods.zip_script')
+                self.assertEqual(list((Path(d) / 'mods').iterdir()), [])
+                self.assertIn('hello/' + script, en[e.exception.id].format(**e.exception.params))
+
+    def test_a_copy_added_as_game_files_is_removed_first(self):
+        # what an older Setup made of a Lua mod's archive: after Remove, the mod unpacked by hand switches as a Lua mod
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / 'mods'
+            (root / 'hello' / 'romfs').mkdir(parents=True)
+            (root / 'hello' / 'romfs' / 'main.lua').write_bytes(b'')
+            mods.save_record(root, {'hello': {'kind': 'romfs', 'version': '', 'name': 'hello', 'source': 'zip'}})
+            mods.remove(d, 'hello')
+            shutil.copytree(ROOT / 'examples' / 'mods' / 'hello', root / 'hello')
+            mods.set_enabled(d, 'hello', True)
+            self.assertEqual((mods.read_list(root / 'enabled.txt'), mods.read_list(root / 'romfs-enabled.txt')),
+                             (['hello'], []))
+
+    def test_a_card_without_a_script_is_no_lua_mod(self):
+        # a .lua file beside a mod.json that names none, or one the game would not read, is left out as before
+        for data in (b'{"id": "m", "requires": []}', b'{"script": "main.lua"}' + b' ' * 65536):
+            with self.subTest(size=len(data)), tempfile.TemporaryDirectory() as d:
+                path = Path(d) / 'm.zip'
+                with zipfile.ZipFile(path, 'w') as z:
+                    z.writestr('m/mod.json', data)
+                    z.writestr('m/build.lua', b'')
+                    z.writestr('m/romfs/bdat/common.bdat', b'x')
+                mid = mods.add_archive(d, path)
+                got = {p.relative_to(Path(d) / 'mods' / mid).as_posix() for p in (Path(d) / 'mods' / mid).rglob('*')
+                       if p.is_file()}
+                self.assertEqual(got, {'mod.json', 'romfs/bdat/common.bdat', 'library.ini'})
+
     def test_loose_and_added_files(self):
         p = mod_layout.plan(members('bdat/common.bdat', 'README.md'), self.G)
-        self.assertEqual((p.how, p.top, p.left_out), ('matched', '', [('README.md', 'doc')]))
+        self.assertEqual((p.how, p.top, p.left_out, p.root_files), ('matched', '', [], {'README.md': 'README.md'}))
+        p = mod_layout.plan(members('bdat/common.bdat', 'README.txt'), self.G)   # not the page's file
+        self.assertEqual((p.how, p.top, p.left_out), ('matched', '', [('README.txt', 'doc')]))
         p = mod_layout.plan(members('m/chr/np/a.wimdo', 'm/chr/np/new.wimdo', 'm/preview.png'), self.G)
         self.assertEqual((p.top, p.added, p.left_out), ('m', ['chr/np/new.wimdo'], [('m/preview.png', 'doc')]))
 
@@ -289,10 +411,9 @@ class PlanTest(unittest.TestCase):
                                     'isle/romfs/zone/zone0001/old/x.json', 'isle/romfs/zone/zone0001/notes.txt'), g)
         self.assertEqual(p.paint_files, ['Zone/ZONE0001/Reef.JSON', 'zone/zone0001/isle.json'])
         self.assertEqual(p.new_files, ['zone/zone0001/notes.txt', 'zone/zone0001/old/x.json'])
-        for lang, text in (('en', '2 of these are region paint files'), ('ru', '2 из них')):
-            cat = json.loads((ROOT / 'installer' / 'text' / (lang + '.json')).read_text(encoding='utf-8'))
-            lines = mod_layout.describe(p, lambda i, **k: cat[i].format(**k))
-            self.assertTrue(any(text in line and 'zone/zone0001/' in line for line in lines), lines)
+        en = json.loads((ROOT / 'installer' / 'text' / 'en.json').read_text(encoding='utf-8'))
+        lines = mod_layout.describe(p, lambda i, **k: en[i].format(**k))
+        self.assertTrue(any('2 of these are region paint files' in line and 'zone/zone0001/' in line for line in lines), lines)
         self.assertTrue(mod_layout.needs_confirm(p))
         # without a romfs folder the paint files alone place the mod
         p = mod_layout.plan(members('isle/zone/zone0001/isle.json'), g)
@@ -306,10 +427,9 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(p.chart_files, ['Zone/Chart/Ice.JSON', 'zone/chart.json'])
         self.assertEqual(p.paint_files, [])
         self.assertEqual(p.new_files, ['zone/chart/notes.txt', 'zone/chart/old/x.json'])
-        for lang, text in (('en', '2 of these are a region chart'), ('ru', '2 из них')):
-            cat = json.loads((ROOT / 'installer' / 'text' / (lang + '.json')).read_text(encoding='utf-8'))
-            lines = mod_layout.describe(p, lambda i, **k: cat[i].format(**k))
-            self.assertTrue(any(text in line and 'zone/chart/' in line for line in lines), lines)
+        en = json.loads((ROOT / 'installer' / 'text' / 'en.json').read_text(encoding='utf-8'))
+        lines = mod_layout.describe(p, lambda i, **k: en[i].format(**k))
+        self.assertTrue(any('2 of these are a region chart' in line and 'zone/chart/' in line for line in lines), lines)
         self.assertTrue(mod_layout.needs_confirm(p))
         # without a romfs folder the chart alone places the mod
         p = mod_layout.plan(members('ice/zone/chart.json', 'ice/zone/chart/a.json'), g)
@@ -351,16 +471,13 @@ class PlanTest(unittest.TestCase):
 
     def test_describe_uses_every_line_the_catalog_has(self):
         en = json.loads((ROOT / 'installer' / 'text' / 'en.json').read_text(encoding='utf-8'))
-        ru = json.loads((ROOT / 'installer' / 'text' / 'ru.json').read_text(encoding='utf-8'))
         used = []
         cat = lambda i, **k: used.append(i) or en[i].format(**k)
         for m, g in ((members('m/chr/np/a.wimdo', 'm/chr/np/b', 'exefs/x', 'r.txt', 'other/y'), self.G),
                      (members(*(f'romfs/f{i}' for i in range(20))), None),
                      (members('romfs/mod/a'), None), (members('m/bdat/a'), None)):
             mod_layout.describe(mod_layout.plan(m, g), cat)
-        self.assertTrue(set(used) <= set(en) and set(used) <= set(ru))
-        ids = {i for i in en if i.startswith(('layout.', 'archive.'))} | {i for i in en if i.startswith('mods.')}
-        self.assertEqual(sorted(ids - set(ru)), [])
+        self.assertTrue(set(used) <= set(en))
 
 
 class ManualTest(unittest.TestCase):
@@ -378,6 +495,27 @@ class ManualTest(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_a_mod_without_game_files(self):
+        # a mod.json with rules or settings alone installs; one that names a script or a drawing does not, and leaves nothing behind
+        path = Path(self.tmp.name) / 'Rules.zip'
+        for card, script in ((b'{"rules": []}', False), (b'{"script": "a.lua"}', True),
+                             (b'{"script": "a.wasm"}', True), (b'{"draw": "a.wasm"}', True),
+                             (b'{"menu": {"screen": "a.wasm"}}', True)):
+            with zipfile.ZipFile(path, 'w') as z:
+                z.writestr('Rules/mod.json', card)
+                z.writestr('Rules/readme.txt', b'read me')
+            if script:
+                with self.assertRaises(mods.ModError) as e:
+                    mods.add_archive(self.dest, path)
+                self.assertEqual(e.exception.id, 'mods.zip_no_romfs')
+                self.assertEqual([p.name for p in (self.dest / 'mods').iterdir() if p.is_dir()], [])
+                continue
+            mid = mods.add_archive(self.dest, path)
+            folder = self.dest / 'mods' / mid
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), ['library.ini', 'mod.json'])
+            self.assertEqual(mods.kind_of(self.dest / 'mods', mid), 'romfs')
+            mods.remove(self.dest, mid)
 
     def test_install_from_the_players_download(self):
         with self.assertRaises(mods.ModError) as e:
@@ -403,13 +541,19 @@ class ManualTest(unittest.TestCase):
             z.writestr('Region Mod v2/Region Mod/mod.json', b'{"regions": ["glacier"]}')
             z.writestr('Region Mod v2/Region Mod/cheats/EC4ED46BBC4A9EBB.txt', b'[cheat]')
             z.writestr('Region Mod v2/readme.txt', b'read me')
+            z.writestr('Region Mod v2/README.md', b'how to unpack')   # above the mod's folder: not its page
+            for name in ('README.md', 'README.zh-Hans.md', 'CHANGELOG.md', 'CHANGELOG.fr.md', 'pictures/cover.png'):
+                z.writestr('Region Mod v2/Region Mod/' + name, name.encode())
         data = path.read_bytes()
         entry = dict(self.entry, id='region', file=path.name, size=len(data), sha256=hashlib.sha256(data).hexdigest())
         mods.install(self.dest, entry, file=path)
         for mid in (mods.add_archive(self.dest, path), 'region'):
             folder = self.dest / 'mods' / mid
             self.assertEqual(sorted(p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file()),
-                             ['cheats/EC4ED46BBC4A9EBB.txt', 'library.ini', 'mod.json', 'romfs/bdat/common.bdat'])
+                             ['CHANGELOG.fr.md', 'CHANGELOG.md', 'README.md', 'README.zh-Hans.md',
+                              'cheats/EC4ED46BBC4A9EBB.txt', 'library.ini', 'mod.json', 'pictures/cover.png',
+                              'romfs/bdat/common.bdat'])
+            self.assertEqual((folder / 'README.md').read_bytes(), b'README.md')   # the mod's, not the note above it
             self.assertEqual((folder / 'mod.json').read_bytes(), b'{"regions": ["glacier"]}')
 
     def test_index_keeps_complete_manual_entries(self):
@@ -720,9 +864,28 @@ class ZipExtractTest(unittest.TestCase):
             self.assertFalse(mods.valid_id(mid), mid)
 
 
+class RarMoveTest(unittest.TestCase):
+    def test_a_fresh_file_held_for_a_moment_is_waited_for(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, real, tries = Path(tmp) / 'staged' / 'romfs', os.replace, []
+
+            def unpack(_tool, _verb, _path, files, *_rest):
+                (files / 'x.bin').write_bytes(b'1')
+
+            def replace(src, dst):   # a virus scanner reads what was just written
+                tries.append(dst)
+                if len(tries) < 3:
+                    raise PermissionError(13, 'in use')
+                return real(src, dst)
+            with mock.patch.multiple(archive, kind_of=lambda _p: 'rar', unpack_tool=lambda _l: None, run_tool=unpack), \
+                    mock.patch.object(os, 'replace', replace):
+                self.assertEqual(archive.extract('a.rar', None, {'x.bin': 'bdat/x.bin'}, out, 9), 1)
+            self.assertEqual(((out / 'bdat/x.bin').read_bytes(), len(tries)), (b'1', 3))
+
+
 class IndexTest(unittest.TestCase):
-    """The two lists the library publishes (index.json, format 2; index-3.json, format 3) and what --mods-index
-    takes."""
+    """The lists the library publishes (index.json, format 2; index-3.json, format 3; index-4.json, format 4) and what
+    --mods-index takes."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -739,11 +902,11 @@ class IndexTest(unittest.TestCase):
         return str(path)
 
     def test_both_formats_and_the_default(self):
-        self.assertEqual(mods.INDEX_FILE, 'index-3.json')
-        for fmt in (2, 3):
+        self.assertEqual(mods.INDEX_FILE, 'index-4.json')
+        for fmt in (2, 3, 4):
             self.assertEqual([e['id'] for e in mods.fetch_index(self.index({'format': fmt, 'mods': [self.entry]}))],
                              ['plain'])
-        for data in ({'format': 4, 'mods': []}, {'format': 3},
+        for data in ({'format': 5, 'mods': []}, {'format': 3},
                      {'format': 3, 'mods': [self.entry] * (mods.INDEX_MAX_ENTRIES + 1)}):
             with self.assertRaises(mods.ModError) as e:
                 mods.fetch_index(self.index(data))
@@ -785,14 +948,14 @@ class IndexTest(unittest.TestCase):
         got = mods.fetch_index(self.index({'format': 3, 'mods': [foo, other, self.entry, again]}))
         self.assertEqual([e['id'] for e in got], ['foo', 'plain'])
 
-    def test_the_default_library_falls_back_to_index_json(self):
-        # a library that has no index-3.json yet: Setup reads index.json, which every library has
+    def test_the_default_library_falls_back_to_the_older_lists(self):
+        # a library that has no index-4.json yet: Setup reads index-3.json, or index.json, which every library has
         import urllib.error
         asked = []
 
         def read(url):
             asked.append(url.rsplit('/', 1)[1])
-            if url.endswith(mods.INDEX_FILE):
+            if not url.endswith('/index.json'):
                 raise urllib.error.HTTPError(url, 404, 'Not Found', {}, None)
             return io.BytesIO(json.dumps({'format': 2, 'mods': [self.entry]}).encode())
         real = mods.opener
@@ -801,7 +964,7 @@ class IndexTest(unittest.TestCase):
             got = mods.fetch_index()
         finally:
             mods.opener = real
-        self.assertEqual((asked, [e['id'] for e in got]), (['index-3.json', 'index.json'], ['plain']))
+        self.assertEqual((asked, [e['id'] for e in got]), (['index-4.json', 'index-3.json', 'index.json'], ['plain']))
 
     def test_a_redirect_to_plain_http_is_refused(self):
         class Answer(io.BytesIO):

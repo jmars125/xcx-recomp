@@ -12,8 +12,8 @@
 //   XCX_OPERATION_MODE=docked|handheld   operation and performance mode reported to the game (default docked)
 //   XCX_ASSUME_FOCUS=0|1              1: GetCurrentFocusState always reports in focus, whatever the window says.
 //                                      Default: 1 unless XCX_PAUSE_IN_BACKGROUND=1 (the game keeps running out of focus)
-//   XCX_SHARED_FONTS=<dir>            nn::pl shared fonts (tools/extract_fonts.py output), default
-//                                      <romfs>/../../firmware/shared-fonts
+//   XCX_SHARED_FONTS=<dir>            nn::pl shared fonts (the six .bfttf files below), default
+//                                      shared-fonts next to xcx.exe, else <romfs>/../../firmware/shared-fonts
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -134,18 +134,14 @@ static void ov_cpu_boost(Cpu *c) {
 static void ov_operation_mode(Cpu *c) { ret_x(c, ov_handheld() ? 0 : 1); }
 static void ov_performance_mode(Cpu *c) { ret_x(c, ov_handheld() ? 0 : 1); }
 
-// void SetFocusHandlingMode(FocusHandlingMode mode): the nnMain checkpoint of --boot
+// void SetFocusHandlingMode(FocusHandlingMode mode)
 static volatile int32_t focus_mode;
 static void ov_focus_mode(Cpu *c) {
     int64_t mode = (int32_t)arg_x(c, 0);
     if (mode < 0 || mode > 3) rt_fatal("nn::oe::SetFocusHandlingMode: unknown mode %lld", (long long)mode);
     plat_xchg32(&focus_mode, (int32_t)mode);
-    if (rt_config()->boot) {
-        rt_boot_event("checkpoint", c, "SetFocusHandlingMode");
-    } else {
-        char lr[96];
-        rt_log("oe: focus handling mode %lld from %s", (long long)mode, caller(c, lr, sizeof lr));
-    }
+    char lr[96];
+    rt_log("oe: focus handling mode %lld from %s", (long long)mode, caller(c, lr, sizeof lr));
 }
 
 // FocusState GetCurrentFocusState(): 1 in focus, 2 out of focus (nn::oe::FocusState). In focus until the window
@@ -382,7 +378,7 @@ static void ov_show_error(Cpu *c) {
 // ==== SDK-internal initialisation (services.c)
 static void ov_diag_startup(Cpu *c) { (void)c; rt_log("diag: host diagnostics"); }
 static void ov_aoc_initialize(Cpu *c) { (void)c; rt_log("aoc: %d add-on content present", fs_aoc_list(NULL, 0, 0)); }
-// The add-on content installed beside the RomFS (fs_host.c fs_aoc_list); XCX 1.4.3 and XCX list it.
+// The add-on content installed beside the RomFS (fs_host.c fs_aoc_list).
 // int ListAddOnContent(AddOnContentIndex *out, int offset, int count)
 static void ov_aoc_list(Cpu *c) {
     int offset = (int)arg_x(c, 1), count = (int)arg_x(c, 2);
@@ -850,8 +846,8 @@ static void ov_location_updated(Cpu *c) {
 }
 
 // ==== nn::pl shared fonts (shared_font.c). XCX asks for them only from its font loader, only with Simplified Chinese,
-// Korean or Traditional Chinese text, and only for type 0; tools/extract_fonts.py writes
-// them from the user's firmware. Each type is read on first use into guest-visible memory as the BFTTF file the pl
+// Korean or Traditional Chinese text, and only for type 0. The
+// player supplies the files. Each type is read on first use into guest-visible memory as the BFTTF file the pl
 // shared memory holds; Address is 8 bytes past the file start (after the BFTTF header) and Size the decoded font size,
 // as in MNG. The load state is always Loaded: the game spins until it is, so missing files stop with a named fatal at
 // Address/Size instead of a hang. XCX_SHARED_FONTS=<dir> overrides <romfs>/../../firmware/shared-fonts.
@@ -880,7 +876,8 @@ const char *ov_shared_font_dir(char *buf, size_t n) {
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 
 // The decoded font size of a BFTTF image, 0 if it is not one: big-endian words XORed with key = word0 ^ BFTTF_MAGIC,
-// word1 = font size, then an sfnt (TrueType or OpenType) font (MNG extract_shared_fonts.py bfttf_size).
+// word1 = font size, then an sfnt (TrueType or OpenType) font (as bfttf_size in MacNativeGames
+// games/totk/scripts/extract_shared_fonts.py @ b75be8cf).
 uint64_t ov_bfttf_size(const uint8_t *p, uint64_t len) {
     if (len < 12) return 0;
     uint32_t key = be32(p) ^ BFTTF_MAGIC, size = be32(p + 4) ^ key, first = be32(p + 8) ^ key;
@@ -904,8 +901,8 @@ static const uint8_t *font_data(Cpu *c, const char *fn, int64_t t) {
         snprintf(path, sizeof path, "%s/%s", ov_shared_font_dir(dir, sizeof dir), font_files[t]);
         FILE *f = fopen(path, "rb");
         if (!f)
-            rt_fatal("nn::pl::%s(%lld) from %s: no shared font %s (needed for Chinese and Korean text); run "
-                     "tools/extract_fonts.py --firmware <firmware NCA dir> or set XCX_SHARED_FONTS", fn, (long long)t,
+            rt_fatal("nn::pl::%s(%lld) from %s: no shared font %s (needed for Chinese and Korean text); put it "
+                     "in a shared-fonts folder next to the game or set XCX_SHARED_FONTS to its folder", fn, (long long)t,
                      caller(c, lr, sizeof lr), path);
         plat_fseek64(f, 0, SEEK_END);
         int64_t len = plat_ftell64(f);

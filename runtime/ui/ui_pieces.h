@@ -19,6 +19,13 @@ enum UiBlend { UI_BLEND_ALPHA = 0, UI_BLEND_ADD = 1 };
 
 // Register a picture; its handle (also when already registered), -1 when the table is full. Loaded by ui_pieces_up.
 int ui_pic_png(const char *name);    // <name>.png (or _l, _r, _m), built in or from the pieces folder
+// mods/<mod>/art/<name>.png (or _l, _r, _m), a piece of a feature's own artwork (docs/mod-folders.md); registered as
+// "<mod>/<name>". Like the others: before the overlay is set up, whether the mod is on or not. A picture that is missing or
+// can't be read draws nothing; -1 for a name that isn't [a-z0-9_-].
+int ui_pic_mod(const char *mod, const char *name);
+// A picture our code makes: make() returns w x h straight-alpha RGBA8 texels from malloc (NULL: none), called by ui_pieces_up.
+int ui_pic_made(const char *name, uint8_t *(*make)(uint32_t *w, uint32_t *h));
+void ui_pic_want(int pic);   // a made one is only made after this, at the next ui_pieces_up
 // The folder that may override the built-in PNG pieces, for trying new ones: XCX_UI_PIECES (environment only), or NULL.
 const char *ui_pieces_dir(void);
 
@@ -30,6 +37,7 @@ int ui_pieces_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t queue_
 void ui_pieces_down(VkDevice dev);   // after the queue is idle, before ImGui_ImplVulkan_Shutdown; forgets registrations
 
 int ui_pic_pieces(int pic);                          // textures in the picture: 0 (not loaded), 1 or 3
+const char *ui_pic_name(int pic);                    // its file name without the ending, "<mod>/<name>" for a mod's; "" for none
 int ui_pic_size(int pic, int piece, int *w, int *h); // texture size in texels; 0 when missing
 
 // One texture of a picture over [p0, p1] with uv0..uv1. A p1 left of (or above) p0 mirrors it. 0 when missing.

@@ -1,0 +1,6 @@
+{
+  "about": "A version of two numbers, with a script",
+  "game": {"script": "used"},
+  "notes": ["warning bad-version default mod.json:4 version"],
+  "setup": {"kind": "lua"}
+}

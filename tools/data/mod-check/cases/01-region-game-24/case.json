@@ -1,0 +1,7 @@
+{
+  "about": "No region of the game: only that entry is left out",
+  "game": {},
+  "notes": [
+    "warning out-of-range entry mod.json:8 regions[0].game"
+  ]
+}

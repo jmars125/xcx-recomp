@@ -28,7 +28,7 @@ int probe_cfg(void) {
         "; another comment\r\n"
         "[frame rate]\r\n"
         "  fps60 = 0  \r\n"
-        "Realtime=0\r\n"
+        "Fps_Unlock=0\r\n"
         "[Display]\r\n"
         "GPU_name = \"My GPU 1\"\r\n"
         "XCX_Locale = de-DE\r\n"
@@ -40,15 +40,17 @@ int probe_cfg(void) {
         "last = no newline at the end";
     plat_setenv("XCX_LOCALE", NULL);
     plat_setenv("XCX_FPS60", NULL);
+    plat_setenv("XCX_FPS_UNLOCK", NULL);
+    plat_setenv("XCX_CUTSCENE_30", NULL);
     CHECK(plat_file_write(path, ini, sizeof ini - 1), "write the probe ini");
     CHECK(cfg_load(path) == 1, "load the probe ini");
     CHECK(EQ(cfg_get("XCX_FPS60"), "0"), "value read, whitespace trimmed, lower-case key");
-    CHECK(EQ(cfg_get("XCX_REALTIME"), "0"), "key without spaces, mixed case");
+    CHECK(EQ(cfg_get("XCX_FPS_UNLOCK"), "0"), "key without spaces, mixed case");
     CHECK(EQ(cfg_get("XCX_GPU_NAME"), "My GPU 1"), "quoted value, section ignored");
     CHECK(EQ(cfg_get("XCX_LOCALE"), "de-DE"), "XCX_ prefix accepted in the file");
     CHECK(cfg_get("XCX_LANG") == NULL, "empty value is unset");
     CHECK(EQ(cfg_get("XCX_TRACE"), "b"), "later line wins");
-    CHECK(cfg_get("XCX_CLOTH_REALTIME") == NULL, "absent key is NULL");
+    CHECK(cfg_get("XCX_CUTSCENE_30") == NULL, "absent key is NULL");
     CHECK(cfg_get("XCX_comment") == NULL, "comment is not a key");
     CHECK(EQ(cfg_get("XCX_NO_SUCH_SETTING"), "1"), "unknown key is still readable");
     plat_setenv("XCX_FPS60", "1");
@@ -186,12 +188,12 @@ int probe_cfg(void) {
     CHECK(frame_reuse_time(100, 0) == 100, "no extra wait without a display period");
 
     // Defaults table: the menu's "default" marks and Reset
-    const CfgMeta *m = cfg_meta("FPS60");
-    CHECK(m && EQ(m->def, "1") && m->live, "meta: fps60 defaults to 1 and is live");
+    const CfgMeta *m = cfg_meta("FPS_UNLOCK");
+    CHECK(m && EQ(m->def, "1") && !m->live, "meta: fps_unlock defaults to 1 and needs a restart");
     m = cfg_meta("ASYNC_PREEMPT");
     CHECK(m && EQ(m->values, "0|1|2") && !m->live, "meta: async_preempt takes 0|1|2 and needs a restart");
     m = cfg_meta("STICK_DEADZONE_L");
-    CHECK(m && EQ(m->def, "7.63") && EQ(m->values, "0..40") && m->live, "meta: stick deadzone is 7.63 by default, 0..40, live");
+    CHECK(m && EQ(m->def, "7.63") && EQ(m->values, "0..50") && m->live, "meta: stick deadzone is 7.63 by default, 0..50, live");
     m = cfg_meta("STICK_DEADZONE_SHAPE");
     CHECK(m && EQ(m->def, "axis") && EQ(m->values, "axis|round") && m->live, "meta: deadzone shape is per axis by default, live");
     m = cfg_meta("STICK_CENTER_R");
@@ -340,13 +342,13 @@ int probe_cfg(void) {
     int32_t st[2];
     CHECK(input_map_buttons(dn) == 0, "keys: nothing held, no buttons");
     dn[KEY_MOUSE_L] = 1;
-    CHECK(input_map_buttons(dn) == 1ull << B_Y, "keys: left mouse button is Y");
-    dn[KEY_MOUSE_R] = dn[KEY_Z] = 1;
-    CHECK(input_map_buttons(dn) == (1ull << B_Y | 1ull << B_ZL), "keys: right mouse button and Z both press ZL");
+    CHECK(input_map_buttons(dn) == 1ull << B_A, "keys: left mouse button is A");
+    dn[KEY_LCTRL] = dn[KEY_Z] = 1;
+    CHECK(input_map_buttons(dn) == (1ull << B_A | 1ull << B_ZL), "keys: Left Ctrl and Z both press ZL");
     memset(dn, 0, sizeof dn);
-    dn[KEY_X] = dn[KEY_TAB] = dn[KEY_M] = dn[KEY_LCTRL] = dn[KEY_3] = 1;
+    dn[KEY_SPACE] = dn[KEY_TAB] = dn[KEY_T] = dn[KEY_LSHIFT] = dn[KEY_3] = 1;
     CHECK(input_map_buttons(dn) == (1ull << B_ZR | 1ull << B_PLUS | 1ull << B_MINUS | 1ull << B_STICK_L | 1ull << B_RIGHT),
-          "keys: X ZR, Tab Plus, M Minus, Left Ctrl stick click, 3 D-pad right");
+          "keys: Space ZR, Tab Plus, T Minus, Left Shift stick click, 3 D-pad right");
     memset(dn, 0, sizeof dn);
     dn[KEY_W] = 1;
     input_map_stick(dn, 0, st);
@@ -477,14 +479,14 @@ int probe_cfg(void) {
     char line[256];
     input_map_line(&mp, B_ZR, line, sizeof line);
     CHECK(!line[0], "edit: an action at its defaults needs no line");
-    CHECK(input_map_set_key(&mp, B_A, 0, KEY_F) == B_ZR, "edit: F taken from ZR");
+    CHECK(input_map_set_key(&mp, B_A, 0, KEY_SPACE) == B_ZR, "edit: Space taken from ZR");
     input_map_line(&mp, B_A, line, sizeof line);
-    CHECK(!strcmp(line, "key:f, pad:default"), "edit: A's line is key:f, pad:default");
+    CHECK(!strcmp(line, "key:space, key:mouse_l, pad:default"), "edit: A's line has Space in place of E");
     input_map_line(&mp, B_ZR, line, sizeof line);
     CHECK(!strcmp(line, "key:x, pad:default"), "edit: ZR keeps X");
     CHECK(input_map_set_key(&mp, B_ZL, 1, KEY_NONE) == -1, "edit: clearing a key takes from no one");
     uint8_t ks[8];
-    CHECK(input_map_keys_of(&mp, B_ZL, ks, 8) == 1 && ks[0] == KEY_MOUSE_R, "edit: ZL keeps its first key only");
+    CHECK(input_map_keys_of(&mp, B_ZL, ks, 8) == 1 && ks[0] == KEY_LCTRL, "edit: ZL keeps its first key only");
     mp = input_map;
     CHECK(input_map_set_pad(&mp, B_X, PAD_LAYOUT_XBOX, PAD_SOUTH) == B_A, "edit: south swaps X with A (Xbox layout)");
     uint8_t ps[8];
@@ -504,10 +506,10 @@ int probe_cfg(void) {
     CHECK(!strcmp(line, "none"), "edit: a stick direction without keys is none");
     // defaults live in the CfgMeta table: cfg_value and the typed accessors fall back to it
     cfg_load("cfg-probe-missing.ini");
-    plat_setenv("XCX_FPS60", NULL);
+    plat_setenv("XCX_FPS_UNLOCK", NULL);
     plat_setenv("XCX_MOUSE_SENS", NULL);
     plat_setenv("XCX_FREE_CORES", NULL);
-    CHECK(cfg_bool("XCX_FPS60") == 1, "default: unset FPS60 is on");
+    CHECK(cfg_bool("XCX_FPS_UNLOCK") == 1, "default: unset FPS_UNLOCK is on");
     plat_setenv("XCX_ANISO", NULL);
     CHECK(cfg_int("XCX_ANISO") == 0, "default: the game's anisotropy is kept");
     plat_setenv("XCX_ANISO", "0");
@@ -537,10 +539,11 @@ int probe_cfg(void) {
     CHECK(low && !low->live && EQ(low->def, "0"), "low memory: opt in at startup");
     plat_setenv("XCX_PREWARM_XLATE", NULL);
     plat_setenv("XCX_VRAM_HEADROOM", NULL);
-    const char *keys[] = {"XCX_VMA_BLOCK_MIB", "XCX_TEX_RELEASED_MIB", "XCX_TEX_VRAM_PRESSURE"};
-    const char *defaults[] = {"16", "16", "75"};
+    const char *keys[] = {"XCX_VMA_BLOCK_MIB", "XCX_TEX_VRAM_PRESSURE"};
+    const char *defaults[] = {"16", "75"};
+    const int n_keys = (int)(sizeof keys / sizeof *keys);
     if (cfg_low_memory()) {
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < n_keys; i++) {
             plat_setenv(keys[i], NULL);
             CHECK(EQ(cfg_get(keys[i]), defaults[i]), "low memory supplies missing settings");
             plat_setenv(keys[i], "0");
@@ -564,7 +567,7 @@ int probe_cfg(void) {
         plat_setenv(name, NULL);
         const char *expected = m->def;
         if (cfg_low_memory())
-            for (int j = 0; j < 3; j++)
+            for (int j = 0; j < n_keys; j++)
                 if (!strcmp(name, keys[j])) expected = defaults[j];
         CHECK(EQ(cfg_value(name), expected), "cfg_value returns the effective default");
         int ok = 0;

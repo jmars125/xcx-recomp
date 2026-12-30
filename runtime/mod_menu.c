@@ -15,3 +15,6 @@ int mod_menu_request(void){ModMenuEntry e;if(!mod_menu_snapshot(&e))return 0;loc
 int mod_menu_take(ModMenuEntry *e){lock();int ok=pending&&supported>0;pending=0;*e=registered;e->epoch=epoch;unlock();return ok&&healthy(e);}
 uint64_t mod_menu_epoch(void){lock();uint64_t n=epoch;unlock();return n;}
 void mod_menu_invalidate(void){lock();pending=0;if(epoch!=UINT64_MAX)++epoch;if(epoch==UINT64_MAX)supported=-1;unlock();}
+static _Atomic(const ModMenuRow *) runtime_row;
+void mod_menu_runtime_row(const ModMenuRow *row){atomic_store_explicit(&runtime_row,row,memory_order_release);}
+const ModMenuRow *mod_menu_runtime_row_get(void){return atomic_load_explicit(&runtime_row,memory_order_acquire);}

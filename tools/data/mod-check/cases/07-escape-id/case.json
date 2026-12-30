@@ -1,0 +1,9 @@
+{
+  "about": "An id written with an escape: compared as written, so it is no id",
+  "game": {
+    "names": "lost"
+  },
+  "notes": [
+    "error bad-id names mod.json:2 id"
+  ]
+}

@@ -6,7 +6,7 @@
 
 Two kinds of input:
 
-  checkout   (default) the ExeFS and RomFS of build/extracted/upd (tools/extract_xcx.py), the lift into generated/upd
+  checkout   (default) the ExeFS and RomFS of build/extracted/upd (tools/import_game.py), the lift into generated/upd
              and the build into build/upd: docs/building.md step 5 for 2.0.0, gen.py and build_game.py, in one command.
   --game     a game folder the installer made (exefs/, romfs/, mods/, profile/), lifted and compiled as the installer's
              Lift and Compile steps do (installer/steps.py): the built-in cheats and the mods' cheat files become patch
@@ -37,8 +37,13 @@ Linux) unless it is a dev build itself, so renaming it back restores the release
 rest. Each build writes xcx-build.json beside the exe (and --install
 into the game folder): the commit, branch, changed and new source files, build time and the exe's SHA-256.
 
-There is no FidelityFX step: the library upscaler = fsr4 loads (installer/steps.py Ffx) is only in a game folder the
-setup made, where --install leaves it; for an exe elsewhere set XCX_FFX_LIB to it (docs/building.md).
+Mods of our own that are folders (tools/data/builtin-mods/<id>/ with a README.md, docs/mod-folders.md) are not in
+the exe: --install puts them into the game folder's mods/ with XCX Setup's installer (installer/mod_folders.py) and
+lists them in xcx-build.json. When that mods/ is a link into another game folder's (a second test folder sharing
+one), it first becomes a folder of its own, with links to the other mods, so the shared one is never written.
+
+There is no FidelityFX step: the libraries upscaler = fsr4 and fsr3 load (installer/steps.py Ffx, Fsr3) are only in a
+game folder the setup made, where --install leaves them; for an exe elsewhere set XCX_FFX_LIB to one (docs/building.md).
 
 Stdlib only. The tools run with the checkout's tools/ and recomp/ first on sys.path, so a release's Python, whose
 ._pth names the release's own copies, runs this checkout's code.
@@ -56,6 +61,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from installer import mod_folders  # noqa: E402
 from installer.layout import release_layout  # noqa: E402
 
 WIN = os.name == 'nt'
@@ -70,6 +76,8 @@ STATUS = Path('build-cache') / 'cheats.status'   # beside xcx.exe, which runtime
 LIFT_KEY = '.dev-build-key'
 LOCK = '.dev-build.lock'
 STAMP = 'xcx-build.json'
+MOD_SOURCES = ROOT / 'tools' / 'data' / 'builtin-mods'
+OWN_MARK = '.own-folders.json'   # in a mods folder that replaced a link; the game and the setup pass over dot names
 RELEASE = EXE + '.release'   # the exe --install replaced, when it was not a dev build: going back is a rename
 EXIT_MEMORY = 3   # recomp/gen.py EXIT_MEMORY
 
@@ -172,9 +180,13 @@ def build_stamp(exe):
     changed = git('status', '--porcelain', '--untracked-files=no').splitlines()
     new = git('status', '--porcelain', '--untracked-files=all', '--', 'runtime', 'recomp', 'tools').splitlines()
     dirty = changed + [n for n in new if n.startswith('??')]
-    return {'commit': git('rev-parse', 'HEAD'), 'short': git('rev-parse', '--short', 'HEAD'),
-            'branch': git('rev-parse', '--abbrev-ref', 'HEAD'), 'dirty': bool(dirty), 'dirty_files': dirty[:20],
-            'built': time.strftime('%Y-%m-%dT%H:%M:%S'), 'exe_sha256': hashlib.sha256(exe.read_bytes()).hexdigest()}
+    stamp = {'commit': git('rev-parse', 'HEAD'), 'short': git('rev-parse', '--short', 'HEAD'),
+             'branch': git('rev-parse', '--abbrev-ref', 'HEAD'), 'dirty': bool(dirty), 'dirty_files': dirty[:20],
+             'built': time.strftime('%Y-%m-%dT%H:%M:%S'), 'exe_sha256': hashlib.sha256(exe.read_bytes()).hexdigest()}
+    folders = sorted(mod_folders.sources(MOD_SOURCES))
+    if folders:
+        stamp['mod_folders'] = folders
+    return stamp
 
 
 class Lock:
@@ -210,17 +222,14 @@ class Lock:
         self.f.close()
 
 
-def lift(python, src, gen, logs, force, game=None, avatar_hair=False):
+def lift(python, src, gen, logs, force, game=None):
     """gen.py (and with a game folder, cheats.py first) into gen, unless the inputs and gen are what the last lift
-    recorded. avatar_hair adds gen.py --avatar-hair-hook, which the installer never passes. Returns the seconds it
-    took, or None when skipped."""
+    recorded. Returns the seconds it took, or None when skipped."""
     exefs = src / 'exefs' if game else src
     mods = game / 'mods' if game else None
     builtin = ROOT / 'tools' / 'data' / 'cheats'
     cheats = cheat_files(mods) if mods else []
     gen_opts = ['--mod-menu-hook'] if game else []   # installer/steps.py Lift: 2.0.0, the one version it builds
-    if avatar_hair:   # the character creator's hooks (docs/character-creator.md), for testing only
-        gen_opts.append('--avatar-hair-hook')
     # tools/cheats.py names each patch set after its mod folder, so the cheat files' paths count too
     key = digest('lift-2', lifter_versions(python), *gen_opts, ROOT / 'recomp', ROOT / 'tools' / 'check_content.py', exefs,
                  *([ROOT / 'tools' / 'cheats.py', builtin] if game else []),
@@ -304,6 +313,85 @@ def dev_built(build, game):
     return sha in (stamped_sha(game), stamped_sha(build))
 
 
+def links_to_another_game(mods):
+    """True when mods is a link to the mods/ of another game folder. A link to any other folder (a player's mods on
+    another disk) is written through, as XCX Setup does."""
+    if not mod_folders.is_link(mods):
+        return False
+    owner = Path(os.path.realpath(mods)).parent
+    return owner != Path(os.path.realpath(mods.parent)) and any(
+        (owner / name).exists() for name in (EXE, 'exefs'))
+
+
+def link_folder(target, path):
+    if WIN:
+        import _winapi
+        _winapi.CreateJunction(str(target), str(path))
+    else:
+        os.symlink(target, path, target_is_directory=True)
+
+
+def own_mods(mods, ids):
+    """Before our folders go into mods: a link to another game's mods/ becomes a folder of this game's own, with a link
+    to each other mod and copies of the lists and of the built-in mods (the game and the setup write those). In such a
+    folder, what an earlier build installed and this one doesn't is deleted, and mods new in the shared folder are
+    linked."""
+    mark = mods / OWN_MARK
+    if ids and links_to_another_game(mods):
+        record = {'base': os.path.realpath(mods), 'ids': []}
+        mod_folders.remove(mods)   # the link only
+        mods.mkdir()
+        print(f'  {mods}: a folder of its own now (was a link to {record["base"]})')
+    elif not mod_folders.is_link(mods) and mark.is_file():
+        record = json.loads(mark.read_text(encoding='utf-8'))
+    else:
+        return
+    base = Path(record['base'])
+    try:
+        lines = (base / 'builtin-mods.txt').read_text(encoding='utf-8').splitlines()
+    except OSError:
+        lines = []
+    copied = {line.strip() for line in lines if mod_folders.valid_id(line.strip())} | set(ids)
+    for mid in record['ids']:
+        if mod_folders.valid_id(mid) and mid not in ids:
+            mod_folders.remove(mods / mid)
+    for path in mods.iterdir():
+        if mod_folders.is_link(path) and not path.is_dir():   # gone from the shared folder
+            mod_folders.remove(path)
+    for entry in base.iterdir():
+        out = mods / entry.name
+        if entry.name.startswith('.') or entry.name == 'merged-mod':   # the game writes merged-mod at start
+            continue
+        if entry.is_dir() and entry.name in copied:
+            if mod_folders.is_link(out):
+                mod_folders.remove(out)
+            if not out.exists():
+                shutil.copytree(entry, out)
+        elif entry.is_dir():
+            if not os.path.lexists(out):
+                link_folder(os.path.realpath(entry), out)
+        elif not out.exists():
+            shutil.copy2(entry, out)
+    mark.write_text(json.dumps({'base': str(base), 'ids': sorted(ids)}), encoding='utf-8')
+
+
+def stamped_folders(build):
+    try:
+        return json.loads((build / STAMP).read_text(encoding='utf-8')).get('mod_folders') or []
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
+def install_mod_folders(build, game):
+    """This checkout's mod folders into game/mods, when the build's stamp lists any."""
+    ids = stamped_folders(build)
+    mods = game / 'mods'
+    own_mods(mods, ids)
+    if ids:
+        mods.mkdir(exist_ok=True)
+        mod_folders.install(MOD_SOURCES, mods, lambda line: print(f'  {line}'))
+
+
 def install(build, game, dlls):
     left = 'the build is done; only the copy into the game folder is left'
     if not WIN and running_from(game):
@@ -336,6 +424,11 @@ def install(build, game, dlls):
         except OSError as ex:
             sys.exit(f'{dst}: {ex}. The new {EXE} is installed but this file and the ones after it are not: close '
                      'whatever holds it and run again')
+    try:
+        install_mod_folders(build, game)
+    except OSError as ex:
+        sys.exit(f'{game / "mods"}: {ex}. The new {EXE} is installed but its mod folders are not: close whatever holds '
+                 'them and run again')
 
 
 def main():
@@ -351,8 +444,8 @@ def main():
                     help='x86-64 level (default x86-64-v3; x86-64-v2 for CPUs without AVX2)')
     ap.add_argument('--work', type=Path, help='with --game: the work folder (default build/dev/<folder name>-<hash>)')
     ap.add_argument('--avatar-hair-hook', action='store_true',
-                    help="lift with gen.py --avatar-hair-hook: the character creator's hooks (docs/character-creator.md), "
-                         'which release builds leave out')
+                    help="does nothing: every build has the character creator's hooks (docs/character-creator.md). Still "
+                         'accepted so that older commands work')
     args = ap.parse_args()
     if (args.install or args.work) and not args.game:
         ap.error('--install and --work need --game')
@@ -384,7 +477,7 @@ def main():
         game = None
         src = ROOT / 'build' / 'extracted' / VERSION / 'exefs'
         if not (src / 'main').is_file():
-            sys.exit(f'{src}: no ExeFS; extract the game first (tools/extract_xcx.py) or pass --game')
+            sys.exit(f'{src}: no ExeFS; extract the game first (tools/import_game.py) or pass --game')
         work, gen, build = ROOT / 'build' / 'dev' / VERSION, ROOT / 'generated' / VERSION, ROOT / 'build' / VERSION
         paths = []
     logs = work / 'logs'
@@ -395,7 +488,7 @@ def main():
 
     with Lock(work):
         print('[1/3] lift')
-        t = lift(python, src, gen, logs, args.force_lift, game, args.avatar_hair_hook)
+        t = lift(python, src, gen, logs, args.force_lift, game)
         if t is None:
             print('  inputs and output unchanged, skipped')
         else:

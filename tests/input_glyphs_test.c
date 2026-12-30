@@ -27,7 +27,7 @@ int main(void){
  for(int layout=0;layout<PAD_LAYOUT_COUNT;layout++)for(int style=GLYPH_PLAYSTATION;style<=GLYPH_KEYBOARD;style++){
   d=glyph_decide(style,GLYPH_SOURCE_NONE,GLYPH_PAD_UNKNOWN,layout,&input_map);CHECK(d.style==style);
   CHECK(d.art[0]==glyph_art_find(style,style==GLYPH_KEYBOARD?KEY_R:PAD_R));
-  CHECK(d.art[1]==glyph_art_find(style,style==GLYPH_KEYBOARD?KEY_MOUSE_L:layout==PAD_LAYOUT_XBOX?PAD_NORTH:PAD_WEST));
+  CHECK(d.art[1]==glyph_art_find(style,style==GLYPH_KEYBOARD?KEY_V:layout==PAD_LAYOUT_XBOX?PAD_NORTH:PAD_WEST));
   CHECK(d.art[2]==glyph_art_find(style,style==GLYPH_KEYBOARD?KEY_E:layout==PAD_LAYOUT_XBOX?PAD_SOUTH:PAD_EAST));
  }
  d=glyph_decide(GLYPH_AUTO,GLYPH_SOURCE_KEYBOARD,GLYPH_PAD_PS,1,&input_map);CHECK(d.style==GLYPH_KEYBOARD);
@@ -37,12 +37,16 @@ int main(void){
  CHECK(glyph_decide(GLYPH_PLAYSTATION,GLYPH_SOURCE_KEYBOARD,GLYPH_PAD_PS,1,&input_map).style==GLYPH_PLAYSTATION);
  CHECK(glyph_decide(GLYPH_PLAYSTATION,GLYPH_SOURCE_PAD,GLYPH_PAD_PS,-1,&input_map).reason);
  InputMap m=input_map;m.nkeys=0;CHECK(glyph_decide(GLYPH_KEYBOARD,1,2,1,&m).reason);
- m=input_map;m.keys[m.nkeys++]=(Binding){KEY_T,B_R};CHECK(glyph_decide(GLYPH_KEYBOARD,1,2,1,&m).reason);
+ m=input_map;m.keys[m.nkeys++]=(Binding){KEY_J,B_R};d=glyph_decide(GLYPH_KEYBOARD,1,2,1,&m);   // a second key: the first is shown
+ CHECK(!d.reason&&d.art[0]==glyph_art_find(GLYPH_KEYBOARD,KEY_R));
+ m=input_map;m.pads[1][m.npads[1]++]=(PadBinding){PAD_SHARE,B_R};CHECK(glyph_decide(GLYPH_XBOX,1,2,1,&m).reason);   // two pad buttons
+ CHECK(glyph_decide_button(GLYPH_KEYBOARD,1,2,1,&input_map,B_ZL).art[0]==glyph_art_find(GLYPH_KEYBOARD,KEY_LCTRL));
+ CHECK(glyph_art_find(GLYPH_KEYBOARD,KEY_LCTRL)<GLYPH_ART_MAX);   // the HUD route draws it
  m=input_map;m.keys[m.nkeys++]=(Binding){KEY_R,B_A};CHECK(glyph_decide(GLYPH_KEYBOARD,1,2,1,&m).reason);
  m=input_map;for(int i=0;i<m.nkeys;i++)if(m.keys[i].action==B_R)m.keys[i].key=KEY_F12;
  CHECK(glyph_decide(GLYPH_KEYBOARD,1,2,1,&m).reason);
- m=input_map;for(int i=0;i<m.nkeys;i++)if(m.keys[i].action==B_R)m.keys[i].key=KEY_T;
- CHECK(glyph_decide(GLYPH_KEYBOARD,1,2,1,&m).art[0]==glyph_art_find(GLYPH_KEYBOARD,KEY_T));
+ m=input_map;for(int i=0;i<m.nkeys;i++)if(m.keys[i].action==B_R)m.keys[i].key=KEY_J;
+ CHECK(glyph_decide(GLYPH_KEYBOARD,1,2,1,&m).art[0]==glyph_art_find(GLYPH_KEYBOARD,KEY_J));
  m=input_map;m.pads[1][m.npads[1]++]=(PadBinding){PAD_R,B_A};CHECK(glyph_decide(GLYPH_XBOX,2,3,1,&m).reason);
  CHECK(!memcmp(&input_map,&original,sizeof original));CHECK(glyph_build_supported());
  CHECK(glyph_style_parse("bogus")==GLYPH_ORIGINAL);
@@ -81,9 +85,9 @@ int main(void){
  runtime_note=NULL;
  for(int i=0;i<input_map.nkeys;i++)if(input_map.keys[i].action==B_X)input_map.keys[i].key=KEY_F12;
  CHECK(strstr(glyph_status(),"weapon: Original virtual labels"));input_map=original;
- CHECK(glyph_decide_button(GLYPH_KEYBOARD,GLYPH_SOURCE_KEYBOARD,GLYPH_PAD_PS,1,&input_map,B_X).art[0]==glyph_art_find(GLYPH_KEYBOARD,KEY_SPACE));
+ CHECK(glyph_decide_button(GLYPH_KEYBOARD,GLYPH_SOURCE_KEYBOARD,GLYPH_PAD_PS,1,&input_map,B_X).art[0]==glyph_art_find(GLYPH_KEYBOARD,KEY_F));
  CHECK(glyph_art_find(GLYPH_KEYBOARD,KEY_LSHIFT)>=GLYPH_ART_MAX);   // Shift: a tile past the 128 the HUD route can address
- { int16_t sym[GLYPH_SYMBOLS]; glyph_decide_symbol_set(GLYPH_KEYBOARD,GLYPH_SOURCE_KEYBOARD,GLYPH_PAD_PS,1,&input_map,GLYPH_STANDARD,sym); CHECK(sym[SYM_B]==glyph_art_find(GLYPH_KEYBOARD,KEY_LSHIFT)); }   // B on Shift
+ { int16_t sym[GLYPH_SYMBOLS]; glyph_decide_symbol_set(GLYPH_KEYBOARD,GLYPH_SOURCE_KEYBOARD,GLYPH_PAD_PS,1,&input_map,GLYPH_STANDARD,sym); CHECK(sym[SYM_ANALP]==glyph_art_find(GLYPH_KEYBOARD,KEY_LSHIFT)); CHECK(sym[SYM_ZR]==glyph_art_find(GLYPH_KEYBOARD,KEY_SPACE)); }   // sprint on Shift
  CHECK(glyph_decide_button(GLYPH_XBOX,GLYPH_SOURCE_PAD,GLYPH_PAD_XBOX,1,&input_map,B_A).art[0]==glyph_art_find(GLYPH_XBOX,PAD_SOUTH));
  CHECK(glyph_decide_button(GLYPH_XBOX,GLYPH_SOURCE_PAD,GLYPH_PAD_XBOX,1,&input_map,B_B).style==GLYPH_ORIGINAL);
  CHECK(glyph_style_parse("switch")==GLYPH_ORIGINAL);
@@ -102,7 +106,7 @@ int main(void){
  pref="playstation";variant="colored";d=glyph_current_decision();
  CHECK(d.art[0]==glyph_art_find(GLYPH_PLAYSTATION,PAD_R));CHECK(strstr(glyph_art_name(d.art[1]),"color"));
  CHECK(strstr(glyph_art_name(glyph_current_button(B_X).art[0]),"playstation_west_colored"));
- pref="auto";CHECK(glyph_current_button(B_X).art[0]==glyph_art_find(GLYPH_KEYBOARD,KEY_SPACE));
+ pref="auto";CHECK(glyph_current_button(B_X).art[0]==glyph_art_find(GLYPH_KEYBOARD,KEY_F));
  pref="original";CHECK(glyph_current_button(B_X).art[0]==-1);CHECK(strstr(glyph_status(),"Original"));
  pref="auto";variant="standard";
  for(unsigned art=0;art<glyph_art_count();art++){uint32_t pixels[512*192];CHECK(glyph_art_pixels(art,pixels));

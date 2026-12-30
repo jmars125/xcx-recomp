@@ -8,6 +8,7 @@
 // come back zeroed, so no stale-page bookkeeping is needed. The stack and heap block and the alias region are
 // reserved write-watched (platform.h plat_mem_reserve): mem_written_pages reports the pages the CPU wrote, which
 // the Vulkan back end uploads again.
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -561,6 +562,22 @@ void mem_init(void) {
     // depends on XCX_APP_POOL and on the resolution settings (resolution.c decides them once, on this first call).
     cfg_init();
     const char *pool = cfg_get("XCX_APP_POOL");
+    uint64_t app_pool;
+    if (pool) {
+        const char *p = pool;
+        while (*p == ' ' || *p == '\t') p++;
+        char *end = NULL;
+        errno = 0;
+        app_pool = (*p && *p != '-') ? strtoull(p, &end, 0) : 0;
+        if (!*p || *p == '-' || end == p || *end || errno || !app_pool) {
+            app_pool = DEFAULT_POOL + res_heap_extra_bytes();
+            res_pool_bad(pool);
+        } else {
+            res_pool_check(app_pool, DEFAULT_POOL);
+        }
+    } else {
+        app_pool = DEFAULT_POOL + res_heap_extra_bytes();
+    }
     L = (RtGuestLayout){
         .aslr = {low, RT_ADDRESS_LIMIT - low},
         .stack = {low + STACK_OFF, STACK_SIZE},
@@ -568,9 +585,8 @@ void mem_init(void) {
         .alias = {alias, ALIAS_SIZE},
         .kernel = {RT_KERNEL_BASE, RT_KERNEL_SIZE},
         .hostfn = {RT_HOSTFN_BASE, RT_HOSTFN_SIZE},
-        .pool = pool ? strtoull(pool, NULL, 0) : DEFAULT_POOL + res_heap_extra_bytes(),   // resolution.c
+        .pool = app_pool,
     };
-    if (!L.pool) rt_fatal("memory: XCX_APP_POOL is 0");
 }
 
 const RtGuestLayout *mem_layout(void) { return &L; }
@@ -917,12 +933,27 @@ void mem_alias_runs(uint64_t lo, uint64_t hi, void (*fn)(void *ctx, uint64_t a, 
     }
 }
 
-int mem_alias_read(uint64_t a, void *out, size_t n) {
+static int alias_mapped(uint64_t a, size_t n) {     // under the lock
     if (!alias_pages || !n || !inside(a, n, L.alias)) return 0;
     uint64_t first = (a - L.alias.base) / PAGE, last = (a + n - 1 - L.alias.base) / PAGE, resume;
-    plat_mutex_lock(&lock);
     int ok = stack_cut(a, a + n, &resume) == a + n;
     for (uint64_t p = first; ok && p <= last; p++) ok = alias_pages[p];
+    return ok;
+}
+
+int mem_alias_or32_if(uint64_t a, uint32_t bits, uint64_t guard, uint32_t mask, uint32_t value) {
+    if ((a | guard) & 3) return 0;
+    plat_mutex_lock(&lock);
+    int ok = alias_mapped(guard, 4) && alias_mapped(a, 4) &&
+             (__atomic_load_n((const uint32_t *)(uintptr_t)guard, __ATOMIC_RELAXED) & mask) == value;
+    if (ok) __atomic_fetch_or((uint32_t *)(uintptr_t)a, bits, __ATOMIC_RELAXED);
+    plat_mutex_unlock(&lock);
+    return ok;
+}
+
+int mem_alias_read(uint64_t a, void *out, size_t n) {
+    plat_mutex_lock(&lock);
+    int ok = alias_mapped(a, n);
     if (ok) memcpy(out, (const void *)(uintptr_t)a, n);
     plat_mutex_unlock(&lock);
     return ok;

@@ -1,0 +1,6 @@
+{
+  "about": "The same as 08-comma-script, but the script it names isn't there",
+  "game": {"names": "lost", "card": "lost", "script": "lost"},
+  "notes": ["error json-last-comma file mod.json:5"],
+  "setup": {"kind": "lua"}
+}

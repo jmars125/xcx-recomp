@@ -487,10 +487,10 @@ int main(int argc, char **argv) {
             InputMap o=mapping; for (int i=0;i<o.npads[pad_layout];i++) if (o.pads[pad_layout][i].action==B_DOWN||o.pads[pad_layout][i].action==B_MINUS) o.pads[pad_layout][i].pad=PAD_NONE;
             glyph_decide_symbol_set(GLYPH_PLAYSTATION,source,family,pad_layout,&o,GLYPH_STANDARD,s);
             assert(s[SYM_MNS]==-1&&s[SYM_CRSD]==-1&&s[SYM_CRS]==-1&&s[SYM_CRSUD]==-1&&s[SYM_PLS]>=0&&s[SYM_CRSU]>=0&&s[SYM_CRSLR]>=0&&s[SYM_ANAL]>=0); }
-          // Keyboard: the bound keys, one key per symbol. Groups and the sticks as axes have no single key and stay native.
+          // Keyboard: the bound keys, the first of several. Groups and the sticks as axes have no single key and stay native.
           glyph_decide_symbol_set(GLYPH_KEYBOARD,GLYPH_SOURCE_KEYBOARD,family,pad_layout,&mapping,GLYPH_STANDARD,s);
-          assert(!strcmp(NAME(SYM_PLS),"keyboard_tab.png")&&!strcmp(NAME(SYM_MNS),"keyboard_m.png")&&!strcmp(NAME(SYM_ANALP),"keyboard_ctrl.png")&&
-                 !strcmp(NAME(SYM_ANARP),"keyboard_c.png")&&!strcmp(NAME(SYM_CRSU),"keyboard_2.png")&&!strcmp(NAME(SYM_CRSL),"keyboard_1.png"));
+          assert(!strcmp(NAME(SYM_PLS),"keyboard_tab.png")&&!strcmp(NAME(SYM_MNS),"keyboard_t.png")&&!strcmp(NAME(SYM_ANALP),"keyboard_shift.png")&&
+                 !strcmp(NAME(SYM_ANARP),"keyboard_g.png")&&!strcmp(NAME(SYM_CRSU),"keyboard_2.png")&&!strcmp(NAME(SYM_CRSL),"keyboard_1.png"));
           // The sticks and the D-pad groups: the cluster the default keys form (left stick WASD, right stick the arrow keys, D-pad 1-4).
           assert(!strcmp(NAME(SYM_ANAL),"keyboard_cluster_wasd.png")&&!strcmp(NAME(SYM_SLV),"keyboard_cluster_wasd_vertical.png")&&
                  !strcmp(NAME(SYM_SLH),"keyboard_cluster_wasd_horizontal.png"));
@@ -648,7 +648,7 @@ int main(int argc, char **argv) {
           preference="xbox"; BIND3(); assert(appendage_inline_id(inline_handle_result)==3);
           preference="keyboard"; source=GLYPH_SOURCE_KEYBOARD; BIND3(); assert(appendage_inline_id(inline_handle_result)==4);
           { int16_t got[GLYPH_SYMBOLS]; int lay=-1; assert(appendage_inline_signature(4,got,&lay)&&lay==INLINE_LAYOUT_MASK);
-            assert(!strcmp(glyph_art_name((unsigned)got[SYM_R]),"keyboard_r.png")&&!strcmp(glyph_art_name((unsigned)got[SYM_X]),"keyboard_space.png")); }
+            assert(!strcmp(glyph_art_name((unsigned)got[SYM_R]),"keyboard_r.png")&&!strcmp(glyph_art_name((unsigned)got[SYM_X]),"keyboard_f.png")); }
           preference="original"; BIND3(); assert(inline_handle_result==0x10400338u);
           preference="playstation"; source=GLYPH_SOURCE_PAD;
           // The sheet's table under this image's guard, and this table under the sheet's guard, are native.
@@ -692,7 +692,7 @@ int main(int argc, char **argv) {
         assert(appendage_glyph_art(observed)>63);
         family=GLYPH_PAD_SWITCH;appendage_glyph_bind(&c,resolved,draw);assert(observed==0x10400338);
         family=GLYPH_PAD_PS;appearance_preference="standard";
-        preference="keyboard";appendage_glyph_bind(&c,resolved,draw);assert(appendage_glyph_art(observed)==(unsigned)glyph_art_find(GLYPH_KEYBOARD,KEY_SPACE));
+        preference="keyboard";appendage_glyph_bind(&c,resolved,draw);assert(appendage_glyph_art(observed)==(unsigned)glyph_art_find(GLYPH_KEYBOARD,KEY_F));
         preference="playstation";resolved=(uintptr_t)field;c.x[30]=MOD_MAIN_BASE+0x5c6ed8;c.x[1]=7;
         hash_ok=0;select_shared(&c);assert(!live_id(resolved));hash_ok=1;
         field[0x18]=7;select_shared(&c);assert(!live_id(resolved));field[0x18]=1;
@@ -710,7 +710,7 @@ int main(int argc, char **argv) {
         appendage_glyph_bind(&c,resolved,draw);assert(appendage_glyph_art(observed)==(unsigned)glyph_art_find(GLYPH_PLAYSTATION,PAD_R));
         c.x[1]=15;put16(field+0x34c,15);select_shared(&c);assert(live_slot(resolved)==6);
         appendage_glyph_bind(&c,resolved,draw);assert(appendage_glyph_art(observed)==(unsigned)glyph_art_find(GLYPH_PLAYSTATION,PAD_ZL));
-        preference="keyboard";appendage_glyph_bind(&c,resolved,draw);assert(observed==0x10400338);
+        preference="keyboard";appendage_glyph_bind(&c,resolved,draw);assert(appendage_glyph_art(observed)==(unsigned)glyph_art_find(GLYPH_KEYBOARD,KEY_LCTRL));
         preference="original";appendage_glyph_bind(&c,resolved,draw);assert(observed==0x10400338);
         preference="playstation";c.x[1]=7;put16(field+0x34c,7);select_shared(&c);
         assert(live_slot(resolved)==4&&generation_count==retained_count&&live_id(resolved)==field_id);

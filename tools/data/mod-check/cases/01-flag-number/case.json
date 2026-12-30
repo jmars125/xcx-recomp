@@ -1,0 +1,6 @@
+{
+  "about": "A flag with a number",
+  "game": {"whole": "lost"},
+  "notes": ["error own-number mod mod.json:9 flags[0].id"],
+  "setup": {"kind": "romfs"}
+}

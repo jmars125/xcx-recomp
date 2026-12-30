@@ -29,16 +29,27 @@
 //                                GAME_DATA) itself, at that offset (below GAME_DATA_SIZE, a multiple of the width),
 //                                such as a character's level or a count the store does not hold; the value decimal
 //                                or 0x hex. data:<hex offset>:u8|=<value> (also u16|=, u32|=) sets those bits and
-//                                keeps the others. A plain write of memory: what reads the field later sees it,
-//                                nothing is told it changed. The 2.0.0 game only: on another build they are left
-//                                out (logged), as the object's address is that build's
+//                                keeps the others. data:<hex offset>:u8?=<value> (also u16?=, u32?=) writes only
+//                                where the field is 0 or, read as signed, negative, so what the save has there stays.
+//                                A plain write of memory: what reads the field later sees it, nothing is told it
+//                                changed. The 2.0.0 game only: on another build they are left out (logged), as the
+//                                object's address is that build's
 // xcx-db's tools/state_for.py writes such a file for a mission step, with each mission's index looked up.
 //
-// When: each time a save loads, once the store is quiet again, before the field reads it. A thread compares the store
-// every POLL_MS; a load rewrites the whole store at once (LOAD_WORDS or more words change in one look, or the store
-// moves), play changes a few values. The writes are the store's own, without the set function's notifications, so the
-// game sees the values when it next reads them (a field load, a condition check). Loading a save again applies the
-// file again, so progress made in the session is reset by a load. Each write is logged with the value it replaced.
+// When: each time a save loads, by two callers:
+//   - a thread. It looks at the store every POLL_MS and takes LOAD_WORDS or more changed words in one look, or a store
+//     that moved, for a load (play changes a few values); it applies the file QUIET_LOOKS looks after the last one.
+//   - the game's own load step (rt_dev_state_load, an entry hook on main+0x40ab40, recomp/dev_warp.py; the 2.0.0 game
+//     only), on the game's thread. The step copies the accepted list to the quest manager's (main+0x41c860), and the
+//     game writes that copy back at every save, so a mission accepted after the copy is lost. The hook holds the step
+//     while the thread is still writing, then applies the file itself: that covers a load the thread has not got to,
+//     and one too small for it to see (the same save again). After the thread's pass that normally changes only what
+//     the file itself writes more than once (a range it zeroes, a list it clears), and puts back what the game
+//     changed in between.
+// Both hold look_lock. The writes are the store's own, without the set function's notifications, so the game sees the
+// values when it next reads them (a field load, a condition check). Loading a save again applies the file again, so
+// progress made in the session is reset by a load. Each write is logged with the value it replaced (at the load step
+// only the ones that change something).
 //
 // XCX_DEV_STATE_TRACE=1 logs every store change seen in play (up to TRACE_MAX a look), as "flag <bits>:<index> a -> b":
 // what accepting a mission or finishing a step writes. It works without XCX_DEV_STATE.
@@ -67,8 +78,9 @@ extern const char rt_game_name[];
 #define QUEST_MANAGER 0x1DFC440u   // main + this: the quest manager's pointer (main+0xd4020 reads it)
 #define QM_SIZE 0x10000u
 
-#define DATA_BITS 100u   // Setting.bits for a data: line: this plus the width in bytes (plus DATA_OR for |=); index =
-#define DATA_OR 10u      // the offset
+#define DATA_BITS 100u   // Setting.bits for a data: line: this plus the width in bytes (plus DATA_OR for |=
+#define DATA_OR 10u      // or DATA_FILL for ?=); index = the offset
+#define DATA_FILL 20u
 
 typedef struct { uint32_t bits, index, value; } Setting;   // bits 0: accept mission <value>; above DATA_BITS: data:
 typedef struct { uint32_t bits, off, count; } Region;
@@ -166,7 +178,7 @@ static int parse(const char *path) {
                 continue;
             }
             end = NULL;
-        } else if (!strncmp(p, "data:", 5)) {   // data:<hex offset>:<type>[|]=<value>
+        } else if (!strncmp(p, "data:", 5)) {   // data:<hex offset>:<type>[|?]=<value>
             if (strcmp(rt_game_name, "2.0.0")) {
                 rt_log("dev_state: %s:%d: data lines need the 2.0.0 game, left out: %s", path, line_no, p);
                 bad++;
@@ -174,18 +186,18 @@ static int parse(const char *path) {
             }
             char *t = NULL;
             uint64_t off = hex_digit(p[5]) ? strtoull(p + 5, &t, 16) : ~0ull;
-            uint32_t w = 0, ored = 0;
+            uint32_t w = 0, how = 0;
             end = NULL;
             if (t && *t == ':') {
                 t++;
                 w = !strncmp(t, "u8", 2) ? 1 : !strncmp(t, "u16", 3) ? 2 : !strncmp(t, "u32", 3) ? 4 : 0;
                 char *eq = w ? t + (w == 1 ? 2 : 3) : NULL;
-                if (eq && eq[0] == '|' && eq[1] == '=') ored = 1, eq++;
+                if (eq && (*eq == '|' || *eq == '?') && eq[1] == '=') how = *eq++ == '|' ? DATA_OR : DATA_FILL;
                 uint64_t v = 0;
                 if (eq && *eq == '=' && value_of(eq + 1, &v, &end)) {
                     if ((w < 4 && v >> (w * 8)) || v >> 32 || off >= DUMP_SIZE || DUMP_SIZE - off < w || off % w)
                         end = NULL;
-                    else st = (Setting){DATA_BITS + (ored ? DATA_OR : 0) + w, (uint32_t)off, (uint32_t)v};
+                    else st = (Setting){DATA_BITS + how + w, (uint32_t)off, (uint32_t)v};
                 }
             }
             if (end && !*end) {
@@ -229,8 +241,8 @@ static uint64_t store_address(uint64_t main_base) {
     return plat_mem_readable(p, STORE_SIZE) ? p : 0;
 }
 
-// One flag store value (bits 1, 2, 4, 8, 16 or 32 at index), for the test plan's until / press / skipif conditions
-// (ui/menu.cpp plan_term), read as the game holds it now. 1 when read; the 2.0.0 game only, as the store's address is
+// One flag store value (bits 1, 2, 4, 8, 16 or 32 at index), for the test plan's conditions
+// (plan_cond.c), read as the game holds it now. 1 when read; the 2.0.0 game only, as the store's address is
 // that build's.
 int dev_state_flag(uint32_t bits, uint32_t index, uint32_t *out) {
     const Region *r = region_of(bits);
@@ -270,7 +282,7 @@ static int writable_range(uint64_t addr, uint64_t len) {
 }
 
 // accept=<id>: the mission joins the game data object's accepted list (the mission log's), as accepting it would.
-static int accept(uint64_t data, uint32_t id) {
+static int accept(uint64_t data, uint32_t id, int at_copy) {
     uint32_t count = 0;
     uint16_t ids[ACCEPTED_MAX];
     if (!data || !plat_mem_read(data + ACCEPTED_COUNT, &count, 4) || count > ACCEPTED_MAX ||
@@ -279,8 +291,10 @@ static int accept(uint64_t data, uint32_t id) {
         return 0;
     }
     for (uint32_t k = 0; k < count; k++)
-        if (ids[k] == id)
-            return rt_log("dev_state: accept %u: already in the accepted list (%u of %u)", id, k + 1, count), 0;
+        if (ids[k] == id) {
+            if (!at_copy) rt_log("dev_state: accept %u: already in the accepted list (%u of %u)", id, k + 1, count);
+            return 0;
+        }
     if (count == ACCEPTED_MAX || !writable(data + ACCEPTED + count * 2u) || !writable(data + ACCEPTED_COUNT))
         return rt_log("dev_state: accept %u: the accepted list cannot be written", id), 0;
     __atomic_store_n((uint16_t *)(uintptr_t)(data + ACCEPTED + count * 2u), (uint16_t)id, __ATOMIC_SEQ_CST);
@@ -291,7 +305,7 @@ static int accept(uint64_t data, uint32_t id) {
 
 // unaccept=: the mission log's accepted list without <id>. A finished mission left in it is finished again by the game
 // when its state goes back to taken, so a state inside a mission the save already finished takes it out first.
-static int unaccept(uint64_t data, uint32_t id) {
+static int unaccept(uint64_t data, uint32_t id, int at_copy) {
     uint32_t count = 0;
     uint16_t ids[ACCEPTED_MAX];
     if (!data || !plat_mem_read(data + ACCEPTED_COUNT, &count, 4) || count > ACCEPTED_MAX ||
@@ -300,7 +314,10 @@ static int unaccept(uint64_t data, uint32_t id) {
     uint32_t n = 0;
     for (uint32_t k = 0; k < count; k++)
         if (ids[k] != id) ids[n++] = ids[k];
-    if (n == count) return rt_log("dev_state: unaccept %u: not in the accepted list", id), 0;
+    if (n == count) {
+        if (!at_copy) rt_log("dev_state: unaccept %u: not in the accepted list", id);
+        return 0;
+    }
     if (!writable_range(data + ACCEPTED, count * 2u) || !writable(data + ACCEPTED_COUNT))
         return rt_log("dev_state: unaccept %u: the accepted list cannot be written", id), 0;
     for (uint32_t k = 0; k < count; k++) {
@@ -313,7 +330,7 @@ static int unaccept(uint64_t data, uint32_t id) {
 }
 
 // accepted=clear: the accepted list emptied, so the accept= lines after it rebuild it in their own order
-static int clear_accepted(uint64_t data) {
+static int clear_accepted(uint64_t data, int at_copy) {
     uint32_t count = 0;
     if (!data || !plat_mem_read(data + ACCEPTED_COUNT, &count, 4) || count > ACCEPTED_MAX)
         return rt_log("dev_state: accepted=clear: the accepted list cannot be read"), 0;
@@ -323,20 +340,39 @@ static int clear_accepted(uint64_t data) {
         __atomic_store_n((uint16_t *)(uintptr_t)(data + ACCEPTED + k * 2u), (uint16_t)0, __ATOMIC_SEQ_CST);
     }
     __atomic_store_n((uint32_t *)(uintptr_t)(data + ACCEPTED_COUNT), 0u, __ATOMIC_SEQ_CST);
-    rt_log("dev_state: accepted=clear: %u entries taken out", count);
+    if (count || !at_copy) rt_log("dev_state: accepted=clear: %u entries taken out", count);
     return count > 0;
 }
 
-static void apply(uint64_t store) {
+// data:<offset>:<type>?=<value>: writes the field at a (w bytes) only while it is 0 or, read as signed, negative, and
+// says whether it did; *was is what it held. A compare-and-swap, so a value the game stores there meanwhile stays.
+static int fill(uint64_t a, uint32_t w, uint32_t value, uint32_t *was) {
+    uint32_t sign = 1u << (w * 8 - 1);
+    int wrote = 0;
+#define FILL(T)                                                                                                       \
+    do {                                                                                                              \
+        T *f = (T *)(uintptr_t)a, old = __atomic_load_n(f, __ATOMIC_RELAXED);                                         \
+        while ((!old || (old & sign)) && !wrote)                                                                      \
+            wrote = __atomic_compare_exchange_n(f, &old, (T)value, 0, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED);            \
+        *was = old;                                                                                                   \
+    } while (0)
+    if (w == 1) FILL(uint8_t);
+    else if (w == 2) FILL(uint16_t);
+    else FILL(uint32_t);
+#undef FILL
+    return wrote;
+}
+
+static void apply(uint64_t store, int at_copy) {
     int changed = 0;
     uint64_t data = 0;
     if (!plat_mem_read(ldr_module(0)->base + GAME_DATA, &data, 8) || data >= RT_ADDRESS_LIMIT) data = 0;
     for (int i = 0; i < nsettings; i++) {
         const Setting *st = &settings[i];
         if (!st->bits) {
-            changed += st->index == 2   ? clear_accepted(data)
-                       : st->index == 1 ? unaccept(data, st->value)
-                                        : accept(data, st->value);
+            changed += st->index == 2   ? clear_accepted(data, at_copy)
+                       : st->index == 1 ? unaccept(data, st->value, at_copy)
+                                        : accept(data, st->value, at_copy);
             continue;
         }
         if (st->bits == DATA_ZERO) {   // data:zero:<off>:<len>
@@ -349,20 +385,27 @@ static void apply(uint64_t store) {
             for (uint32_t k = 0; k < st->value; k++) was += ((const uint8_t *)(uintptr_t)a)[k] != 0;
             memset((void *)(uintptr_t)a, 0, st->value);
             if (was) changed++;
-            rt_log("dev_state: data %#x..%#x zeroed (%u bytes were set)", st->index, st->index + st->value, was);
+            if (was || !at_copy)
+                rt_log("dev_state: data %#x..%#x zeroed (%u bytes were set)", st->index, st->index + st->value, was);
             continue;
         }
-        if (st->bits > DATA_BITS) {   // data:<offset>:<type>[|]=<value>
-            uint32_t w = st->bits - DATA_BITS, was = 0, ored = w > DATA_OR;
-            if (ored) w -= DATA_OR;
+        if (st->bits > DATA_BITS) {   // data:<offset>:<type>[|?]=<value>
+            uint32_t w = (st->bits - DATA_BITS) % DATA_OR, how = st->bits - DATA_BITS - w, was = 0;
+            uint32_t ored = how == DATA_OR;
             uint64_t a = data + st->index;
             if (!data || !plat_mem_read(a, &was, w) || !writable(a) || !writable(a + w - 1)) {
                 rt_log("dev_state: data %#x cannot be written", st->index);
                 continue;
             }
+            if (how == DATA_FILL && !fill(a, w, st->value, &was)) {
+                if (!at_copy) rt_log("dev_state: data %#x (u%u) stays %u", st->index, w * 8, was);
+                continue;
+            }
             // |= in one atomic step, so a bit the game sets meanwhile is kept, as the flag writes' compare-and-swap does
-            if (w == 1) was = ored ? __atomic_fetch_or((uint8_t *)(uintptr_t)a, (uint8_t)st->value, __ATOMIC_SEQ_CST)
-                                   : __atomic_exchange_n((uint8_t *)(uintptr_t)a, (uint8_t)st->value, __ATOMIC_SEQ_CST);
+            if (how == DATA_FILL) {}   // written above
+            else if (w == 1)
+                was = ored ? __atomic_fetch_or((uint8_t *)(uintptr_t)a, (uint8_t)st->value, __ATOMIC_SEQ_CST)
+                           : __atomic_exchange_n((uint8_t *)(uintptr_t)a, (uint8_t)st->value, __ATOMIC_SEQ_CST);
             else if (w == 2)
                 was = ored ? __atomic_fetch_or((uint16_t *)(uintptr_t)a, (uint16_t)st->value, __ATOMIC_SEQ_CST)
                            : __atomic_exchange_n((uint16_t *)(uintptr_t)a, (uint16_t)st->value, __ATOMIC_SEQ_CST);
@@ -370,7 +413,7 @@ static void apply(uint64_t store) {
                             : __atomic_exchange_n((uint32_t *)(uintptr_t)a, st->value, __ATOMIC_SEQ_CST);
             uint32_t v = ored ? was | st->value : st->value;
             if (was != v) changed++;
-            rt_log("dev_state: data %#x (u%u) %u -> %u", st->index, w * 8, was, v);
+            if (was != v || !at_copy) rt_log("dev_state: data %#x (u%u) %u -> %u", st->index, w * 8, was, v);
             continue;
         }
         const Region *r = region_of(st->bits);
@@ -388,10 +431,12 @@ static void apply(uint64_t store) {
         while (!__atomic_compare_exchange_n(w, &old, next, 0, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED));
         uint32_t was = field_get(old, st->bits, shift);
         if (was != st->value) changed++;
+        if (was == st->value && at_copy) continue;
         rt_log("dev_state: flag %u:%u %u -> %u%s", st->bits, st->index, was, st->value,
                st->bits == 16 && st->index == 1 ? " (scenario)" : "");
     }
-    rt_log("dev_state: applied %s, %d of %d values changed", file, changed, nsettings);
+    rt_log("dev_state: applied %s, %d of %d values changed%s", file, changed, nsettings,
+           at_copy ? ", before the game copied its accepted list" : "");
 }
 
 static void log_changes(const uint32_t *before, const uint32_t *after) {
@@ -431,43 +476,71 @@ static void dump(uint64_t main_base, uint64_t now) {
     fclose(f);
 }
 
+// One look at the store: a load seen, the file applied when it is due, or play's changes logged. at_copy: the game's
+// load step is about to copy the accepted list, so the file is applied now, whatever the looks have seen. Returns 1
+// when it applied the file.
+static PlatMutex look_lock = PLAT_MUTEX_INIT;
+static int running;   // set before the thread starts: rt_dev_state_load does nothing without it
+static int look(uint64_t main_base, int at_copy) {
+    static uint32_t prev[STORE_SIZE / 4], cur[STORE_SIZE / 4];
+    static uint64_t last_store;
+    static int have_prev, pending, quiet, loads;
+    uint64_t store = store_address(main_base);
+    if (!store) {
+        have_prev = 0, last_store = 0;
+        return 0;
+    }
+    if (!plat_mem_read(store, cur, STORE_SIZE)) return 0;
+    int words = 0, load = 0, applied = 0;
+    if (have_prev && store == last_store)
+        for (uint32_t k = 0; k < STORE_SIZE / 4; k++) words += prev[k] != cur[k];
+    if (!have_prev || store != last_store || words >= LOAD_WORDS) {
+        if (have_prev || store != last_store)
+            rt_log("dev_state: load %d seen (store %#llx, %d words changed), scenario %u", ++loads,
+                   (unsigned long long)store, words, (cur[0x5800 / 4] >> 16) & 0xFFFF);
+        pending = nsettings > 0, quiet = 0, load = 1;
+        if (!loads) loads = 1;
+    }
+    // a quiet look, not an unchanged one: play may already write a value or two
+    if (at_copy ? nsettings > 0 : pending && !load && ++quiet >= QUIET_LOOKS) {
+        apply(store, at_copy);
+        pending = 0, applied = 1;
+        plat_mem_read(store, cur, STORE_SIZE);   // the file's own writes are not play
+    } else if (!load && !pending && words && trace) {
+        log_changes(prev, cur);
+    }
+    memcpy(prev, cur, sizeof prev);
+    have_prev = 1, last_store = store;
+    return applied;
+}
+
+// The game's load step, before it copies the accepted list (the 2.0.0 game only).
+void rt_dev_state_load(Cpu *c) {
+    (void)c;
+    if (!running) return;
+    uint64_t t0 = plat_now_ms();
+    plat_mutex_lock(&look_lock);   // the thread may be applying the file just now
+    uint64_t t1 = plat_now_ms();
+    int applied = look(ldr_module(0)->base, 1);
+    plat_mutex_unlock(&look_lock);
+    if (nsettings)
+        rt_log("dev_state: the game's load step waited %llu ms for the thread, then %llu ms%s",
+               (unsigned long long)(t1 - t0), (unsigned long long)(plat_now_ms() - t1),
+               applied ? "" : "; the file was not applied (no flag store)");
+}
+
 static void dev_thread(void *arg) {
     (void)arg;
-    uint64_t main_base = ldr_module(0)->base, last_store = 0;
-    static uint32_t prev[STORE_SIZE / 4], cur[STORE_SIZE / 4];
-    int have_prev = 0, pending = 0, quiet = 0, loads = 0;
+    uint64_t main_base = ldr_module(0)->base;
     uint64_t start = plat_now_ms(), next_dump = start + DUMP_MS;
     for (;; plat_sleep_ms(POLL_MS)) {
         if (dump_dir[0] && plat_now_ms() >= next_dump) {
             dump(main_base, plat_now_ms() - start);
             next_dump += DUMP_MS;
         }
-        uint64_t store = store_address(main_base);
-        if (!store) {
-            have_prev = 0, last_store = 0;
-            continue;
-        }
-        if (!plat_mem_read(store, cur, STORE_SIZE)) continue;
-        int words = 0;
-        if (have_prev && store == last_store)
-            for (uint32_t k = 0; k < STORE_SIZE / 4; k++) words += prev[k] != cur[k];
-        if (!have_prev || store != last_store || words >= LOAD_WORDS) {
-            if (have_prev || store != last_store)
-                rt_log("dev_state: load %d seen (store %#llx, %d words changed), scenario %u", ++loads,
-                       (unsigned long long)store, words, (cur[0x5800 / 4] >> 16) & 0xFFFF);
-            pending = nsettings > 0, quiet = 0;
-            if (!loads) loads = 1;
-        } else if (pending) {   // a look without a load; play may already write a value or two
-            if (++quiet >= QUIET_LOOKS) {
-                apply(store);
-                pending = 0;
-                plat_mem_read(store, cur, STORE_SIZE);   // the file's own writes are not play
-            }
-        } else if (words && trace) {
-            log_changes(prev, cur);
-        }
-        memcpy(prev, cur, sizeof prev);
-        have_prev = 1, last_store = store;
+        plat_mutex_lock(&look_lock);
+        look(main_base, 0);
+        plat_mutex_unlock(&look_lock);
     }
 }
 
@@ -477,5 +550,7 @@ void dev_state_start(void) {
     if (plat_getenv("XCX_DEV_STATE", file, sizeof file) && file[0]) parse(file);
     plat_getenv("XCX_DEV_STATE_DUMP", dump_dir, sizeof dump_dir);
     if (!nsettings && !trace && !dump_dir[0]) return;
-    if (!plat_thread_spawn(dev_thread, NULL, "dev_state", 128 << 10)) rt_log("dev_state: no thread, nothing applied");
+    running = 1;   // before the thread: no guest code has run yet
+    if (!plat_thread_spawn(dev_thread, NULL, "dev_state", 128 << 10))
+        rt_log("dev_state: no thread; only the 2.0.0 game's load step looks at the state");
 }

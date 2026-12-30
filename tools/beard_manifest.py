@@ -17,6 +17,7 @@ HEADS = ('fc111002', 'fc121001', 'fc121002', 'fc121003', 'fc131001', 'fc131002',
 ANCHOR_HEAD = 'fc111002'   # the runtime looks for the manifest beside this head's file (runtime/avatar_beard.c, MANIFEST_HEAD), so every mod has this head
 MAX_UPPER, MAX_LOWER = 4, 8   # the most mustache and beard styles: the creator's grids, the saved picks and the fit values hold no more (AVATAR_BEARD_MAX_MUSTACHES, AVATAR_BEARD_MAX_BEARDS)
 MAX_STRIDE = 48               # the longest vertex a style mesh may have, in bytes
+MAX_BONES = 256               # the most skin bones of a head: a vertex names its bones in one byte each
 
 
 class ManifestError(ValueError):
@@ -31,7 +32,7 @@ def styles_hash(upper, lower):
 
 
 def manifest_text(upper, lower, mesh_lines):
-    """The text of facial-hair-styles.txt: the version line, the two counts, the "styles" hash, the "mesh" lines of beard_mod.fit_manifest, then one comment per
+    """The text of facial-hair-styles.txt: the version line, the two counts, the "styles" hash, the "mesh" and "fit" lines of beard_mod.fit_manifest, then one comment per
     style naming its donor head. `upper` and `lower` are the donor head names of the styles, in the order of the creator's grids."""
     upper, lower = tuple(upper)[:MAX_UPPER], tuple(lower)[:MAX_LOWER]
     out = ['%s %d' % (MANIFEST_MAGIC, MANIFEST_VERSION), 'upper %d' % len(upper), 'lower %d' % len(lower), 'styles %s' % styles_hash(upper, lower)]
@@ -72,12 +73,13 @@ def parse_run(text):
 
 
 def parse_manifest(text):
-    """Reads facial-hair-styles.txt. Returns {'version', 'upper', 'lower', 'styles', 'meshes'}: the counts limited to 0..MAX_UPPER and 0..MAX_LOWER, the hash of the
-    "styles" line (None when the file has none: the line is optional) and one dict per
-    "mesh" line (head, upper, n, offset, stride, first, last, vertices: the used vertex numbers as (first, last) runs). Blank lines, comments and lines
+    """Reads facial-hair-styles.txt. Returns {'version', 'upper', 'lower', 'styles', 'meshes', 'fits'}: the counts limited to 0..MAX_UPPER and 0..MAX_LOWER, the
+    hash of the "styles" line (None when the file has none: the line is optional), one dict per
+    "mesh" line (head, upper, n, offset, stride, first, last, vertices: the used vertex numbers as (first, last) runs) and one per "fit" line (head, upper, n,
+    bones, first, last, pivot; none in a mod built before that line). Blank lines, comments and lines
     of another kind are skipped. The first line that is not blank or a comment must be the version line, and the version must be MANIFEST_VERSION; a
-    malformed count or mesh line raises ManifestError."""
-    out = dict(version=None, upper=0, lower=0, styles=None, meshes=[])
+    malformed count, mesh or fit line raises ManifestError."""
+    out = dict(version=None, upper=0, lower=0, styles=None, meshes=[], fits=[])
     for no, line in enumerate(text.splitlines(), 1):
         f = line.split()
         if not f or f[0].startswith('#'):
@@ -109,9 +111,10 @@ def parse_manifest(text):
             if len(f) != 2 or not re.fullmatch('[0-9a-f]{16}', f[1]):
                 raise bad('"styles" takes 16 lowercase hex digits')
             out['styles'] = f[1]
-        elif f[0] == 'mesh':
-            if len(f) != 10:
-                raise bad('a mesh line has 9 fields after "mesh", this one has %d' % (len(f) - 1))
+        elif f[0] in ('mesh', 'fit'):
+            fields = 9 if f[0] == 'mesh' else 8
+            if len(f) != fields + 1:
+                raise bad('a %s line has %d fields after "%s", this one has %d' % (f[0], fields, f[0], len(f) - 1))
             head, tag = f[1], f[2]
             if head not in HEADS:
                 raise bad('%s is not one of the heads this tool writes' % head)
@@ -121,6 +124,16 @@ def parse_manifest(text):
                 n = 0
             if tag[:1] not in ('U', 'D') or not 1 <= n <= (MAX_UPPER if tag[0] == 'U' else MAX_LOWER):
                 raise bad('%s is not a style (U1 to U%d, D1 to D%d)' % (tag, MAX_UPPER, MAX_LOWER))
+            if f[0] == 'fit':
+                try:
+                    bones, first, last = (whole(v) for v in f[3:6])
+                    pivot = tuple(whole(v, signed=True) for v in f[6:9])
+                except ValueError:
+                    raise bad('a number of the fit line does not parse')
+                if not first <= last < bones <= MAX_BONES:
+                    raise bad('bones %d to %d of %d are not a bone range' % (first, last, bones))
+                out['fits'].append(dict(head=head, upper=tag[0] == 'U', n=n, bones=bones, first=first, last=last, pivot=pivot))
+                continue
             try:
                 offset, stride, first, last = (whole(v) for v in f[3:7])
                 raw_first, raw_last = bytes.fromhex(f[7]), bytes.fromhex(f[8])

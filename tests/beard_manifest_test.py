@@ -22,6 +22,10 @@ def mesh_line(head='fc121001', tag='U2', offset=4096, stride=16, first=3, last=4
     return 'mesh %s %s %d %d %d %d %s %s %s' % (head, tag, offset, stride, first, last, '11' * stride, '22' * stride, runs)
 
 
+def fit_line(head='fc121001', tag='U2', numbers='69 35 53 0 1610 -80'):
+    return 'fit %s %s %s' % (head, tag, numbers)
+
+
 class Limits(unittest.TestCase):
     def test_the_limits_are_the_runtimes(self):
         self.assertEqual((bman.MAX_UPPER, bman.MAX_LOWER), (4, 8))   # AVATAR_BEARD_MAX_MUSTACHES and AVATAR_BEARD_MAX_BEARDS in runtime/avatar_beard.h
@@ -120,6 +124,11 @@ class Reading(unittest.TestCase):
         with self.assertRaisesRegex(bman.ManifestError, 'line 3: a second version line'):
             bman.parse_manifest(HEADER + 'upper 1\n' + HEADER)
 
+    def test_a_fit_line_names_the_bones_and_the_point_of_a_style(self):
+        m = bman.parse_manifest(bman.manifest_text(UPPER[:2], LOWER[:1], [mesh_line(), fit_line()]))
+        self.assertEqual(m['fits'], [dict(head='fc121001', upper=True, n=2, bones=69, first=35, last=53, pivot=(0, 1610, -80))])
+        self.assertEqual(len(m['meshes']), 1)
+
     def test_malformed_lines_are_refused_with_their_line_number(self):
         bad = {
             'upper many': 'line 3',
@@ -142,6 +151,14 @@ class Reading(unittest.TestCase):
             mesh_line(runs='3-17,10-40'): 'ascending runs',
             mesh_line(runs='3-1-40'): 'does not parse',
             mesh_line(runs='3-'): 'does not parse',
+            fit_line(numbers='69 35 53'): 'fit line has 8 fields',
+            fit_line(head='fc999999'): 'not one of the heads',
+            fit_line(tag='D%d' % (bman.MAX_LOWER + 1)): 'not a style',
+            fit_line(numbers='69 53 35 0 0 0'): 'not a bone range',
+            fit_line(numbers='69 35 69 0 0 0'): 'not a bone range',
+            fit_line(numbers='257 35 69 0 0 0'): 'not a bone range',
+            fit_line(numbers='69 -35 53 0 0 0'): 'does not parse',
+            fit_line(numbers='69 35 53 0 0 1.5'): 'does not parse',
         }
         for text, why in bad.items():
             with self.subTest(text=text), self.assertRaisesRegex(bman.ManifestError, why):

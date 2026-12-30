@@ -1,0 +1,5 @@
+{
+  "about": "A field that only one of the rule's two events has",
+  "game": {"rules": "lost"},
+  "notes": ["error rules-refused rules mod.json:25 logic.rules[1].if[0]"]
+}

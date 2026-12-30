@@ -26,8 +26,14 @@ place.
 ## What co-op does
 
 Two different saves stay together for hours, so the creator's game sends the two values itself, as a state message in
-the `WORLD` domain (domain 1, type 1: a u16 minute of the day and a u16 weather type), to each other game in the
-session, at once when the weather changes or the clock jumps, and once a second besides. It needs no answer: a newer one
+the `WORLD` domain (domain 1, type 1: a u16 minute of the day and a u16 weather type, then, while the creator's player
+stands in the world, its place for the range below: u32 zone, f32 x, y, z), to each other game in the
+session, at once when the weather changes or the clock jumps, and once a second besides. A last byte, after the place
+or in its stead (so the message has 5 bytes of fields or 21), counts how many
+times the owner's world has gone down in the session (a load or a game over, once its player had stood in the world);
+it is sent at once when it changes, and a joined game's player then leaves the owner's battles
+([enemies.md](enemies.md), "A world that goes down"). A reader that knows no last byte takes the clock, the weather
+and the place. It needs no answer: a newer one
 replaces one that waits, and a game that joins late has it within a second. A `WORLD` message is taken only from the
 creator's station, which the pair's own key proves on `dtls` ([link.md](link.md)), and never by the creator.
 
@@ -89,6 +95,49 @@ game autosaved there. A player who stays in such a place after the session can l
 its own to a landmark its save has found. Not seen: what such a travel does on a landmark that the joiner has not found
 yet (whether it counts as found, with its reward, as when the player walks up to it).
 
+## The range
+
+The owner's placements make its enemies near the owner and take them back farther out. In a measured run (the owner
+warping out in steps of 50 m and back, field zone 1501), 27 of 41 enemies with a distance appeared within 150 m of the
+owner and 26 of 53 went between 150 and 250 m. A joiner far from the owner stands where the shared world has gone, so:
+
+- the creator's `WORLD` message carries its place (its party leader's, as for the travels), once a second;
+- a joined game more than 200 m from that place on the ground (x and z), or in another zone, is out of range. It gets
+  a field toast "You are far from the squad leader." once, in the co-op add-on's name (`mod_action_toast`, the card
+  mod logic's `toast` shows at the top left of the field; the add-on's own toast, `online_addon_toast`, draws only on
+  Squad Select), and is in range again below 150 m, so the edge does not flicker;
+- there is no range, and so no notice and no return, while a travel with the owner waits (the join's, a fast travel's,
+  the one after the owner's game over: this game still stands where it was before it), with a place of the owner's
+  from before such a travel, until such a travel of this game's, or its return, is over (the move is made on a later
+  frame, and during a map jump's or a fast travel's load the game still reads its place from before; a game that
+  joined from another zone got the notice there, #687): for a load, once its world went down and stands again; for a
+  move within the zone, once it is made. Nor is there while the owner's message carries no place: it is out of the
+  world, or it made a fast travel whose load has not ended (it still reads the place it left, so its place is left out
+  until its world went down and stands again). The range starts over with the owner's next place, and a return asked
+  for before the travel is dropped;
+- a hold always ends: a request whose frame made no move (the dev warp had nothing to move) is over with that frame,
+  and a load that has not taken the world down 15 s after the move was made (a fast travel the game was asked for and
+  did not carry out) is not waited for, on the joined game and for the owner's own fast travel alike. Both states are
+  cleared at a session's start, so a travel the last session ended in holds nothing in the next;
+- the main menu's Online list has a row "Return to Squad Leader" on a joined game while its session runs
+  ([menu-rows.md](../menu-rows.md)); alone and on the owner it is not in the list. On a joined game it is always in
+  the list, so the list keeps its length as the player walks, and greyed unless the game is out of range; the game
+  greys it, and refuses a press with its own sound, from the row's answer. A press while it is enabled is the join's
+  travel (`coop_world_go`) to the owner's last place. The co-op update runs while the main menu is open, so the range
+  can change under an open list; the press guard and the press take the answer the list was drawn with
+  (`row_drawn` in `runtime/mod_menu_adapter.c`, kept from the list builder's question until its next build), so a row
+  drawn greyed is refused and a row drawn white is chosen; the return itself is made only while the game is still out
+  of range (`coop_game_return`).
+- the joined game's update logs the game's screen mode when it changes (`coop: the co-op update runs, screen mode N`:
+  4 while the map or the main menu is open, 0 on the field), and the press and the return name the mode they ran in.
+  A run shows from these whether the update runs under the open main menu and whether the menu has closed when the
+  return is made.
+
+The row is the mod menu's runtime row (`mod_menu_runtime_row` in `runtime/mod_menu.h`, registered by
+`coop_game_register`): `runtime/mod_menu_adapter.c` builds it beside the mod page's row, runs the game's plain parent
+handler main+0x838fcc for it with a `this` one byte off, and answers the handler's ops 0 (shown) and 1 (can be chosen)
+for that `this` in a hook at the handler's entry.
+
 ## Lifts
 
 A lift is three kinds of object: its consoles, its gates and its platform. The platform (vtable main+0x1c4e660) runs a
@@ -136,7 +185,18 @@ other's resting place without its ride count rode the lift back down.
 
 ## What is tested
 
-`tests/coop_game_test.py`, `world_state`: the creator sends to every other game, again after a second and at once when
+`tests/coop_game_test.py`, `range`: the owner's place in its `WORLD` message; a joiner in range at 150 and 199 m, out of
+range at 201 m with one toast, still out at 160 m and without a second toast at 300 m, in range at 149 m, out of range
+in another zone, no range before the owner's place, out of the world or after the room; the menu row's callbacks
+follow the range; the return goes to the owner's last place once, and is asked again when the dev warp refused it; no
+range while the owner's message carries no place, and no second notice when it is back; a return asked for as the
+owner fast travels is dropped and the travel followed, and the owner's place from before the travel is not compared
+after it; a join from another zone gets no notice and no enabled row before its travel, and is in range after it; a
+return whose frame made no move holds nothing, a load that never comes holds the range for 15 s and no longer, one
+that comes within that time ends the hold as before; the owner's place is sent again 15 s into a fast travel without
+a load, and from the start of a session that follows one ended during its fast travel.
+`tests/menu/contract.py` (the adapter): the runtime row alone and beside the mod page's row, the handler's answers for
+it and for the game's own rows, its label, message and press. `world_state`: the creator sends to every other game, again after a second and at once when
 the weather changes or the clock jumps, not for a clock that runs on, nothing after the room ended; a joiner beside
 another joiner takes the values only from the creator, not while its player is out of the world, sets only what
 differs (a minute apart, round midnight, weather 0, an older message), tries a value the game did not take again once

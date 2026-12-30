@@ -1,0 +1,6 @@
+{
+  "about": "A rule with an action the game doesn't have",
+  "game": {"rules": "lost"},
+  "notes": ["error unknown-word rules mod.json:13 logic.rules[0].do[0]"],
+  "setup": {"kind": "romfs"}
+}

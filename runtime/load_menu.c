@@ -18,6 +18,8 @@
 // Unlike the title, the menu comes from a running game, so it first clears what the last map jump left (below).
 #include "host.h"
 #include "mod_state.h"
+#include "test_hooks.h"
+#include "ui_widgets.h"
 #include <stdatomic.h>
 #include <string.h>
 
@@ -31,8 +33,6 @@ extern const char rt_game_name[];
 #define SAVE_MESSAGE 0x3ca        // the Save row's own label
 #define LOAD_MESSAGE 0x120f       // marks the Load row (the game's message for the title's Load Game; our label replaces its text)
 #define PARENT_MESSAGE 0x60d      // marks the Data row (the game's message for a combined save and load title; our label replaces its text)
-#define F_SHOW_ROW (MAIN + 0x560464)           // (row widget, shown): shows or hides a label row of the menu's list
-#define F_SET_TEXT (MAIN + 0x91720c)           // (text pane, UTF-8): sets a text pane's text through the game's layouter
 #define ROW_STRIDE 0xb8                        // the label rows of a list are 0xb8 bytes apart in the menu's view
 #define MAIN_LIST_ROWS 0xb8                    // offset of the main list's first row in the view, and of the sub-list's:
 #define SUB_LIST_ROWS 0x680
@@ -90,6 +90,7 @@ static uint64_t child_rows(uint64_t save_row) {
 // the game's, is left alone, so the call is cheap after the first one for each table.
 void rt_load_menu_update(uint64_t menu) {
     if (strcmp(rt_game_name, "2.0.0") || !readable(menu, 0x1568)) return;
+    if (TEST_HOOKS_ON()) game_menu_update(menu);   // the cursor, for tests (game_menu.c)
     uint64_t rows = LD64(menu + 0x10c0);
     if (!rows || LD32(menu + 0x10c8) != MAIN_ROWS || !readable(rows, MAIN_ROWS * ENTRY_SIZE)) return;
     uint64_t row = rows + SAVE_ROW * ENTRY_SIZE;
@@ -143,6 +144,7 @@ int rt_load_menu_handler(Cpu *c) {
         if (manager) {
             rt_call(c, F_REQUEST_SAVE_LOAD, 4, manager, 0ull, 1ull, 0ull);   // rt_call reads every argument as 64 bits
             load_pending = 1;
+            mod_state_load_screen(1);   // from here the game data may take the picked save's
         } else {
             rt_log("load menu: scene manager not found, Load ignored");
         }
@@ -158,6 +160,7 @@ int rt_load_menu_handler(Cpu *c) {
                 rt_call(c, F_RUN_FIELD_SCRIPT, 1, CONTINUE_SCRIPT);
                 rt_log("load menu: started fld_continue");
             }
+            mod_state_load_screen(0);   // after mod_state_menu_load, which counts as the title from there on
         }
     }
     memcpy(c->x, saved, sizeof saved);
@@ -169,6 +172,7 @@ int rt_load_menu_handler(Cpu *c) {
 // Entry hook of the menu's label setter, (view, level, row index, {text table, message id}). For the two rows this file
 // adds it shows the row and sets our text; every other row, and a row that is hidden, is left to the game's code.
 int rt_load_menu_label(Cpu *c) {
+    if (TEST_HOOKS_ON()) game_menu_label(c);   // every slot's message id and text, for tests (game_menu.c)
     uint64_t blocks = atomic_load_explicit(&children, memory_order_acquire), view = c->x[0], span = c->x[3];
     uint32_t level = (uint32_t)c->x[1], index = (uint32_t)c->x[2];
     // The descriptor is on the guest stack, where mem_query does not report readable memory; the game reads it too.
@@ -180,11 +184,10 @@ int rt_load_menu_label(Cpu *c) {
     else return 0;
     uint64_t row = view + (level ? SUB_LIST_ROWS : MAIN_LIST_ROWS) + (uint64_t)index * ROW_STRIDE;
     if (!readable(row, ROW_STRIDE)) return 0;
-    uint64_t saved[19], lr = c->x[30];
-    memcpy(saved, c->x, sizeof saved);
-    rt_call(c, F_SHOW_ROW, 2, row, 1ull);
-    rt_call(c, F_SET_TEXT, 2, LD64(row + 0x10), text);
-    memcpy(c->x, saved, sizeof saved);
-    c->x[30] = lr;
+    uint64_t pane = LD64(row + 0x10);
+    if (!pane) return 1;   // consume without falling through to the game's null-dereferencing message setter
+    ui_handle_set_visible(c, row, 1);
+    ui_text_set(c, pane, (const char *)(uintptr_t)text);
+    if (TEST_HOOKS_ON()) game_menu_label_text(level, index, (const char *)(uintptr_t)text);
     return 1;
 }

@@ -2,14 +2,11 @@
 
 A part of the game that a mod changes often has something to tell the player about the save they have loaded: how
 far a restored system has come in this save, or what turning the mod on would do to it. A status line is the place for
-that: one short greyed line under the mod's row in the F1 menu's Mods tab, and again at the top of the mod's pane when
-the row is picked.
-
-![A status line under a mod's row](images/mod-status-line.webp)
+that: one short line on the mod's page in the [mod catalog](mod-catalog.md), under **Compatibility**.
 
 The line is about the save the game holds. When another save loads, a New Game starts or the mods are switched, the
 line goes away until the feature behind it sets a new one, so a line about one save never shows beside another. It is
-drawn in the menu language (English, Russian or Simplified Chinese) and follows it when the player changes it.
+drawn in the menu language and follows it when the player changes it.
 
 A line shows only while its mod is on.
 
@@ -21,20 +18,20 @@ The lines come from runtime code: a feature that belongs to a mod (a built-in mo
 ```c
 #include "mod_status.h"
 
-// a text the feature adds to ui_text.h, in every menu language: "Level %d, %d points to the next"
-const int32_t args[2] = {level, points};
-mod_status_set("classic-blade", UI_MODS_STATUS_BLADE_LEVEL, args, 2);
-mod_status_clear("classic-blade");   // nothing to say any more
+// a text of ui_text.h, in every menu language: "%d of %d parts on". Name one of your own UI_MODS_STATUS_...
+const int32_t args[2] = {on, parts};
+mod_status_set("my-mod", UI_MODS_STATE_PARTS, args, 2);
+mod_status_clear("my-mod");   // nothing to say any more
 ```
 
-- **`mod_status_set(mod_id, text, args, nargs)`** sets the mod's line. `mod_id` is the mod's folder name as the Mods
-  tab lists it. `text` is a `ui_text.h` id, so the line has a translation in each menu language like every other menu
+- **`mod_status_set(mod_id, text, args, nargs)`** sets the mod's line. `mod_id` is the name of the mod's folder
+  in `mods/`. `text` is a `ui_text.h` id, so the line has a translation in each menu language like every other menu
   text (`tests/menu_text_test.py` fails a menu text that lacks one). `args` are up to four whole numbers: `%d` takes
   them in order, `%1$d` to `%4$d` by place, for a translation that needs them in another order, and `%%` is a percent
   sign. Anything else after a `%` is shown as it is.
 - **`mod_status_clear(mod_id)`** takes the line away.
 - Both may be called from any thread, but not while holding `mod_state.c`'s lock. Setting a line costs a lock and a
-  copy; the menu formats it only while the Mods tab is open.
+  copy; the menu formats it only while the mod's page is open.
 
 ### When to set it
 
@@ -66,7 +63,7 @@ if (loads != seen || world != seen_world) {
 
 ## Lua mods
 
-A Lua mod's `host.ui.status(text)` ([provider actions](provider-actions.md)) is its own line on its settings page,
-beside its buttons, and is unchanged. When runtime code also gives a Lua mod a status line, it shows at the top of the
-mod's settings page.
+A Lua mod's `host.ui.status(text)` ([provider actions](provider-actions.md)) is its own line on its **Settings** tab,
+beside its buttons, and is unchanged. When runtime code also gives a Lua mod a status line, it shows with the others,
+under **Compatibility** on the mod's page.
 

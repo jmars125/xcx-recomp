@@ -1,6 +1,6 @@
-// Temporal upscaling: the shared layer under every temporal upscaler (upscaler = dlss: vk_dlss.c; upscaler = fsr4:
-// vk_ffx.c). Ported from TotK Recomp's runtime/vk_dlaa.c, which this fork shares its Vulkan back end with; the frame
-// analysis below is XCX's own.
+// Temporal upscaling: the shared layer under every temporal upscaler (upscaler = dlss: vk_dlss.c; upscaler = fsr4 and
+// fsr3: vk_ffx.c). Ported from TotK Recomp's runtime/vk_dlaa.c, which this fork shares its Vulkan back end with; the
+// frame analysis below is XCX's own.
 //
 // This file finds the scene in XCX's frame, jitters its draws, builds the camera and per-object motion vectors and the
 // bias mask, keeps the work images per scene and output size, and puts the upscaler's picture in place of the game's
@@ -22,7 +22,7 @@
 #include "dlss_rgb_spv.h"
 #include "dlss_mv_spv.h"
 
-static const VkUpscaler *const backends[] = {&vk_upscaler_dlss, &vk_upscaler_fsr4};
+static const VkUpscaler *const backends[] = {&vk_upscaler_dlss, &vk_upscaler_fsr4, &vk_upscaler_fsr3};
 
 static const VkUpscaler *backend_named(const char *v) {
     for (size_t i = 0; i < sizeof backends / sizeof *backends; i++)
@@ -55,9 +55,17 @@ void vk_upscale_device_features(const VkExtensionProperties *have, uint32_t nhav
     if (started() && B->device_features) B->device_features(have, nhave, tail);
 }
 
+// Probes and standalone shader preparation use the same device extensions as the game,
+// but have no scene to upscale. Keep backend startup out of those processes.
+static int enabled;
+void vk_upscale_enable(void) {
+    const char *gpu = rt_config()->gpu;
+    enabled = !gpu || strcmp(gpu, "null");
+}
+
 static int avail;   // the backend came up and can run (vk_upscale_init)
 void vk_upscale_init(void) {
-    if (!started()) return;
+    if (!enabled || !started()) return;
     B->init();
     avail = B->available();
 }
@@ -135,6 +143,12 @@ static struct {
 static int dl_active(void) { return avail && !D.failed && D.on; }
 
 int vk_upscale_on(void) { return dl_active(); }
+
+UiTextId vk_upscale_why(const char *chosen) {
+    if (!backend_named(chosen)) return UI_TEXT_COUNT;
+    if (!started() || strcmp(chosen, B->name)) return UI_MENU_AFTER_RESTART;
+    return avail && !D.failed ? UI_TEXT_COUNT : B->why_off();
+}
 
 static int depth32(VkFormat f);
 int vk_upscale_scene_draw(const VkExec *ex) {
@@ -282,7 +296,7 @@ fail:
 }
 
 // ---------------------------------------------------------------- bias mask
-// XCX_DLSS_MASK (default 1): the per-object pass's vectors only mark where something moved on its own
+// XCX_DLSS_MASK (default 0). 1: the per-object pass's vectors only mark where something moved on its own
 // (shaders/dlss_mask.comp), the upscaler keeps the camera's vectors and takes the current frame's colour at the marked
 // pixels and where they were last frame, so a walking character leaves no trail. 2: the mask and the per-object
 // vectors. 0: no mask, the per-object vectors as they come.
@@ -290,6 +304,22 @@ static int mask_mode(void) {
     static int m = -1;
     if (m < 0) m = rt_knob_n("DLSS_MASK", 0);
     return m;
+}
+
+// How strongly the bias mask favours the current frame on things that move on their own
+// (XCX_DLSS_CHAR_MASK, percent, live; 0 off). 100 preserves the original full-strength mask.
+static float char_bias(void) {
+    static float v = -1; static unsigned seen = 0;
+    unsigned version = cfg_version();
+    if (v < 0 || seen != version) {
+        const char *s = cfg_get("XCX_DLSS_CHAR_MASK");
+        char *end = NULL;
+        long n = s && *s ? strtol(s, &end, 10) : 100;
+        if (end && (end == s || *end)) n = 100;
+        v = n <= 0 ? 0.0f : n >= 100 ? 1.0f : (float)n / 100.0f;
+        seen = version;
+    }
+    return v;
 }
 
 static int mk_init(void) {
@@ -302,7 +332,7 @@ static int mk_init(void) {
     VkDescriptorSetLayoutCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
                                            .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR,
                                            .bindingCount = 3, .pBindings = b};
-    VkPushConstantRange pr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 16};
+    VkPushConstantRange pr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 20};
     VkShaderModuleCreateInfo mi = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof dlss_mask_spv,
                                    .pCode = dlss_mask_spv};
     VkShaderModule m = VK_NULL_HANDLE;
@@ -354,7 +384,7 @@ static void mask_pass(VkExec *ex, struct Size *e) {
         const char *v = cfg_get("XCX_DLSS_MASK_PX");
         px = v && *v ? (float)atof(v) : 0.5f;
     }
-    float pc[4] = {(float)e->w, (float)e->h, px, mask_mode() == 1 ? 1.0f : mask_mode() == 3 ? 2.0f : 0.0f};
+    float pc[5] = {(float)e->w, (float)e->h, px, mask_mode() == 1 ? 1.0f : mask_mode() == 3 ? 2.0f : 0.0f, char_bias()};
     vkCmdPushConstants(cb, D.mk_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
     vkCmdDispatch(cb, (e->w + 7) / 8, (e->h + 7) / 8, 1);
     full_barrier(cb);
@@ -433,7 +463,7 @@ static int mv_pass(VkExec *ex, struct Size *e, VkImageView zv, float jx, float j
     *wrote_r32 = want_z;
     if (!have) return 0;   // wrote zero motion and depth_r32; caller still resets history when !no_mv
     vk_mvcheck_camera(cb, e->mv, e->w, e->h, jx, jy);   // XCX_MV_CHECK (test)
-    int mask = mask_mode() && mk_init();
+    int mask = mask_mode() && char_bias() > 0.0f && mk_init();
     if (mask) mask_begin(cb, e);
     D.mask_frame = mask;
     // the characters' own motion over the camera's (vk_exec_draw.c, per-object motion)

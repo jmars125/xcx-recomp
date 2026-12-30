@@ -41,10 +41,17 @@ The eight main rows, with the number of children:
 | --- | --- | --- |
 | Party | 9 | 7 shown on a new save; the two Skell rows are hidden until the game's Skell flag (see below) is set |
 | Missions, Map, Active Members | none | open their screen |
-| Intel | 6 | |
-| Online | 5 | the mod menu appends a sixth row when it is built in and a page is registered |
+| Intel | 6 | children at `0x2762f00` (span `0x2762d90`), Achievements last; the Feats mod appends a seventh, Feats, and mods' pages ([mod-screens.md](mod-screens.md)) add up to two rows after it |
+| Online | 5 | the mod menu appends a row when it is built in and a page is registered, and one for the runtime's own row (co-op's Return to Squad Leader, [sim-online/world.md](sim-online/world.md) "The range") |
 | Save | none (see menu-load-game.md: it becomes the Data row with two children) | opens the Save screen |
 | System | 6 | has the red new-item dot |
+
+The Online and Intel extras (`runtime/mod_menu_adapter.c`) share one copy of the eight parent rows: each menu build
+starts from the game's table, and the copy points the Online row, the Intel row or both at their longer child lists. A
+synthetic row uses its parent's plain handler and its label id; the label hook swaps in our text. The Online row's choose
+hook catches it before the handler runs, so the menu stays open on the sub-list. The Feats row has a mark in its `this`
+adjustment instead, and an entry hook on the handler answers for it (`rt_feats_row`): the menu waits (op 4) until the Feats
+screen has closed, so no button meant for the screen or its tutorial reaches the list.
 
 Every sub-list shares one layout and has nine slots. The layout has exactly eight main rows and nine sub rows
 (`mc_MenuTitle01..08`, `mc_SubMenuTitle01..09`; probing 09 or higher on the main list finds nothing). There is no way to
@@ -95,6 +102,7 @@ game restarts from the slot.
 
 Run the game on a copy of a test profile, never the real one. `XCX_INPUT_SCRIPT=<file>` replays buttons (lines of
 `tick BUTTON frames`, 60 Hz ticks; start-up is slow, so the first presses need generous gaps); `XCX_SHOTS=<from>-<to>:<step>`
-with `XCX_SHOTS_DIR` writes screenshots (480x270); `XCX_FPS_LIMIT=60` keeps the ticks steady. A throwaway entry hook that
-logs `x0`, `x1` and `x30` shows which function asks what, and an entry hook on `0x839910` can call the text lookup above
-for a list of ids. Keep such hooks out of the tree.
+with `XCX_SHOTS_DIR` writes screenshots (480x270); `XCX_FPS_LIMIT=60` keeps the ticks steady. With the
+test hooks on, the log lists the message id and label of each row of every list the menu shows, and a plan's
+`gamemenu` line reaches a row by either ([testing.md](testing.md#the-games-main-menu)). A throwaway entry hook that
+logs `x0`, `x1` and `x30` shows which function asks what. Keep such hooks out of the tree.

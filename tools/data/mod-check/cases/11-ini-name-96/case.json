@@ -1,0 +1,6 @@
+{
+  "about": "A script mod's name of 96 bytes in mod.ini",
+  "game": {"names": "none", "script": "used", "card": "none"},
+  "notes": [],
+  "setup": {"kind": "lua"}
+}

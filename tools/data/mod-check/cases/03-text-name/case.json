@@ -1,0 +1,5 @@
+{
+  "about": "A notice whose text is not in \"texts\"",
+  "game": {"rules": "lost"},
+  "notes": ["error rules-refused rules mod.json:19 logic.rules[1].do[0]"]
+}

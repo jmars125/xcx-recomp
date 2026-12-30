@@ -1,12 +1,12 @@
 # Cheats
 
-Turn on **Cheats** in the Game tab of the in-game menu (F1) and a **Cheats** tab appears. It lists the recomp's
+Turn on **Cheats** in the Game tab of the F1 menu and a **Cheats** tab appears. It lists the recomp's
 built-in cheats, grouped as Adventure, Combat, Items, Item Drops, Weapon Type and Weather, and the cheats of every mod
 folder. When there are both, the **Show** row at the top switches between the two lists (it opens on the cheat files);
 cheats of both can be on at once. A cheat switched on applies at once and stays on after a restart. Turning **Cheats**
 off stops every cheat and hides the tab; the ones chosen come back when it is turned on again (`cheats` in `xcx.ini`).
 
-![The Cheats tab of the F1 menu listing cheats with their On and Off values.](images/cheats-tab.webp)
+![The Cheats tab of the F1 menu: Turn all off with 2 on, then the cheats with their On and Off values.](images/cheats-tab.webp)
 *The Cheats tab*
 
 A cheat can also be on for this run of the game only: the controller button bound to X (left on an Xbox or
@@ -18,7 +18,7 @@ value that is on and stays when another value is picked; while the row is Off, t
 marked. Switching a marked cheat off and on again clears the mark. **Turn all off**, at the top of the tab, says how
 many cheats are on in both lists and switches them all off when pressed twice within three seconds.
 
-![A cheat row marked as on until restart.](images/cheats-until-restart.webp)
+![The Infinite HP row, on, with until restart under it.](images/cheats-until-restart.webp)
 *A cheat on until restart*
 
 Cheats change the running game, and the game saves what it finds in memory. Back up your saves first.
@@ -132,6 +132,11 @@ instead: `tools/cheats.py` turns each one into a patch set that the Cheats tab s
   code is built in at the cheat's site, with its own branches (if/else, loops, more than one way back), `adrp`, and a
   call or a jump back out as its last instruction. A cave that ends by calling a function of the build it was written
   for, in place of the call it replaced, calls this build's function instead (Max Arts and Skills).
+- A cheat may also write its cave into `main`'s data, past its code, together with the branch into it (the weapon
+  editor of #681 puts its cave at `main+1744DA0`). The words its own branch jumps into, the written words that follow
+  up to a `ret` or `b`, and the constants its literal loads read are built in as the cave; its other writes to the
+  data stay data. A literal the cheat does not write reads the word `main`'s file has there. A branch past `main`'s code
+  that the cheat writes no cave for is unavailable, with the address.
 - A cave that loads a constant and adds it to a stored float it loaded from the same place (Moon Jump adds 3.0 to the
   leader's height) is taken to step once per frame, as written for the console's 30 fps. The setup scales that constant
   by 30 / the frame rate, so Moon Jump lifts as fast per second at 60 or 120 fps as on the console. The setup goes by

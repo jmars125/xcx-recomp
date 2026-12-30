@@ -7,10 +7,14 @@
 #include <string.h>
 
 #include "avatar_beard.h"
+#include "creator_fit.h"
 #include "fs.h"
 #include "host.h"
 #include "kernel.h"
+#include "screenshot.h"
 #include "vk.h"
+#include "mod_catalog_source.h"
+#include "update_get.h"
 #include "platform/platform.h"
 
 #define R_OK 0u
@@ -216,11 +220,16 @@ static void svc_body(Cpu *c, uint32_t imm, uint64_t pc) {
         char at[160];
         rt_log("guest ExitProcess at %s; exiting", ldr_describe(pc, at, sizeof at));
         fs_save_flush();
+        screenshot_flush();
         avatar_beard_flush();
+        creator_fit_flush();
         vk_pipeline_save();
         prof_write();
+        playtime_save();
         fflush(NULL);
         if (svc_test_exit_hook) return svc_test_exit_hook(0);
+        cat_at_quit();
+        upg_at_quit();   // as gfx_window_closed: a ready in-game update starts its helper
         plat_exit(0);
     }
     }

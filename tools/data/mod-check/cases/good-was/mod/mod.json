@@ -1,0 +1,72 @@
+{
+  "id": "reef",
+  "name": "Reef",
+  "version": "1.0.0",
+  "settings": {
+    "version": 2,
+    "id": "options",
+    "title": "Reef",
+    "fields": [
+      {
+        "id": "speed",
+        "label": "Speed",
+        "type": "integer",
+        "min": 0,
+        "max": 10,
+        "default": 5
+      },
+      {
+        "id": "mode",
+        "label": "Mode",
+        "type": "enum",
+        "default": "calm",
+        "options": [
+          {
+            "id": "calm",
+            "label": "Calm"
+          },
+          {
+            "id": "fast",
+            "label": "Fast"
+          }
+        ]
+      },
+      {
+        "id": "camera",
+        "label": "Camera",
+        "type": "enum",
+        "default": "fixed",
+        "options": [
+          {
+            "id": "fixed",
+            "label": "Fixed"
+          },
+          {
+            "id": "free",
+            "label": "Free"
+          }
+        ]
+      }
+    ]
+  },
+  "was": {
+    "settings": {
+      "speed": [
+        "pace",
+        "rate"
+      ],
+      "mode.fast": [
+        "quick"
+      ],
+      "camera": [
+        {
+          "key": "free-camera",
+          "values": {
+            "false": "fixed",
+            "true": "free"
+          }
+        }
+      ]
+    }
+  }
+}

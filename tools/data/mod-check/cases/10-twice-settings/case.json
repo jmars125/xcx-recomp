@@ -1,0 +1,6 @@
+{
+  "about": "\"title\" given twice in a settings page",
+  "game": {"page": "lost"},
+  "notes": ["error key-twice settings mod.json:9 settings.title"],
+  "setup": {"kind": "romfs"}
+}

@@ -1,4 +1,10 @@
-// Built-in mods (docs/builtin-mods.md): mods shipped inside xcx.exe and put in the mods folder at every start, before
+// Our own mods. The list of them is our_mods below; XCX Setup installs the folders of those marked moved
+// (docs/mod-folders.md), and nothing here writes or deletes in one.
+//
+// No mod is shipped inside xcx.exe any more, so what follows has an empty list to install; it still turns off and deletes a
+// part an earlier build installed that is no mod of ours now.
+//
+// Built-in mods (docs/builtin-mods.md) shipped inside xcx.exe are put in the mods folder at every start, before
 // any game-file mod is read (Lua mods are read earlier, and a built-in is never one). Each is a game-file mod like any
 // other (mod.json, library.ini, romfs/), managed in the F1 Mods tab and XCX Setup, with three differences:
 // - it is built in because this build ships it (builtin_mods_ships), not because of a line in a file: Remove is grayed
@@ -25,6 +31,7 @@
 #include "builtin_mods.h"
 #include "cfg.h"
 #include "host.h"
+#include "mod_id_rule.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
 #include <ctype.h>
@@ -48,6 +55,27 @@ typedef struct {
 // builtin_files[BUILTIN_COUNT], then a {0} entry, so the array is valid when the build ships none.
 #include BUILTIN_MODS_FILES
 #pragma clang diagnostic pop
+
+// Every mod of ours with a folder, and whether that folder is the mod yet (builtin_mods.h). moved goes to 1 in the change that
+// makes the feature's code read its switch and choices from the folder (mod_switch.h). core: in the catalog's collection of what we
+// call the core experience (mod_catalog_collections.c); ours to say, so not a line of the folder.
+typedef struct {
+    const char *id;
+    int moved, core;
+} OurMod;
+#ifndef OUR_MODS   // tests/builtin_mods_check.c gives a list of its own
+#define OUR_MODS \
+    {"battle-spoils", 1, 1}, \
+    {"target-lines", 1, 1}, \
+    {"stack-size", 1, 1}, \
+    {"classic.enemy-index", 1, 1}, \
+    {"feats", 1, 1}, \
+    {"positioning", 1, 1}, \
+    {"kill-chain", 1, 1}, \
+    {"creator.hairstyles", 1, 1}, \
+    {"creator.facial-hair", 1, 1},
+#endif
+static const OurMod our_mods[] = {OUR_MODS {0, 0, 0}};
 
 #define RECORD "builtin-mods.txt"
 #define PATH_CAP 4200   // as romfs_mods.c
@@ -80,14 +108,67 @@ static const BuiltinFile *shipped(const char *mod, const char *path) {
     return NULL;
 }
 
-int builtin_mods_ships(const char *id) { return id && shipped(id, NULL) != NULL; }
+static const OurMod *our_mod(const char *id) {
+    for (const OurMod *m = our_mods; id && m->id; m++)
+        if (!strcmp(m->id, id)) return m;
+    return NULL;
+}
 
-// mod_library.c valid_id's rule: a-z first, then a-z 0-9 . _ -, at most 64, no dot at the end (Windows drops it, so
-// "a." would be the folder of mod "a").
-static int valid_id(const char *id, size_t n) {
-    if (!n || n > 64 || !islower((unsigned char)id[0]) || id[n - 1] == '.') return 0;
-    for (size_t i = 0; i < n; i++)
-        if (!islower((unsigned char)id[i]) && !isdigit((unsigned char)id[i]) && !strchr("._-", id[i])) return 0;
+int builtin_mods_moved(const char *id) {
+    const OurMod *m = our_mod(id);
+    return m && m->moved;
+}
+
+const char *builtin_mods_moved_at(int i) {
+    for (const OurMod *m = our_mods; m->id; m++)
+        if (builtin_mods_moved(m->id) && !i--) return m->id;
+    return NULL;
+}
+
+int builtin_mods_core(const char *id) {
+    const OurMod *m = our_mod(id);
+    return m && m->core;
+}
+
+int builtin_mods_waiting(const char *id) { return our_mod(id) && !builtin_mods_moved(id) && !shipped(id, NULL); }
+
+int builtin_mods_ships(const char *id) { return id && (shipped(id, NULL) || builtin_mods_moved(id)); }
+
+int builtin_mods_missing(void) {
+    const char *dir = romfs_mods_dir();
+    int n = 0;
+    for (const OurMod *m = our_mods; m->id; m++) {
+        char path[PATH_CAP];
+        n += builtin_mods_moved(m->id) && dir && pathf(path, "%s/%s/mod.json", dir, m->id) && plat_fs_kind(path) != PLAT_FS_FILE;
+    }
+    return n;
+}
+
+static int any_entry(const char *name, int kind, uint64_t size, void *ctx) {
+    (void)kind, (void)size;
+    if (!strcmp(name, ".") || !strcmp(name, "..")) return 1;
+    *(int *)ctx = 1;
+    return 0;
+}
+
+int builtin_mods_game_files(const char *id) {
+    if (builtin_mods_moved(id)) {   // an empty romfs/, as this exe once made for every part, is none
+        const char *dir = romfs_mods_dir();
+        char path[PATH_CAP];
+        int any = 0;
+        if (dir && pathf(path, "%s/%s/romfs", dir, id)) plat_fs_list(path, any_entry, &any);
+        return any;
+    }
+    for (size_t i = 0; id && i < BUILTIN_COUNT; i++)
+        if (!strcmp(builtin_files[i].mod, id) && !strncmp(builtin_files[i].path, "romfs/", 6)) return 1;
+    return 0;
+}
+
+int builtin_mods_file(const char *id, const char *path, const unsigned char **data, size_t *size) {
+    const BuiltinFile *f = id && path ? shipped(id, path) : NULL;
+    if (!f) return 0;
+    *data = f->data;
+    *size = f->size;
     return 1;
 }
 
@@ -112,6 +193,18 @@ static int ini_is(const char *text, size_t n, const char *key, const char *value
     return 0;
 }
 
+int builtin_mods_ours(const char *id) {
+    if (!id || shipped(id, NULL)) return id != NULL;
+    const char *dir = builtin_mods_moved(id) ? romfs_mods_dir() : NULL;
+    char path[PATH_CAP];
+    if (!dir || !pathf(path, "%s/%s/library.ini", dir, id)) return 0;
+    uint64_t n = 0;
+    char *ini = (char *)plat_file_read(path, &n);
+    const int ours = ini && ini_is(ini, (size_t)n, "builtin", "1");
+    free(ini);
+    return ours;
+}
+
 // ---- the record: the ids it lists, read once (one per line; blank lines, # comments and invalid ids left out)
 
 typedef struct {
@@ -133,7 +226,7 @@ static void record_read(const char *path, Record *r) {
         while (p < e && (*p == ' ' || *p == '\t')) p++;
         while (e > p && (e[-1] == '\r' || e[-1] == ' ' || e[-1] == '\t')) e--;
         size_t len = (size_t)(e - p);
-        if (len && *p != '#' && valid_id(p, len)) {
+        if (len && *p != '#' && mod_id_valid(p, len)) {
             memcpy(r->ids[r->n], p, len);
             r->ids[r->n++][len] = 0;
         }

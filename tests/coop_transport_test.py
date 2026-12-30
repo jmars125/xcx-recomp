@@ -4,7 +4,7 @@ class (split and joined), and leave; a message to all; the packet budget per pas
 receiving game; a member that leaves, one that falls silent and a hub that never answers; a game that does not poll
 while it loads; a queue that overflows; a second room on the same port. On dtls also another secret, a member that
 lies about who it is, someone on the way who reads, repeats and makes up datagrams, networks that lose and reorder,
-and a cut between two members. No game files.
+a cut between two members, and a creator that falls silent. No game files.
 
     python tests/coop_transport_test.py   (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>; it skips without
                                             one, unless XCX_REQUIRE_CLANG=1, as on CI, makes that a failure)
@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -64,11 +65,7 @@ class CoopTransport(unittest.TestCase):
                 self.fail('no clang (XCX_CLANG)')
             self.skipTest('no clang')
         work = ROOT / 'build' / 'test' / 'coop_transport'
-        (work / 'sdl' / 'SDL3').mkdir(parents=True, exist_ok=True)
-        # linux.c's one SDL call gets a declaration of its own, as in tests/crash_watch_test.py: no SDL package needed
-        (work / 'sdl' / 'SDL3' / 'SDL_clipboard.h').write_text(
-            '#include <stdbool.h>\nbool SDL_SetClipboardText(const char *text);\n')
-        exe = work / ('coop_transport_check.exe' if os.name == 'nt' else 'coop_transport_check')
+        work.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ)
         if os.name == 'nt':
             env['PATH'] = str(Path(cc).parent) + os.pathsep + env.get('PATH', '')
@@ -84,14 +81,21 @@ class CoopTransport(unittest.TestCase):
         sources.append(rt / 'coop_link.c')
         library = mbedtls_units.build(cc, work, env)
         include = [f'-I{d}' for d in mbedtls_units.INCLUDES]
-        for opt in ('-O0', '-O2'):
+        exes = {opt: work / f'coop_transport_check{opt}{".exe" if os.name == "nt" else ""}' for opt in ('-O0', '-O2')}
+        for opt, exe in exes.items():
             # -g: a crash report names functions and lines (symbolized)
             subprocess.run([cc, opt, '-g', '-std=gnu11', '-Wall', '-Wno-unused-function', '-I', str(rt),
-                            '-I', str(work / 'sdl'), *include, *map(str, sources), *library, '-o', str(exe), *libs],
+                            *include, *map(str, sources), *library, '-o', str(exe), *libs],
                            check=True, env=env, cwd=ROOT)
-            for backend in ('loopback', 'dtls'):
-                r = subprocess.run([str(exe), backend], capture_output=True, text=True, env=env, timeout=600)
-                self.assertEqual(r.returncode, 0, symbolized(cc, exe, r.stdout) + r.stderr)
+        # The four runs go side by side once both are built: each mostly waits for its own timers, on ports of its own.
+        runs = [(opt, backend) for opt in exes for backend in ('loopback', 'dtls')]
+        with ThreadPoolExecutor(len(runs)) as pool:
+            done = [pool.submit(subprocess.run, [str(exes[opt]), backend], capture_output=True, text=True, env=env,
+                                timeout=600) for opt, backend in runs]
+        for (opt, backend), run in zip(runs, done):
+            with self.subTest(opt=opt, backend=backend):
+                r = run.result()    # raises here when this run timed out; the others still report
+                self.assertEqual(r.returncode, 0, symbolized(cc, exes[opt], r.stdout) + r.stderr)
                 print(opt, r.stdout.splitlines()[-1])
 
 

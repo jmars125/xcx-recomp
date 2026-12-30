@@ -1,0 +1,6 @@
+{
+  "about": "An author of 64 bytes",
+  "game": {"rules": "used"},
+  "notes": [],
+  "setup": {"kind": "romfs"}
+}

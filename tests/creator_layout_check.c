@@ -1,7 +1,8 @@
 // creator_layout_edit (runtime/creator_layout.c) on made-up layouts: files with the LAGP 10003 header and random
 // contents, sizes and section offsets, the offsets often pointing back into the file so the readers walk it. Every one
 // must be refused (none is the creator's layout), without reading or writing outside the buffer: on Linux the test
-// builds this with AddressSanitizer. No game files. Built and run by tests/creator_layout_test.py.
+// builds this with AddressSanitizer. Then the claim: only while a
+// caller wants the copy. No game files. Built and run by tests/creator_layout_test.py.
 #include <stdarg.h>
 #include "../runtime/creator_layout.c"
 
@@ -25,6 +26,25 @@ void plat_mutex_unlock(PlatMutex *m) { (void)m; }
 
 static uint64_t seed = 0x9e3779b97f4a7c15ull;
 static uint32_t rnd(void) { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return (uint32_t)seed; }
+
+static int asked, answer;
+static int when(void) { asked++; return answer; }
+
+// claims(), with the copy already made: 1 when it is served only while it is wanted
+static int claimed_while_wanted(void) {
+    state = 1;
+    int ok = !claims(KEY);                                  // nobody wants it
+    creator_layout_want_when(when);
+    ok = ok && !claims(KEY) && asked == 1;                  // the caller says no
+    answer = 1;
+    ok = ok && claims(KEY) && asked == 2;                   // and yes
+    ok = ok && !claims("ui/image/other.wilay") && asked == 2;   // another file: not asked
+    answer = 0;
+    creator_layout_want(1);
+    ok = ok && claims(KEY);                                 // the switch alone
+    creator_layout_want(0);
+    return ok && !claims(KEY);
+}
 
 int main(void) {
     int made = 0, runs = 20000;
@@ -56,6 +76,8 @@ int main(void) {
     int refused = !creator_layout_edit(small, 8, &on, &why) && !creator_layout_edit(small, 64, &on, &why);
     memcpy(small, "XXXX", 4);
     refused = refused && !creator_layout_edit(small, 64, &on, &why);
-    printf("%d made-up layouts, %d edited; edge cases %s\n", runs, made, refused ? "refused" : "NOT refused");
-    return made || !refused;
+    int gate = claimed_while_wanted();
+    printf("%d made-up layouts, %d edited; edge cases %s; claimed %s\n", runs, made, refused ? "refused" : "NOT refused",
+           gate ? "only while wanted" : "WRONGLY");
+    return made || !refused || !gate;
 }

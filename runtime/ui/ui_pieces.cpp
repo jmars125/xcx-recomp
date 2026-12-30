@@ -1,7 +1,7 @@
 // UI pieces for our overlays, drawn the way the game draws its UI pieces (ui_pieces.h).
 //
-// Pictures are our own PNGs: built into the exe (ui_pieces_builtin.inc) or read from a pieces folder. They are decoded
-// here and uploaded as RGBA8 textures; only the full-size level exists, as the game's UI sampler never reads smaller
+// Pictures are our own PNGs: built into the exe (ui_pieces_builtin.inc), read from a pieces folder, or a mod's own from its
+// folder. They are decoded here and uploaded as RGBA8 textures; only the full-size level exists, as the game's UI sampler never reads smaller
 // ones (a frame dump of the main menu: linear filter, no mip levels, clamped edges).
 //
 // Additive pieces need their own pipeline (ImGui's blends by alpha only): the same shaders and layout as ImGui's, with
@@ -17,6 +17,7 @@
 extern "C" {
 #include "mod_zip.h"
 #include "platform/platform.h"
+const char *romfs_mods_dir(void);   // romfs_mods.h
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void vk_queue_lock(void);
 void vk_queue_unlock(void);
@@ -34,7 +35,9 @@ struct Tex {
     uint32_t w, h;
 };
 struct Pic {
-    char name[64];
+    char name[136];   // a mod's piece: "<mod>/<name>"
+    uint8_t *(*make)(uint32_t *w, uint32_t *h);   // ui_pic_made
+    bool wanted;      // of a made one: it is made at the next ui_pieces_up
     int n;            // textures loaded (0 until ui_pieces_up)
     bool tried;
     Tex t[3];
@@ -58,6 +61,21 @@ int ui_pic_png(const char *name) {
     snprintf(P.name, sizeof P.name, "%s", name);
     return npics++;
 }
+static bool plain_name(const char *s, const char *chars, size_t most) { return s && *s && *s != '.' && strlen(s) <= most && !s[strspn(s, chars)]; }
+int ui_pic_mod(const char *mod, const char *name) {
+    if (!plain_name(mod, "abcdefghijklmnopqrstuvwxyz0123456789._-", 64) ||   // an id has at most 64 (mod_library.c, valid_id)
+        !plain_name(name, "abcdefghijklmnopqrstuvwxyz0123456789_-", 63))
+        return -1;
+    char full[sizeof pics[0].name];
+    snprintf(full, sizeof full, "%s/%s", mod, name);
+    return ui_pic_png(full);
+}
+int ui_pic_made(const char *name, uint8_t *(*make)(uint32_t *w, uint32_t *h)) {
+    const int i = ui_pic_png(name);
+    if (i >= 0) pics[i].make = make;
+    return i;
+}
+void ui_pic_want(int pic) { if (pic >= 0) pics[pic].wanted = true; }
 int ui_pieces_pool_need(void) { return npics * 3; }
 
 // From the environment only: a tool for painting pieces, which players have no use for.
@@ -169,35 +187,43 @@ static uint8_t *png_rgba_mem(const uint8_t *f, size_t n, uint32_t *pw, uint32_t 
 }
 
 // A piece's PNG from the pieces folder, else built in (by file name).
-static uint8_t *png_rgba(const char *dir, const char *file, uint32_t *pw, uint32_t *ph) {
-    char path[PLAT_PATH_MAX + 80];
+static uint8_t *png_rgba(const char *dir, const char *file, bool mod, uint32_t *pw, uint32_t *ph) {
+    char path[2 * PLAT_PATH_MAX];
     size_t n = 0;
     uint8_t *f = NULL;
     if (dir && snprintf(path, sizeof path, "%s/%s", dir, file) < (int)sizeof path) f = read_file(path, &n);
     if (f) {
         uint8_t *out = png_rgba_mem(f, n, pw, ph);
         free(f);
-        if (out) return out;
+        if (out || mod) return out;
         rt_log("ui pieces: %s is not a PNG this reads; the built-in one instead", path);
     }
-    const uint8_t *b = builtin_png(file, &n);
+    const uint8_t *b = mod ? NULL : builtin_png(file, &n);
     return b ? png_rgba_mem(b, n, pw, ph) : NULL;
 }
 
 static int load_png(int pi, Pending *out) {
     static const char *const kSuffix[3] = {"_l", "_r", "_m"};   // left end, right end, middle (the game's order)
-    char file[96];
-    const char *dir = ui_pieces_dir();
-    snprintf(file, sizeof file, "%s.png", pics[pi].name);
-    int got = 0;
-    if ((out[0].data = png_rgba(dir, file, &out[0].w, &out[0].h))) got = 1;
-    else
+    char file[160], art[PLAT_PATH_MAX + 80];
+    const char *dir = ui_pieces_dir(), *name = pics[pi].name, *cut = strchr(name, '/');
+    if (cut) {   // mods/<mod>/art/<name>
+        const char *root = romfs_mods_dir();
+        if (!root) return 0;
+        snprintf(art, sizeof art, "%s/%.*s/art", root, (int)(cut - name), name);
+        dir = art, name = cut + 1;
+    }
+    snprintf(file, sizeof file, "%s.png", name);
+    int got = 0, want = 1;
+    if ((out[0].data = png_rgba(dir, file, cut != NULL, &out[0].w, &out[0].h))) got = 1;
+    else {
+        want = 3;   // an end alone is not a picture
         for (int i = 0; i < 3; i++) {
-            snprintf(file, sizeof file, "%s%s.png", pics[pi].name, kSuffix[i]);
-            if (!(out[i].data = png_rgba(dir, file, &out[i].w, &out[i].h))) break;
+            snprintf(file, sizeof file, "%s%s.png", name, kSuffix[i]);
+            if (!(out[i].data = png_rgba(dir, file, cut != NULL, &out[i].w, &out[i].h))) break;
             got++;
         }
-    if (got != 1 && got != 3) {
+    }
+    if (got != want) {
         rt_log("ui pieces: %s(.png | _l/_r/_m.png) not readable", pics[pi].name);
         for (int i = 0; i < got; i++) free(out[i].data);
         return 0;
@@ -207,6 +233,12 @@ static int load_png(int pi, Pending *out) {
         out[i].size = (size_t)out[i].w * out[i].h * 4;
     }
     return got;
+}
+
+static int load_made(int pi, Pending *out) {
+    if (!(out->data = pics[pi].make(&out->w, &out->h))) return 0;
+    out->pic = pi, out->piece = 0, out->size = (size_t)out->w * out->h * 4;
+    return 1;
 }
 
 // ---- Vulkan ------------------------------------------------------------------------------------------------------
@@ -372,9 +404,9 @@ int ui_pieces_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t queue_
     static Pending pd[MAXPICS * 3];
     int np = 0, files = 0;
     for (int i = 0; i < npics; i++) {
-        if (pics[i].tried) continue;
+        if (pics[i].tried || (pics[i].make && !pics[i].wanted)) continue;
         pics[i].tried = true;
-        int got = load_png(i, pd + np);
+        int got = pics[i].make ? load_made(i, pd + np) : load_png(i, pd + np);
         np += got, files += got > 0;
     }
     const double t_read = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -406,6 +438,7 @@ void ui_pieces_down(VkDevice dev) {
     g_smp = VK_NULL_HANDLE;
 }
 
+const char *ui_pic_name(int pic) { return pic >= 0 && pic < npics ? pics[pic].name : ""; }
 int ui_pic_pieces(int pic) { return pic >= 0 && pic < npics ? pics[pic].n : 0; }
 int ui_pic_size(int pic, int piece, int *w, int *h) {
     if (piece < 0 || piece >= ui_pic_pieces(pic)) return 0;

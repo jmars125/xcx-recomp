@@ -33,18 +33,11 @@ class ModWhole(unittest.TestCase):
         b, rt = Path(cls.build.name), ROOT / 'runtime'
         plat = 'win32' if os.name == 'nt' else 'linux'
         libs = ['-lwinmm', '-lbcrypt'] if os.name == 'nt' else ['-lpthread', '-lm', '-ldl']
-        stub = []
-        if os.name != 'nt':   # linux.c's one SDL call, without an SDL3 package
-            (b / 'sdl/SDL3').mkdir(parents=True)
-            (b / 'sdl/SDL3/SDL_clipboard.h').write_text('#include <stdbool.h>\nbool SDL_SetClipboardText(const char *t);\n')
-            (b / 'sdl/stub.c').write_text('#include <SDL3/SDL_clipboard.h>\n'
-                                          'bool SDL_SetClipboardText(const char *t) { (void)t; return false; }\n')
-            stub = ['-I%s' % (b / 'sdl'), str(b / 'sdl/stub.c')]
         cls.exe = b / ('mod_whole_check' + ('.exe' if os.name == 'nt' else ''))
         subprocess.run([clang(), '-std=gnu11', '-O1', '-Wall',
                         '-DFILE_PATCH_NO_SERVE', '-DXCX_MOD_PAGES_TESTING', '-I%s' % rt, '-I%s' % (rt / 'platform'),
-                        *stub, str(ROOT / 'tests/mod_whole_check.c'),
-                        *(str(rt / f) for f in ('mod_whole.c', 'mod_state.c', 'mod_ids.c', 'bdat_merge.c', 'gimk_merge.c',
+                        str(ROOT / 'tests/mod_whole_check.c'),
+                        *(str(rt / f) for f in ('mod_whole.c', 'mod_state.c', 'mod_ids.c', 'bdat_merge.c', 'gimk_merge.c', 'mod_in_play.c',
                                                 'file_patch.c', 'mod_data_pages.c', 'mod_page.c', 'mod_settings.c',
                                                 'platform/common.c', 'platform/%s.c' % plat)),
                         *libs, '-o', str(cls.exe)], check=True)
@@ -76,8 +69,8 @@ class ModWhole(unittest.TestCase):
             p.write_bytes(data if isinstance(data, bytes) else (data if isinstance(data, str) else json.dumps(data)).encode())
         return d.name
 
-    def run_check(self, *args, mounted=True):
-        env = dict(os.environ, XCX_MOD_DIR=str(self.mods))
+    def run_check(self, *args, mounted=True, **more):
+        env = dict(os.environ, XCX_MOD_DIR=str(self.mods), **more)
         env.pop('XCX_TEST_GAME', None)
         if mounted:
             env['XCX_TEST_GAME'] = str(self.game)
@@ -95,6 +88,21 @@ class ModWhole(unittest.TestCase):
 
     def tables(self):
         return [x for x in self.out if x.startswith('table ')]
+
+    # ---- capabilities (what a "requires" of them does: tests/mod_state_test.py)
+
+    def test_check_mods_registers_the_creator_capabilities_as_the_build_has_them(self):
+        """on in a build with the character creator's hooks, off in one without (docs/character-creator.md,
+        docs/character-creator-beards.md)"""
+        for name in ('creator-hairstyles', 'creator-facial-hair'):
+            self.assertIn('log mods: capability %s on' % name, self.run_check('check-all'))
+            self.assertIn('log mods: capability %s off' % name,
+                          self.run_check('check-all', XCX_TEST_NO_CREATOR_HOOKS='1'))
+
+    def test_check_mods_registers_the_pages_of_mods_as_the_build_has_them(self):
+        """on in a build with the menu's hooks, off in one without (docs/mod-screens.md)"""
+        self.assertIn('log mods: capability mod-screens on', self.run_check('check-all'))
+        self.assertIn('log mods: capability mod-screens off', self.run_check('check-all', XCX_TEST_NO_MENU_HOOKS='1'))
 
     # ---- game_versions
 
@@ -472,6 +480,30 @@ class ModWhole(unittest.TestCase):
         self.run_check('check-all')
         self.assertIn("can't tell: m0: romfs/bdat/common/: a name of the mod's has no number yet", self.out)
         self.assertEqual(self.out[-1], 'exit 2')
+
+    def test_a_mod_without_its_library(self):
+        folder = self.mods / 'made'
+        folder.mkdir(parents=True)
+        (folder / 'mod.json').write_text('{"id": "made", "script": "main.wasm"}')
+        (self.mods / 'romfs-enabled.txt').write_text('made\n')
+        self.run_check('notice')
+        self.assertIn('waits', self.out)
+        self.assertIn('notice 1 made', self.out, 'told once it failed, however late')
+        self.run_check('check-all')
+        self.assertIn('not applied: made: its code is broken', self.out)
+        self.assertEqual(self.out[-1], 'exit 1')
+        self.run_check('check-all', 'unmade')
+        self.assertIn("can't tell: made: its code is broken", self.out, 'never ok while nobody made it')
+        self.assertEqual(self.out[-1], 'exit 2')
+
+    def test_a_mod_without_its_library_that_does_not_fit(self):
+        self.mod({'chr/thing.bin.xpatch': file_patch.make(OTHER_COPY, b'x')}, {'id': 'a', 'script': 'main.wasm', 'all_or_nothing': True})
+        (self.mods / 'm0').rename(self.mods / 'made')   # the one whose library the check program answers for
+        (self.mods / 'romfs-enabled.txt').write_text('made\n')
+        self.run_check('check-all', 'unmade')
+        self.assertTrue(any(x.startswith('not applied: made: all or nothing, and not all of it fits this game') for x in self.out), self.out)
+        self.assertFalse(any(x.startswith("can't tell: made") for x in self.out), 'one verdict')
+        self.assertEqual(self.out[-1], 'exit 1')
 
     def test_check_mods_all_fit(self):
         self.mod({'chr/thing.bin.xpatch': file_patch.make(GAME_FILE, b'y')}, {'id': 'a', 'all_or_nothing': True})

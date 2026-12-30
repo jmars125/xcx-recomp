@@ -1,0 +1,9 @@
+{
+  "about": "A game region's number with a point: the reader takes digits only",
+  "game": {
+    "names": "lost"
+  },
+  "notes": [
+    "error wrong-type names mod.json:8 regions[0].game"
+  ]
+}

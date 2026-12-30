@@ -49,7 +49,7 @@ class ShippedToolsTest(unittest.TestCase):
                     '        print(m, e.name)\n')
             out = subprocess.run([sys.executable, '-I', '-c', code], cwd=tmp, capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
-        # Only our own modules count: a third-party package (cryptography, lz4) is in the release's python
+        # Only our own modules count: a third-party package (numpy, lz4) is in the release's python
         # (tools/requirements-installer.txt) but may be missing from the python running this test.
         left_out = [line for line in out.stdout.splitlines()
                     if self.is_ours(line.split()[1].split('.')[0])]
@@ -65,6 +65,11 @@ class ShippedToolsTest(unittest.TestCase):
         self.assertIn('cfg_rows.py', mr.TOOLS_FILES)
         self.assertIn('.inc', mr.RUNTIME_SUFFIXES)   # runtime/cfg_rows/*.inc ship with the runtime headers
 
+    def test_the_font_ships_with_its_license(self):
+        self.assertTrue((ROOT / 'runtime' / mr.FONT_LICENSE).is_file())
+        for tool in ('make_release.py', 'make_release_linux.py'):
+            self.assertRegex((ROOT / 'tools' / tool).read_text(encoding='utf-8'), r'copy2\(.*FONT_LICENSE, rt /')
+
     def test_row_list_without_row_files(self):
         # An install compiles only the install-side files, never cfg.c, so a runtime/ without cfg_rows/ must still get
         # a list (one with no includes) rather than an error.
@@ -73,6 +78,22 @@ class ShippedToolsTest(unittest.TestCase):
             path = cfg_rows.write_list(Path(tmp) / 'out', Path(tmp) / 'runtime')
             text = path.read_text(encoding='utf-8')
         self.assertNotIn('#include', text)
+
+
+    def test_our_mods_folders_ship_as_installed(self):
+        # tools/data/builtin-mods/<id> with a README.md goes to mods/<id>, laid out as installed; none stays in tools/data
+        import check_mod_folders
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()):
+            out = Path(tmp)
+            mr.build_sources(out)
+            shipped = sorted(p.name for p in (out / 'mods').iterdir())
+            sources = ROOT / 'tools' / 'data' / 'builtin-mods'
+            self.assertEqual(shipped, sorted(d.name for d in sources.iterdir() if (d / 'README.md').is_file()))
+            self.assertIn('target-lines', shipped)
+            for mid in shipped:
+                self.assertEqual(check_mod_folders.Folder(out / 'mods' / mid, installed=True).wrong, [])
+                self.assertFalse((out / 'mods' / mid / 'files').exists())
+            self.assertFalse((out / 'tools' / 'data' / 'builtin-mods').exists())
 
 
 class FetchTest(unittest.TestCase):

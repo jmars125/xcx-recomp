@@ -16,6 +16,11 @@
 //   bdat_merge_check ends BASE TABLES MOD...          where tables end (bdat_merge_row_ends): TABLES as hex hashes
 //                                                     joined by ',', MOD as for merge; --declares=NAME:HEX leaves
 //                                                     that mod's copy of that table out; prints "end <hex> <row id>"
+//   bdat_merge_check lacks BASE - MOD                 what the mod's whole tables lack of the game's
+//                                                     (bdat_merge_lacks); --stop=N: canceled the Nth time it asks
+//   bdat_merge_check damage BASE ROUNDS MOD OTHER     MOD with some of its bytes changed, ROUNDS times, each merged
+//                                                     with OTHER in both orders and asked what it lacks (for the
+//                                                     address checker, tests/bdat_merge_damage_test.py)
 //   bdat_merge_check chart FILE                       a chart manifest (zone/chart.json, bdat_chart_manifest): prints
 //                                                     "chart X0 Z0 CELL W H" or "unmergeable <why>" (exit 2)
 // Exit status: 0 done, 2 the files can't be merged (the reason printed), 1 a usage or I/O error.
@@ -24,6 +29,8 @@
 #include <string.h>
 
 #include "bdat_merge.h"
+
+#define MODS (BDAT_MODS_MAX + 1)   // one more than a merge takes, for the check that it is refused
 
 static uint8_t *slurp(const char *path, size_t *n) {
     FILE *f = fopen(path, "rb");
@@ -50,11 +57,11 @@ static void print_note(void *ctx, const char *line) {
 // appears; its .json files are put on its .gimk copy if it has one, else on the game's. --zone: the file's zone, as the
 // serve takes it from the file's folder (a new 20-byte label's zone in a file with no labels).
 static int gimk_main(int argc, char **argv) {
-    BdatInput game = {0}, mods[64] = {{0}};
-    static const uint8_t *json[64][32];
-    static size_t json_n[64][32];
-    static const char *json_name[64][32];
-    int njson[64] = {0}, n = 0;
+    BdatInput game = {0}, mods[MODS] = {{0}};
+    static const uint8_t *json[MODS][32];
+    static size_t json_n[MODS][32];
+    static const char *json_name[MODS][32];
+    int njson[MODS] = {0}, n = 0;
     const uint8_t *ids = NULL;
     size_t ids_n = 0;
     uint32_t zone = 0;
@@ -81,7 +88,7 @@ static int gimk_main(int argc, char **argv) {
         int k = 0;
         while (k < n && (strlen(mods[k].name) != (size_t)(eq - p) || strncmp(mods[k].name, p, (size_t)(eq - p)))) k++;
         if (k == n) {
-            if (n == 64) return 1;
+            if (n == MODS) return 1;
             char *name = malloc((size_t)(eq - p) + 1);
             memcpy(name, p, (size_t)(eq - p));
             name[eq - p] = 0;
@@ -104,7 +111,7 @@ static int gimk_main(int argc, char **argv) {
     for (int k = 0; ids && k < n; k++) mods[k].ids = bdat_merge_ids_from_json(ids, ids_n, mods[k].name, &mods[k].nids);
     // what the serve does (bdat_merge_serve_whole): each mod's JSON files read into its edits (one that can't be used
     // left out with a line), then bdat_gimk_build
-    static BdatGimkEdits edits[64];
+    static BdatGimkEdits edits[MODS];
     for (int k = 0; k < n; k++) {
         edits[k].zone = zone;
         edits[k].no_groups = mods[k].data ? bdat_gimk_group_count(mods[k].data, mods[k].size) <= 0
@@ -155,7 +162,99 @@ static int region_name(void *ctx, int mod, const char *name, uint32_t *number) {
     return 0;
 }
 
+static uint32_t rng_state = 2463534242u;
+static uint32_t rng(uint32_t n) {
+    rng_state ^= rng_state << 13;
+    rng_state ^= rng_state >> 17;
+    rng_state ^= rng_state << 5;
+    return rng_state % n;
+}
+
+// sums OLD.bdat... NEW.bdat, each OLD given as <version>=<file> from the oldest on: the rows of runtime/bdat_old_tables.h. A
+// table is listed where a version's differs from the last file's, once per content, with the newest version that has it.
+typedef struct { uint32_t table[4096]; uint64_t sum[4096]; int n; } Sums;
+static void sums_one(void *ctx, uint32_t table, uint64_t sum) {
+    Sums *s = ctx;
+    if (s->n < 4096) s->table[s->n] = table, s->sum[s->n++] = sum;
+}
+static uint64_t sums_of(const Sums *s, uint32_t table) {
+    for (int i = 0; i < s->n; i++)
+        if (s->table[i] == table) return s->sum[i];
+    return 0;
+}
+static int sums_main(int argc, char **argv) {
+    static Sums v[16];
+    int n = argc - 2;
+    if (n > 16) return 1;
+    for (int k = 0; k < n; k++) {
+        const char *eq = strchr(argv[2 + k], '=');
+        size_t sz;
+        uint8_t *p = slurp(eq ? eq + 1 : argv[2 + k], &sz);
+        if (!p || !bdat_merge_sums(p, sz, sums_one, &v[k])) return 1;
+        free(p);
+    }
+    for (int i = 0; i < v[n - 1].n; i++)
+        for (int k = 0; k < n - 1; k++) {
+            uint32_t t = v[n - 1].table[i];
+            uint64_t s = sums_of(&v[k], t);
+            int later = 0;   // the game's now, or a newer version's too
+            for (int q = k + 1; q < n; q++) later |= sums_of(&v[q], t) == s;
+            if (s && !later) printf("{0x%08Xu, %d, 0x%016llXull},\n", t, atoi(argv[2 + k]), (unsigned long long)s);
+        }
+    return 0;
+}
+
+static int stop_at, asked;
+static int not_stopped(void *ctx) { (void)ctx; return ++asked != stop_at; }
+
+static int damage_main(char **argv) {
+    BdatInput base = {.name = "game"}, mod = {.name = "mod"}, other = {.name = "other"};
+    int rounds = atoi(argv[3]), merged = 0, read = 0, lacking = 0;
+    if (!(base.data = slurp(argv[2], &base.size)) || !(other.data = slurp(argv[5], &other.size))) return 1;
+    size_t n;
+    uint8_t *good = slurp(argv[4], &n);
+    if (!good || n < 64) return 1;
+    for (int i = 0; i < rounds; i++) {
+        uint8_t *p = malloc(n);   // the exact size, for the address checker
+        if (!p) return 1;
+        memcpy(p, good, n);
+        for (uint32_t k = 1 + rng(3); k; k--) {
+            uint32_t tables, at = 0;
+            memcpy(&tables, good + 8, 4);
+            memcpy(&at, good + 16 + 4 * rng(tables), 4);
+            uint32_t where = rng(4) ? at + 4 * rng(40) : rng((uint32_t)n - 4), v = rng(3) ? rng(12) : rng(0xffffffffu);
+            if (where + 4 > n) continue;
+            if (rng(2)) memcpy(p + where, &v, 4);
+            else p[where] = (uint8_t)v;
+        }
+        BdatLacks l;
+        mod.data = p;
+        mod.size = n;
+        if (bdat_merge_lacks(&base, &mod, &l, NULL, NULL)) {
+            read++;
+            lacking += l.rows || l.columns || l.whole_tables;
+        }
+        for (int o = 0; o < 3; o++) {
+            BdatInput in[2] = {o == 1 ? other : mod, o == 1 ? mod : other};
+            BdatSummary s;
+            char why[512];
+            size_t out_n = 0;
+            uint8_t *out = bdat_merge(&base, in, o == 2 ? 1 : 2, &out_n, &s, NULL, NULL, why, sizeof why);
+            merged += out != NULL;
+            free(out);
+        }
+        free(p);
+    }
+    free(good);
+    free((void *)base.data);
+    free((void *)other.data);
+    printf("damage read=%d lacking=%d merged=%d\n", read, lacking, merged);
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 6 && !strcmp(argv[1], "damage")) return damage_main(argv);
+    if (argc >= 4 && !strcmp(argv[1], "sums")) return sums_main(argc, argv);
     if (argc >= 5 && !strcmp(argv[1], "gimk")) return gimk_main(argc, argv);
     if (argc == 4 && !strcmp(argv[1], "gimk-empty") && strlen(argv[2]) == 4) {   // gimk-empty MAGIC OUT
         size_t n = 0;
@@ -184,11 +283,11 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
-    if (argc >= 5 && (!strcmp(argv[1], "merge") || !strcmp(argv[1], "ends"))) {
+    if (argc >= 5 && (!strcmp(argv[1], "merge") || !strcmp(argv[1], "ends") || !strcmp(argv[1], "lacks"))) {
         // name=file.bdat (the mod's full copy) or name=Table.json (one of its tables), any number per name; a mod's
         // priority is where its name first appears
-        BdatInput base = {0}, mods[64] = {{0}};
-        static BdatJson json[64][256];
+        BdatInput base = {0}, mods[MODS] = {{0}};
+        static BdatJson json[MODS][256];
         int n = 0;
         const uint8_t *ids = NULL;   // --ids=FILE: the numbers handed out, per mod ({mod: [entry, ...]})
         size_t ids_n = 0;
@@ -198,6 +297,21 @@ int main(int argc, char **argv) {
             const char *p = argv[a], *eq = strchr(p, '=');
             if (!strncmp(p, "--ids=", 6)) {
                 if (!(ids = slurp(p + 6, &ids_n))) return 1;
+                continue;
+            }
+            if (!strncmp(p, "--stop=", 7)) {
+                stop_at = atoi(p + 7);
+                continue;
+            }
+            if (!strncmp(p, "--old=", 6)) {   // --old=TABLE:VERSION:SUM: a table of an older version, for made-up ones
+                static BdatOldTable old[16];
+                static int nold;
+                char *q;
+                if (nold == 16) return 1;
+                old[nold].table = (uint32_t)strtoul(p + 6, &q, 16);
+                old[nold].version = (uint16_t)strtoul(q + 1, &q, 10);
+                old[nold++].sum = strtoull(q + 1, NULL, 16);
+                bdat_merge_set_old(old, nold);
                 continue;
             }
             // ends' --declares and a mod with no mod.json: read below, once the mods are known
@@ -212,7 +326,7 @@ int main(int argc, char **argv) {
             int k = 0;
             while (k < n && strcmp(mods[k].name, name)) k++;
             if (k == n) {
-                if (n == 64) return 1;
+                if (n == MODS) return 1;
                 mods[n].name = mods[n].id = name;
                 mods[n].json = json[n];
                 n++;
@@ -245,8 +359,8 @@ int main(int argc, char **argv) {
                         !memcmp(mods[k].name, argv[a] + 10, strlen(mods[k].name)) && !strcmp(json[k][x].stem, colon + 1))
                         json[k][x].english = 1;
         }
-        static BdatSetting sets[64][16];
-        static char set_names[64][16][132];
+        static BdatSetting sets[MODS][16];
+        static char set_names[MODS][16][132];
         for (int a = 4; a < argc; a++) {   // --setting=MOD:NAME:VALUE:LO:HI, a setting of its page
             char mod[65], name[132];
             int value, lo, hi;
@@ -270,7 +384,7 @@ int main(int argc, char **argv) {
         }
         if (!strcmp(argv[1], "ends")) {   // argv[3]: the tables
             uint32_t tables[64], ends[64];
-            static uint8_t counts[64 * 64];
+            static uint8_t counts[MODS * 64];
             int nt = 0;
             for (const char *q = argv[3]; *q && nt < 64;) {
                 char *end;
@@ -290,6 +404,16 @@ int main(int argc, char **argv) {
             }
             if (!bdat_merge_row_ends(&base, mods, n, tables, nt, counts, ends)) return 2;
             for (int t = 0; t < nt; t++) printf("end %08X %u\n", tables[t], ends[t]);
+            return 0;
+        }
+        if (!strcmp(argv[1], "lacks")) {
+            BdatLacks l;
+            if (n != 1) return 1;
+            int read = bdat_merge_lacks(&base, mods, &l, not_stopped, NULL);
+            if (stop_at) printf("asked %d\n", asked);
+            if (!read) return 2;
+            printf("lacks rows=%d tables=%d whole=%d columns=%d lost=%d of=%d old=%d\n", l.rows, l.tables, l.whole_tables,
+                   l.columns, l.lost, l.in_game, l.old);
             return 0;
         }
         size_t out_n = 0;
@@ -313,8 +437,8 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc >= 5 && !strcmp(argv[1], "paint")) {
-        BdatInput base = {0}, mods[64] = {{0}};
-        static BdatJson json[64][256];
+        BdatInput base = {0}, mods[MODS] = {{0}};
+        static BdatJson json[MODS][256];
         int n = 0;
         const uint8_t *ids = NULL;   // --ids=FILE: the numbers handed out, per mod ({mod: [entry, ...]})
         size_t ids_n = 0;
@@ -340,7 +464,7 @@ int main(int argc, char **argv) {
             int k = 0;
             while (k < n && strcmp(mods[k].name, name)) k++;
             if (k == n) {
-                if (n == 64) return 1;
+                if (n == MODS) return 1;
                 mods[n].name = name;
                 mods[n].json = json[n];
                 n++;

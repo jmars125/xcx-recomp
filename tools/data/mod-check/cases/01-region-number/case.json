@@ -1,0 +1,6 @@
+{
+  "about": "A region of the mod's own with a number",
+  "game": {"whole": "lost"},
+  "notes": ["error own-number mod mod.json:8 regions[0].id"],
+  "setup": {"kind": "romfs"}
+}

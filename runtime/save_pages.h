@@ -50,9 +50,9 @@ void save_pages_reload(uint64_t scene);
 // press that came with it, such as A, must not confirm the row under the cursor), L, R and Y cleared while a save is
 // being written, and Y cleared for a while after a name entry (it is reported again when the entry closes).
 uint32_t rt_save_pages_pad(uint64_t scene, uint32_t pad);
-// Y (also the left mouse button by default) on the screen asks for a new name for the current page: the host's text
-// entry (swkbd.h text_entry_run, the one the game's character naming uses) opens over the game, and the title shows the
-// name once it is confirmed. Controllers use that entry's own keyboard.
+// Y (V or M by default, the left mouse button in the classic key layout) on the screen asks for a new name for the
+// current page: the host's text entry (swkbd.h text_entry_run, the one the game's character naming uses) opens over the
+// game, and the title shows the name once it is confirmed. Controllers use that entry's own keyboard.
 
 // Called at the start of the function that fills the rows' widgets, before it runs (c->x[0] is the screen object): puts
 // the slot number on each manual row. Leaves every guest register as it found it.

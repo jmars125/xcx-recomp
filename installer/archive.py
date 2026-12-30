@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import zlib
 import zipfile
 from dataclasses import dataclass
@@ -148,6 +149,20 @@ def members(path, layout=None):
     raise ArchiveError('archive.unknown')
 
 
+def rename(src, dst):
+    """os.replace, tried for 100 ms, as runtime/mod_library.c (rename_folder) does for longer: a file, or one in a folder, may be read just now
+    (a picture in the game, a fresh file by a virus scanner), which is over in a moment."""
+    for again in range(20, -1, -1):
+        try:
+            return os.replace(src, dst)
+        except FileNotFoundError:
+            raise
+        except OSError:
+            if not again:
+                raise
+        time.sleep(.005)
+
+
 # ---- unpacking -----------------------------------------------------------------------------------------------------
 
 def extract(path, layout, picks, out, limit):
@@ -182,7 +197,7 @@ def extract(path, layout, picks, out, limit):
     # xcx-unpack writes the picked entries (named in a file; the rest are skipped and don't count toward limit) below a
     # folder of its own next to out (the same disk, so the files move instead of being copied), then they move on
     out.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=out.parent, prefix='.unpack-') as tmp:
+    with tempfile.TemporaryDirectory(dir=out.parent, prefix='.unpack-', ignore_cleanup_errors=True) as tmp:
         names, files = Path(tmp) / 'names.txt', Path(tmp) / 'files'
         names.write_text(''.join(n + '\n' for n in picks), encoding='utf-8', newline='\n')
         files.mkdir()
@@ -193,5 +208,5 @@ def extract(path, layout, picks, out, limit):
             target.parent.mkdir(parents=True, exist_ok=True)
             if target.exists():
                 raise ArchiveError('archive.duplicate', name=game)
-            os.replace(src, target)
+            rename(src, target)
     return len(picks)

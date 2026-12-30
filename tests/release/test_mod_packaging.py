@@ -20,10 +20,14 @@ class ModPackaging(unittest.TestCase):
             for name in ['licenses/lua-LICENSE.txt', 'docs/mods/README.md',
                          'docs/mods/02-first-mod.md', 'docs/lua-mods.md', 'docs/mod-logic.md',
                          'docs/native-providers.md', 'docs/provider-actions.md',
-                         'examples/mods/hello/main.lua', 'examples/mods/hello/mod.ini']:
+                         'examples/mods/hello/main.lua', 'examples/mods/hello/mod.ini',
+                         'examples/mods/kill-chain-rules/mod.json', 'examples/mods/gold-chests/mod.json']:
                 self.assertEqual((out / name).read_bytes(), (ROOT / ('deps/lua/LICENSE.txt' if name.startswith('licenses/') else name)).read_bytes())
-            for name in ['tests', 'docs/review', 'deps/lua/pristine', 'build', 'mods', 'mod-settings']:
+            for name in ['tests', 'docs/review', 'deps/lua/pristine', 'build', 'mod-settings']:
                 self.assertFalse((out / name).exists(), name)
+            # mods/ holds our own mods (docs/mod-folders.md) and nothing else: never one from the builder's game folder
+            ours = {p.parent.name for p in (ROOT / 'tools/data/builtin-mods').glob('*/README.md')}
+            self.assertEqual({p.name for p in (out / 'mods').iterdir()}, ours)
 
     def test_packaged_link_needs_no_lua_sources_or_preparation_tool(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -84,7 +88,7 @@ class ModPackaging(unittest.TestCase):
             self.assertEqual((dest / 'licenses/lua-LICENSE.txt').read_bytes(), (ROOT / 'deps/lua/LICENSE.txt').read_bytes())
             self.assertTrue((dest / 'examples/mods/hello/main.lua').is_file())
             for doc in [*(dest / 'docs/mods').glob('*.md'), *(dest / 'docs').glob('*.md')]:
-                for link in re.findall(r'\]\(([^)]+)\)', doc.read_text()):
+                for link in re.findall(r'\]\(([^)]+)\)', doc.read_text(encoding='utf-8')):
                     if '://' not in link:
                         self.assertTrue((doc.parent / link.split('#')[0]).exists(), (doc, link))
             for name, data in protected.items(): self.assertEqual((dest / name).read_bytes(), data)

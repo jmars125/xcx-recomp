@@ -1,0 +1,5 @@
+{
+  "about": "An action on a value the mod does not have",
+  "game": {"rules": "lost"},
+  "notes": ["error rules-refused rules mod.json:20 logic.rules[1].do[1]"]
+}

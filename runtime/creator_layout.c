@@ -2,9 +2,9 @@
 //
 // The list (the left column of every creator tab) is the layout ui/image/10020_avatarmake_parts04.wilay. It has seven
 // row panes, mc_List01 to mc_List07, and the frame labels lay01 to lay05 that size the window for 3 to 7 rows, so a tab
-// with 8 categories can't show them all. While a caller wants the 8-row list (creator_layout_want; XCX_TEST_CREATOR_LAYOUT
-// in a test run) and the game asks for that file, the runtime serves a copy that creator_layout_file makes from the
-// game's own copy (rom_archive_find) with:
+// with 8 categories can't show them all. While a caller wants the 8-row list (creator_layout_want_when, or
+// creator_layout_want: XCX_TEST_CREATOR_LAYOUT in a test run) and the game asks for that file, the runtime serves a copy
+// that creator_layout_file makes from the game's own copy (rom_archive_find) with:
 //
 // - a pane mc_List08 (one more instance of the row symbol, on its own track of mc_Top's timeline),
 // - lay06: rows 1 to 7 where lay05 has them and mc_List08 below them, the window and its blur one row taller,
@@ -348,6 +348,7 @@ static PlatMutex lock = PLAT_MUTEX_INIT;
 static volatile int state;     // 0 not made yet, 1 made (path, set before state), -1 can't be made this run
 static char path[ROMFS_MOD_PATH_CAP];
 static volatile int wanted;    // creator_layout_want
+static int (*wanted_when)(void);   // creator_layout_want_when; atomic
 
 // 1 made, 0 not yet (the RomFS isn't mounted: asked again at the next load), -1 not this run
 static int make(void) {
@@ -421,12 +422,19 @@ int creator_layout_file(const char *file, char *out, size_t cap) {
 // The claim (romfs_mods.c romfs_mod_declines): only while wanted, and only once the copy is made, so the game never
 // opens a rom:/ path with nothing behind it. The first claim makes the copy, on the thread that looks the file up.
 static int claims(const char *key) {
-    if (!__atomic_load_n(&wanted, __ATOMIC_RELAXED) || !is_ours(key)) return 0;
+    int (*when)(void) = __atomic_load_n(&wanted_when, __ATOMIC_ACQUIRE);
+    if ((!__atomic_load_n(&wanted, __ATOMIC_RELAXED) && !when) || !is_ours(key)) return 0;
+    if (!__atomic_load_n(&wanted, __ATOMIC_RELAXED) && !when()) return 0;   // asked for the list's layout alone
     plat_mutex_lock(&lock);
     if (!state) __atomic_store_n(&state, make(), __ATOMIC_RELEASE);
     int ok = state == 1;
     plat_mutex_unlock(&lock);
     return ok;
+}
+
+void creator_layout_want_when(int (*asked)(void)) {
+    __atomic_store_n(&wanted_when, asked, __ATOMIC_RELEASE);
+    romfs_mods_claim_also(claims);
 }
 
 void creator_layout_want(int on) {

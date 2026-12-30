@@ -28,7 +28,11 @@
 #include "../runtime/romfs_mods.h"
 
 const char rt_game_name[] = "2.0.0";   // the game version
+void mod_rules_capabilities(int on) { mod_capability_set("answer-chest-bonus", on), mod_capability_set("ask-chest-bonus", on); }   // runtime/mod_rules.c
 int dev_warp_available(void) { return 1; }   // the 2.0.0 game: game events are there (runtime/dev_warp.c)
+// whether the build has the character creator's hooks (gen.py writes the real one into main_table.c)
+int avatar_beard_hooks_built(void) { return !getenv("XCX_TEST_NO_CREATOR_HOOKS"); }
+int rt_mod_menu_capable(void) { return !getenv("XCX_TEST_NO_MENU_HOOKS"); }   // runtime/mod_menu_adapter.c
 const char rt_port_version[] = "0.0.0-test";
 
 static uint8_t *game_file(const char *key, size_t *n) {
@@ -121,6 +125,7 @@ int rt_world_loaded(void) { return 0; }
 uint32_t romfs_mods_world_loads(void) { return 0; }
 uint32_t romfs_mods_scene(void) { return 1; }
 void romfs_mods_load_started(void) {}
+void mod_safestart_save_loads(void) {}   // no crash to count here
 int romfs_mods_set_folders(uint32_t *out, int cap) { (void)out; (void)cap; return 0; }
 // the enabled list (romfs-enabled.txt as it is) and the rebuild's verdicts, for the notice
 int romfs_mods_priority(char (*ids)[65], int cap) {
@@ -133,7 +138,9 @@ int romfs_mods_priority(char (*ids)[65], int cap) {
     free(t);
     return k;
 }
+static int made = ROMFS_MOD_BUILDING;   // mod "made"'s .wasm (runtime/wasm_make.c): at first still being made ready
 int romfs_mods_unmet(const char *id, char *why, size_t cap) {
+    if (!strcmp(id, "made")) return snprintf(why, cap, "its code is broken"), made;
     return romfs_mods_unmet_of(mod_whole_refused(id, why, cap, NULL, 1));
 }
 
@@ -149,6 +156,12 @@ int main(int argc, char **argv) {
         int before = mod_whole_notice(first, sizeof first);
         at_title = 1;
         int n = mod_whole_notice(first, sizeof first);
+        if (n < 0) {   // not told while the answer may still change
+            printf("waits\n");
+            made = ROMFS_MOD_UNBUILT;
+            plat_sleep_ms(1050);
+            n = mod_whole_notice(first, sizeof first);
+        }
         printf("before %d\nnotice %d %s\n", before, n, n > 0 ? first : "-");
         return 0;
     }
@@ -163,6 +176,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (!strcmp(argv[1], "check-all")) {
+        made = argc > 2 ? ROMFS_MOD_BUILDING : ROMFS_MOD_UNBUILT;
         int r = mod_whole_check_all();
         printf("exit %d\n", r);
         return 0;

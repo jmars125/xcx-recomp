@@ -1,12 +1,13 @@
-// Target lines (XCX_TARGET_LINES, the Game tab's row): off | on_you | enemies | all. While the party fights, an arc
+// Target Lines, the mod target-lines (its folder: docs/mod-folders.md): on or off is the mod's switch, and its choice "arcs"
+// is on_you | enemies | all. XCX_TARGET_LINES (off or one of those) in the environment overrides both. While the party fights, an arc
 // from each fighter to its current target, colored by side, so a crowded fight reads at a glance; on_you shows only
 // the enemies whose target is the character the player controls (or the Skell they pilot), enemies every enemy's arc and none
 // of the party's (the party's short arcs beside their target can read as busy). This file picks the arcs from the
 // fighters battle_actors.c reads; target_arcs.c gives them their shape and vk_lines.c draws them under the game's
 // interface, with the scene camera from scene_camera.c. No game code is called; off reads nothing. XCX DE 2.0.0 only.
 #include "battle_actors.h"
-#include "cfg.h"
 #include "host.h"
+#include "mod_switch.h"
 #include "platform/platform.h"
 #include "target_lines.h"
 #include <string.h>
@@ -15,20 +16,20 @@
 
 int rt_target_lines_available(void) { return battle_actors_available(); }
 
-// 0 off, 1 on_you, 2 enemies, 3 all; the setting is read again only when the settings change
+// 0 off, 1 on_you, 2 enemies, 3 all; the choice is read again only when a mod's choice changed
 int rt_target_lines_mode(void) {
-    static unsigned ver = ~0u;
-    static int mode;
-    if (cfg_version() != ver) {
-        ver = cfg_version();
-        const char *v = cfg_value("XCX_TARGET_LINES");
-        mode = !rt_target_lines_available() ? 0
-               : !strcmp(v, "all")          ? 3
-               : !strcmp(v, "enemies")      ? 2
-               : !strcmp(v, "on_you")       ? 1
-                                            : 0;
+#define ARCS "on_you|enemies|all"
+    static ModSwitch mod = {.feature = "target-lines", .env = "XCX_TARGET_LINES", .on_words = ARCS};
+    static uint32_t ver;
+    static int arcs;   // 0: not read yet
+    if (!rt_target_lines_available() || !mod_switch_on(&mod)) return 0;
+    const uint32_t now = mod_switch_choices_version();   // before the choice: a change in between is read at the next call
+    if (!arcs || now != ver) {
+        char v[16];
+        mod_switch_choice(&mod, "arcs", mod.env, ARCS, "all", v, sizeof v);
+        ver = now, arcs = !strcmp(v, "on_you") ? 1 : !strcmp(v, "enemies") ? 2 : 3;
     }
-    return mode;
+    return arcs;
 }
 
 // The player presses attack: the game marks their character as fighting at once, while the enemy it goes for stays out
@@ -47,7 +48,7 @@ static int early_target(uint32_t h, BattleActor *out) {
     return out->fighting || !early.fought;
 }
 
-// Whether the arcs may show now: the setting is on and the player's own character fights (a few reads, so
+// Whether the arcs may show now: the mod is on and the player's own character fights (a few reads, so
 // vk_lines.c can ask every frame whether to draw at all). One thread only: the one that prepares the draws.
 int rt_target_lines_live(void) {
     if (!rt_target_lines_mode()) return 0;
@@ -58,7 +59,7 @@ int rt_target_lines_live(void) {
 
 // The arcs to draw now: party and enemies in this fight with a target that is in it too (mode 3), only the enemies
 // (mode 2), or only enemies whose target is the leader (mode 1). The leader's own target counts from the attack on.
-// Returns the count (at most max); 0 outside fights, with the setting off, or while a cutscene or movie plays. One
+// Returns the count (at most max); 0 outside fights, with the mod off, or while a cutscene or movie plays. One
 // thread only, as rt_target_lines_live (the fighters are kept).
 int rt_target_lines(int mode, RtTargetLine *out, int max) {
     // Finding the fighters reads every loaded actor (about 45 near a fight: about 47 us), so it runs every WALK_NS and
@@ -119,8 +120,9 @@ int rt_target_lines(int mode, RtTargetLine *out, int max) {
         l->from_feet = f[i].pos[1], l->to_feet = f[j].pos[1];
         l->kind = on_you ? RT_TL_ON_YOU : enemy ? RT_TL_ENEMY : RT_TL_PARTY;
         l->from_id = f[i].handle, l->to_id = f[j].handle;
-        // the player's own arc ends at the body part they go for, where the HUD's reticle is
-        l->to_part = f[i].act == leader ? battle_actor_part(&f[i], &f[j], l->to) : 0;
+        // an arc ends at the body part its fighter goes for (for the player, where the HUD's reticle is); at the chest
+        // when the target has no parts or the part cannot be read (battle_actor_part)
+        l->to_part = battle_actor_part(&f[i], &f[j], l->to);
     }
     return n;
 }
