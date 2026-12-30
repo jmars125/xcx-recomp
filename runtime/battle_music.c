@@ -137,7 +137,7 @@ int rt_battle_music_overdrive(Cpu *c) {
     return __atomic_load_n(&od_keep, __ATOMIC_ACQUIRE);
 }
 
-// If the player is currently in a skell: 1 means they are grounded, 0 means they are not. 
+// 1 when the controlled character is in a Skell, 0 on foot (or while party state isn't ready).
 static int player_in_skell(void) {
     uint64_t guard = *(volatile uint64_t *)(base + PARTY_GUARD);
     if (!guard || !(*(volatile uint8_t *)guard & 1)) return 0;
@@ -162,18 +162,17 @@ void rt_battle_music_tyrant(Cpu *c) {
 
     if (*(volatile uint32_t *)(d + DIR_RANK) != RANK_TYRANT) return;
 
-    static const char *const tyrant_tracks[] = {"x53_00"}; //uncontrollable
+    static const char *const tyrant_tracks[] = {"x53_00"}; // uncontrollable
     int usual_tyrant = 0;
     for (size_t i = 0; i < sizeof tyrant_tracks / sizeof *tyrant_tracks; i++)
         if (!memcmp((const void *)(d + DIR_TRACK), tyrant_tracks[i], 7)) usual_tyrant = 1;
     if (!usual_tyrant) return;
 
-    int grounded = player_in_skell();
-    const char *tar = grounded ? "x45_00" : "x07_01";
+    int in_skell = player_in_skell();
+    const char *tar = in_skell ? "x07_01" : "x45_00";
 
     memcpy((void *)(d + DIR_TRACK), tar, 7);
     *(volatile uint32_t *)(d + DIR_TRACK_LEN) = 6;
     *(volatile uint8_t *)(d + DIR_INTRO) = 0;
     *(volatile uint32_t *)(d + DIR_INTRO_LEN) = 0;
 }
-
