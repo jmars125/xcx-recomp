@@ -581,6 +581,7 @@ class Emitter:
             if self.battle_music and (hook := battle_music.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.skell_music and (hook := skell_music.entry(mod, entry)):
+                out.append('    ' + hook)
             if self.squad_position and (hook := squad_position.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.appendage and (hook := appendage.entry(mod, entry)):

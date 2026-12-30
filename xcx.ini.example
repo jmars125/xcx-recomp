@@ -265,9 +265,9 @@
 # Overdrive theme comes in over the fight's music. battle_track lets the fight's music play on through Overdrive. Takes
 # effect with the next Overdrive. Game version 2.0.0 only.
 # overdrive_music = original
-# Whether tyrants bring their own theme
+# Whether Tyrants play uncontrollable (original) or Black Tar (black_tar). Game version 2.0.0 only.
 # tyrant_music = original
-# Whether flying a skell replaces the area music
+# Whether flying in a skell changes to the flight theme (original) or keeps the current area theme (Keep area theme). Game version 2.0.0 only.
 # skell_flight_music = original
 # 1 pauses the game and its sound while the window is in the background, as a console does under its HOME menu.
 # 0 (default) keeps the game running in the background, so cutscenes and their sound always stay together; pause with

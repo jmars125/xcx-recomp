@@ -537,7 +537,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                      "through Overdrive. Takes effect with the next Overdrive.",
     [UI_MENU_OVERDRIVE_MUSIC_KEEP] = "Keep battle track",
     [UI_MENU_TYRANT_MUSIC] = "Tyrant music",
-    [UI_MENU_TYRANT_MUSIC_DESC] = "Replaces Tyrants' theme with the normal battle music. Keep Tyrant music plays the normal theme. "
+    [UI_MENU_TYRANT_MUSIC_DESC] = "Replaces Tyrants' theme with the normal battle music. Black Tar plays the normal battle theme. "
                                   "Takes effect with the next Tyrant fight. When used with big fights only, "
                                   "Black tar will play instead of Uncontrollable.",
     [UI_MENU_TYRANT_MUSIC_KEEP] = "Black Tar",

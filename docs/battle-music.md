@@ -11,6 +11,7 @@ They need game version 2.0.0: on another version the rows stay in the menu, gray
 |---|---|---|---|
 | Battle music | `battle_music` | `original`, `big_fights` (*Big fights only*) | `original` (*Original*) |
 | Overdrive music | `overdrive_music` | `original`, `battle_track` (*Keep battle track*) | `original` (*Original*) |
+| Tyrant Music | `tyrant_music` | `original`, `black_tar` (*Black Tar*) | `original` (*Original*) |
 
 ![The Battle music row in the F1 menu's Sound tab.](images/battle-music-row.webp)
 *Battle music row*

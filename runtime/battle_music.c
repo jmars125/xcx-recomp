@@ -85,9 +85,9 @@ void rt_battle_music_update(void) {
         __atomic_store_n(&od_keep, keep, __ATOMIC_RELEASE);
     }
 
-    int keepTyrant = !strcmp(cfg_value("XCX_TYRANT_MUSIC"), "tyrant_track");
+    int keepTyrant = !strcmp(cfg_value("XCX_TYRANT_MUSIC"), "black_tar");
     if (keepTyrant != ty_keep) {
-        rt_log("tyrant music: %s", keepTyrant ? "Black Tar" : "original");
+        rt_log("tyrant music: %s", keepTyrant ? "black_tar" : "original");
         __atomic_store_n(&ty_keep, keepTyrant, __ATOMIC_RELEASE);
     }
 }
@@ -137,7 +137,7 @@ int rt_battle_music_overdrive(Cpu *c) {
     return __atomic_load_n(&od_keep, __ATOMIC_ACQUIRE);
 }
 
-
+// If the player is currently in a skell: 1 means they are grounded, 0 means they are not. 
 static int player_in_skell(void) {
     uint64_t guard = *(volatile uint64_t *)(base + PARTY_GUARD);
     if (!guard || !(*(volatile uint8_t *)guard & 1)) return 0;
@@ -148,7 +148,7 @@ static int player_in_skell(void) {
     else if (*(volatile uint8_t *)(party + 0x29)) slot = 1;
     else if (*(volatile uint8_t *)(party + 0x3d)) slot = 2;
     else if (*(volatile uint8_t *)(party + 0x51)) slot = 3;
-    return *(volatile uint8_t *)(party + slot * 0x14 + 0x16) != 0;
+    return *(volatile uint8_t *)(party + slot * 0x14 + 0x16) == 0;
 }
 
 void rt_battle_music_tyrant(Cpu *c) {
@@ -159,10 +159,17 @@ void rt_battle_music_tyrant(Cpu *c) {
 
     uint32_t flags = *(volatile uint32_t *)(d + DIR_FLAGS);
     if (!(flags & DIR_PENDING) || (flags & DIR_SPECIAL)) return;
+
     if (*(volatile uint32_t *)(d + DIR_RANK) != RANK_TYRANT) return;
 
-    int in_skell = player_in_skell();
-    const char *tar = in_skell ? "x45_00" : "x07_01";
+    static const char *const tyrant_tracks[] = {"x53_00"}; //uncontrollable
+    int usual_tyrant = 0;
+    for (size_t i = 0; i < sizeof tyrant_tracks / sizeof *tyrant_tracks; i++)
+        if (!memcmp((const void *)(d + DIR_TRACK), tyrant_tracks[i], 7)) usual_tyrant = 1;
+    if (!usual_tyrant) return;
+
+    int grounded = player_in_skell();
+    const char *tar = grounded ? "x45_00" : "x07_01";
 
     memcpy((void *)(d + DIR_TRACK), tar, 7);
     *(volatile uint32_t *)(d + DIR_TRACK_LEN) = 6;
