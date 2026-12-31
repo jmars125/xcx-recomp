@@ -137,6 +137,7 @@ typedef struct UpdModText { char lang[16], name[97], tagline[161]; } UpdModText;
 typedef struct UpdMod {
     char id[65], name[97], tagline[161], author[65];
     char cover[129];         // its picture, a path in the mod's folder; "" none
+    char category[2][24];    // the catalog's categories it is in (cat_category_of), "" none
     int text_count;
     UpdModText *text;        // heap
 } UpdMod;
@@ -149,8 +150,10 @@ typedef struct UpdWhatsNew {
     UpdHighlight *also;
     int mod_count;           // the new mods, any number (heap)
     UpdMod *mod;
-    int people_count;        // the release's contributors, in the notes' order (by name)
+    int people_count;        // the release's contributors, in the notes' order (the most contributed first)
     char people[UPD_WN_PEOPLE][40];
+    char github[UPD_WN_PEOPLE][40];   // the GitHub name of one who goes by another; "" for the rest
+    char done[UPD_WN_PEOPLE][640];   // what each did for the release, Markdown as the lines; "" where the notes don't say
     char *notes;             // the sections as Markdown ("## New\n- ..."), heap; NULL when there are none
 } UpdWhatsNew;
 // Once at start (main thread, after upd_init): reads whats-new.json and update/whats-new-seen.txt (the version last

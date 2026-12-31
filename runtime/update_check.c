@@ -1129,6 +1129,9 @@ static void wn_lists(UpdWhatsNew *out, const JNode *also, const JNode *mods) {
         wn_text(d->author, sizeof d->author, j_str(m, "author"), "a mod's author");
         const char *cover = j_str(m, "cover");   // one too long is no path of a mod's: left out, not cut
         if (cover && strlen(cover) < sizeof d->cover) copy_str(d->cover, sizeof d->cover, cover);
+        const JNode *cats = j_get(m, "category");
+        for (int k = 0, n = 0; cats && cats->type == J_ARR && k < cats->n && n < 2; k++)
+            if (cats->kids[k].type == J_STR && strlen(cats->kids[k].s) < sizeof d->category[0]) copy_str(d->category[n++], sizeof d->category[0], cats->kids[k].s);
         if (text && text->type == J_OBJ && text->n) d->text = calloc((size_t)text->n, sizeof *d->text);
         for (int k = 0; d->text && k < text->n; k++) {
             const JNode *t = &text->kids[k];
@@ -1164,7 +1167,7 @@ static void wn_free(UpdWhatsNew *w) {
     memset(w, 0, sizeof *w);
 }
 
-// Fills out from one release's notes (installer/whats_new.py: version, notice, highlights, also, mods, sections, contributors).
+// Fills out from one release's notes (installer/whats_new.py: version, notice, highlights, also, mods, sections, contributors, credits).
 // False when they are not usable, and then out holds nothing to free. The sections become one Markdown text ("## New" then its lines as bullets) for
 // ui/notes_md.
 static bool wn_release(const JNode *root, UpdWhatsNew *out, bool *empty) {
@@ -1184,6 +1187,15 @@ static bool wn_release(const JNode *root, UpdWhatsNew *out, bool *empty) {
     }
     if (people && people->type == J_ARR && people->n > UPD_WN_PEOPLE)
         rt_log("update: what's new names %d contributors: the first %d are shown", people->n, UPD_WN_PEOPLE);
+    const JNode *credits = j_get(root, "credits");
+    for (int i = 0; credits && credits->type == J_ARR && i < credits->n; i++) {
+        const char *name = j_str(&credits->kids[i], "name");
+        for (int k = 0; name && k < out->people_count; k++)
+            if (!strcmp(out->people[k], name)) {
+                wn_text(out->done[k], sizeof out->done[k], j_str(&credits->kids[i], "text"), "a contributor's line");
+                wn_text(out->github[k], sizeof out->github[k], j_str(&credits->kids[i], "github"), "a contributor's name");
+            }
+    }
     Buf b = {0};
     const JNode *secs = j_get(root, "sections");
     for (int i = 0; secs && secs->type == J_ARR && i < secs->n; i++) {
@@ -1213,7 +1225,7 @@ static void wn_earlier(const JNode *list, const char *own) {
     if (!list || list->type != J_ARR || !list->n) return;
     g_wn_earlier = calloc(UPD_WN_EARLIER, sizeof *g_wn_earlier);
     for (int i = 0; g_wn_earlier && i < list->n; i++) {
-        UpdWhatsNew one;
+        static UpdWhatsNew one;   // too large for the stack; the notes are read once, on one thread
         bool empty;
         if (list->kids[i].type != J_OBJ || !wn_release(&list->kids[i], &one, &empty)) continue;
         int at = 0;

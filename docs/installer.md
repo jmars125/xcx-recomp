@@ -678,7 +678,7 @@ contributors' section is only for releases.
 For a release (which branch, and what goes into a patch: [releasing.md](releasing.md)):
 
 1. On the release branch (`release-X.Y`), bump `VERSION`, run `python tools/gather_changelog.py --release <VERSION>`
-   (what goes on the What's new window's New features tab is in `changelog/highlights.md`: write it first; a run without
+   (what the What's new window shows beside the changes is in `changelog/highlights.md`: write it first; a run without
    `--release` lists what pull requests propose and the new mods), commit and push.
    The script prints the release notes from the `changelog/<PR>.md` files (grouped by area, in the release notes'
    order), adds them to the top of `CHANGELOG.md`, writes `release-notes.json` (the "What's new" data, with
