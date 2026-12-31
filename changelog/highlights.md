@@ -1,7 +1,7 @@
 notice: Keep your install folder
 Updates use the game files in it. Setup now takes an extracted 2.0.0 game folder or a .nup file, and no longer NSP, NSZ or XCI files. The folder also works as the game for a second install or another PC.
 
-card: P2P Co-op (alpha)
+card: Online Co-op (alpha)
 setting: XCX_ONLINE_MODE
 Bring a friend to Mira: explore, fight and fly Skells together. It is an early version: stay near each other for story scenes, and tell us about rough edges or crashes.
 
@@ -146,3 +146,43 @@ hide: 750 753 756 767 769 775 777 780 783 784 785 786 788 792 795 798 799 801 80
 hide: 851 853 860 861 863 865 866 867b 868 869 870 871 875 877 885b 889b 890 894 896 900 902 903 905 906 907 910 916
 hide: 921b 924 926 933 934 935 936 939 946 947b 949 951 953b 958 961 963 964 965 969 970 971 973 974 978 979 980 982
 hide: 984 985 993 996 998 1003
+
+person: TechnoOerba
+The Mod Catalog, with Kill Chain, Feats, Battle Spoils, Party AI Positioning, Target Lines, Bigger Item Stacks and Classic: Enemy Index. Mod collections, profiles and crash recovery, WebAssembly mods, mod rules and new map areas. In-game updates, What's New, Setup without keys. Simulated Online, split screen and co-op fixes. The new F1 menu, default keys, screenshots, 5.1 sound, water reflections, grass bending, faster shader preparation, ultrawide fixes, guides and test tools.
+
+person: m90403
+Online Co-op between computers: invites and rooms, shared enemies, fights and rewards, quest bosses and kills, Skells and companions, traveling together, and the host's time of day and weather.
+
+person: WarpedEdge
+The More Hairstyles and Facial Hair Styles mods, with sizes and positions of your own. Co-op rooms for up to four that outlast their host, joining a fight under way, and room setup in the menu. Map segment hexagons that reach the edges of ultrawide screens, and why an upscaler isn't running.
+
+person: ShannoonRuaaa
+Nine more menu languages, 72 and 80 fps limits, contrast and saturation, screen-space rays for AO, a walk key, play time, the frame queue, options for low memory, fewer stalls, ultrawide and movie shape fixes, and shortcuts and background gamepad input on Linux.
+
+person: HK47196
+Game speed that stays right above 30 fps: hair, weather, Skells, the camera, cutscenes and events. Pausing in the background, fixes for textures and terrain shadows, less CPU and graphics card work, a lighter FSR 4, and HDR10 on Wayland.
+
+person: JulienLEUILLIER
+AMD FSR 3 upscaling and its install in Setup, clean edges on moving characters with DLSS and FSR, and a lighter load on the game's main thread.
+
+person: Xarishark
+Setup from a .nup file. In RecompLauncher: settings that reach the game, a button for the mods folder, and what the game needs from your PC.
+
+person: jmars125
+Setup's new look and its faster extraction and builds, keys for the cheats and display modes, the Skell box on ultrawide screens, and the Tested systems page.
+
+person: ulvvi
+The Overdrive music setting: which battle track plays on through Overdrive.
+
+person: valentderah
+About 12% less CPU time for the game's own code, and steadier play on the Steam Deck.
+
+# The end of Every change: what is good to know for people who make mods or work on the project.
+
+modders: Mods can be written in Lua or WebAssembly, or with rules in mod.json and no script at all. There is a starter mod to copy.
+modders: xcx.exe --check-mod and a mod's folder: the game lists the mistakes in the mod, each with its line and what the game does about it.
+modders: A mod can have its own page in the Mod Catalog, with pictures, a README, a changelog and settings.
+modders: Map mods can add land, sea and regions of their own past the edge of Mira.
+modders: Test runs can play a new game and make the saves they need, so no save of your own is needed.
+modders: Pull request checks finish in about 7 minutes; they had grown to 18.
+modders: Extraction, builds, tests and docs all use game version 2.0.0 by default.

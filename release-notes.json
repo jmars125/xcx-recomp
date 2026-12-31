@@ -6,7 +6,7 @@
  },
  "highlights": [
   {
-   "title": "P2P Co-op (alpha)",
+   "title": "Online Co-op (alpha)",
    "text": "Bring a friend to Mira: explore, fight and fly Skells together. It is an early version: stay near each other for story scenes, and tell us about rough edges or crashes.",
    "setting": "XCX_ONLINE_MODE",
    "opens": ""
@@ -170,7 +170,10 @@
      "name": "队伍AI走位",
      "tagline": "队友会先绕到敌人背后再出手。"
     }
-   }
+   },
+   "category": [
+    "battle"
+   ]
   },
   {
    "id": "creator.hairstyles",
@@ -183,7 +186,10 @@
      "name": "更多发型",
      "tagline": "每张脸型，都能选择所有发型。"
     }
-   }
+   },
+   "category": [
+    "visuals"
+   ]
   },
   {
    "id": "creator.facial-hair",
@@ -196,7 +202,10 @@
      "name": "胡须样式",
      "tagline": "每张男性脸型，都能选择所有胡须。"
     }
-   }
+   },
+   "category": [
+    "visuals"
+   ]
   },
   {
    "id": "target-lines",
@@ -209,7 +218,10 @@
      "name": "目标连线",
      "tagline": "看清每个战斗者在攻击谁。"
     }
-   }
+   },
+   "category": [
+    "battle"
+   ]
   },
   {
    "id": "battle-spoils",
@@ -222,7 +234,11 @@
      "name": "战利品",
      "tagline": "拿走战利品，继续前进。"
     }
-   }
+   },
+   "category": [
+    "quality-of-life",
+    "battle"
+   ]
   },
   {
    "id": "kill-chain",
@@ -235,7 +251,10 @@
      "name": "连杀链",
      "tagline": "连续击败同一族群，宝箱会更好。"
     }
-   }
+   },
+   "category": [
+    "battle"
+   ]
   },
   {
    "id": "feats",
@@ -248,7 +267,10 @@
      "name": "功绩",
      "tagline": "记录你的高光时刻，还有阶段目标可追。"
     }
-   }
+   },
+   "category": [
+    "quality-of-life"
+   ]
   },
   {
    "id": "stack-size",
@@ -261,7 +283,10 @@
      "name": "更大的物品堆叠",
      "tagline": "同一种物品可持有超过99个。"
     }
-   }
+   },
+   "category": [
+    "quality-of-life"
+   ]
   },
   {
    "id": "classic.enemy-index",
@@ -273,7 +298,10 @@
     "zh-Hans": {
      "tagline": "像 Wii U 版一样，击败敌人才逐步解锁图鉴。"
     }
-   }
+   },
+   "category": [
+    "classic"
+   ]
   }
  ],
  "sections": [
@@ -311,7 +339,7 @@
     "The F1 menu says under Upscaler why the chosen DLSS or FSR is not running, and the log names the file that answered when DLSS loads its NGX core",
     "A Water reflections setting on the Graphics tab: lakes and rivers, or all water including the open sea, mirror what is on screen",
     "Keep the character pane from jumping left as the pause menu closes on ultrawide screens",
-    "Contrast and Saturation sliders in Display → Picture for SDR screens",
+    "Contrast and Saturation sliders in Display > Picture for SDR screens",
     "Cutscene movies keep their original shape on wide and tall displays. Set `movie_aspect = stretch` in xcx.ini to fill the display",
     "The interface fit now chooses full, 21:9 or 16:9 on widescreen frames instead of only 16:9 or stretched"
    ]
@@ -384,7 +412,9 @@
     "Co-op and Hybrid can be picked as Online mode without any other setup; Online mode itself stays Off by default",
     "Co-op: the Game tab sets up rooms for friends on other computers, with port 24872 by default and a message when a port is taken",
     "A new controller picture on the F1 menu's Controls tab",
-    "The button hints of the F1 menu, the mod catalog and the update windows show the icons you chose under Button Icon Type"
+    "The button hints of the F1 menu, the mod catalog and the update windows show the icons you chose under Button Icon Type",
+    "The Credits tab is up to date for 0.3.0, and lists the contributors with the most commits first",
+    "What's new shows which box you are reading, has a Credits tab, and changes tabs with L and R"
    ]
   },
   {
@@ -421,7 +451,8 @@
     "One button turns all mods off, and applying the profile it leaves turns them back on",
     "Mods from the library update by themselves: most new versions download while you play and are used from the next start; **Check for updates** turns it off",
     "The game remembers which mods a save needs, says so on the Load screen, and asks before it loads that save without them",
-    "The Mod Catalog and XCX Setup say what a mod means for your saves before you turn it on, turn it off or remove it"
+    "The Mod Catalog and XCX Setup say what a mod means for your saves before you turn it on, turn it off or remove it",
+    "Feats' page in the Mod Catalog shows Kill Chain under Works With"
    ]
   },
   {
@@ -448,18 +479,73 @@
     "XCX Setup's Mods tab points to the Mod Catalog in the game, and says that a future release removes the tab",
     "Offer test builds on the F1 menu's Game tab: turn it on and the game also offers release candidates, so you can help test the next version"
    ]
+  },
+  {
+   "name": "For contributors and modders",
+   "lines": [
+    "Mods can be written in Lua or WebAssembly, or with rules in mod.json and no script at all. There is a starter mod to copy.",
+    "xcx.exe --check-mod and a mod's folder: the game lists the mistakes in the mod, each with its line and what the game does about it.",
+    "A mod can have its own page in the Mod Catalog, with pictures, a README, a changelog and settings.",
+    "Map mods can add land, sea and regions of their own past the edge of Mira.",
+    "Test runs can play a new game and make the saves they need, so no save of your own is needed.",
+    "Pull request checks finish in about 7 minutes; they had grown to 18.",
+    "Extraction, builds, tests and docs all use game version 2.0.0 by default."
+   ]
   }
  ],
  "contributors": [
-  "HK47196",
-  "jmars125",
-  "JulienLEUILLIER",
-  "m90403",
-  "ShannoonRuaaa",
   "TechnoOerba",
-  "ulvvi",
-  "valentderah",
+  "Fainted93",
   "WarpedEdge",
-  "Xarishark"
+  "ShannoonRuaaa",
+  "HK47196",
+  "JulienLEUILLIER",
+  "Xarishark",
+  "jmars125",
+  "ulvvi",
+  "valentderah"
+ ],
+ "credits": [
+  {
+   "name": "TechnoOerba",
+   "text": "The Mod Catalog, with Kill Chain, Feats, Battle Spoils, Party AI Positioning, Target Lines, Bigger Item Stacks and Classic: Enemy Index. Mod collections, profiles and crash recovery, WebAssembly mods, mod rules and new map areas. In-game updates, What's New, Setup without keys. Simulated Online, split screen and co-op fixes. The new F1 menu, default keys, screenshots, 5.1 sound, water reflections, grass bending, faster shader preparation, ultrawide fixes, guides and test tools."
+  },
+  {
+   "name": "Fainted93",
+   "text": "Online Co-op between computers: invites and rooms, shared enemies, fights and rewards, quest bosses and kills, Skells and companions, traveling together, and the host's time of day and weather.",
+   "github": "m90403"
+  },
+  {
+   "name": "WarpedEdge",
+   "text": "The More Hairstyles and Facial Hair Styles mods, with sizes and positions of your own. Co-op rooms for up to four that outlast their host, joining a fight under way, and room setup in the menu. Map segment hexagons that reach the edges of ultrawide screens, and why an upscaler isn't running."
+  },
+  {
+   "name": "ShannoonRuaaa",
+   "text": "Nine more menu languages, 72 and 80 fps limits, contrast and saturation, screen-space rays for AO, a walk key, play time, the frame queue, options for low memory, fewer stalls, ultrawide and movie shape fixes, and shortcuts and background gamepad input on Linux."
+  },
+  {
+   "name": "HK47196",
+   "text": "Game speed that stays right above 30 fps: hair, weather, Skells, the camera, cutscenes and events. Pausing in the background, fixes for textures and terrain shadows, less CPU and graphics card work, a lighter FSR 4, and HDR10 on Wayland."
+  },
+  {
+   "name": "JulienLEUILLIER",
+   "text": "AMD FSR 3 upscaling and its install in Setup, clean edges on moving characters with DLSS and FSR, and a lighter load on the game's main thread."
+  },
+  {
+   "name": "Xarishark",
+   "text": "Setup from a .nup file. In RecompLauncher: settings that reach the game, a button for the mods folder, and what the game needs from your PC."
+  },
+  {
+   "name": "jmars125",
+   "text": "Setup's new look and its faster extraction and builds, keys for the cheats and display modes, the Skell box on ultrawide screens, and the Tested systems page."
+  },
+  {
+   "name": "ulvvi",
+   "text": "The Overdrive music setting: which battle track plays on through Overdrive."
+  },
+  {
+   "name": "valentderah",
+   "text": "About 12% less CPU time for the game's own code, and steadier play on the Steam Deck."
+  }
  ]
 }
