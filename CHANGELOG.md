@@ -2,7 +2,7 @@
 
 The release notes of each version, newest first. Built by `tools/gather_changelog.py`.
 
-## 0.3.0-rc1 (2026-12-31)
+## 0.3.0-rc2 (2026-12-31)
 
 **Crashes**
 - Textures can no longer overwrite the memory of others (#721, #602, #717, by HK47196)
@@ -167,6 +167,7 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 - Split screen has a Try it button in What's new: it takes you to Add a player on this PC on the F1 menu's Game tab (#998, by TechnoOerba)
 - The Credits tab is up to date for 0.3.0, and lists the contributors with the most commits first (#1005, by TechnoOerba)
 - What's new shows which box you are reading, has a Credits tab, and changes tabs with L and R (#1007, by TechnoOerba)
+- An update that is withdrawn after you downloaded it is removed at the game's next check for updates, and doesn't install (#1012, by TechnoOerba)
 
 **Mods**
 - A female hairstyle on a male avatar, picked in the character creator with a mod that lists every hairstyle, shows and fits in the field (#500, by WarpedEdge)
@@ -315,6 +316,9 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 - On a release candidate, the game now offers the next candidate and then the finished release (#996, by TechnoOerba)
 - Offer test builds on the F1 menu's Game tab: turn it on and the game also offers release candidates, so you can help test the next version (#1000, by TechnoOerba)
 - In the update windows, the version you have no longer runs over its label, and the first Enter on the keyboard presses the highlighted button (#1003, by TechnoOerba)
+- Setup says so when a .nup is for a different game or the Switch 2 Edition, instead of calling it damaged (#1011, #1009, by TechnoOerba)
+- Started from RecompLauncher, the game writes its log and crash reports to its own logs folder (#1011, #1009, by TechnoOerba)
+- Setup says so when its own files are missing or mixed with another version, instead of stopping with an error in its code (#1013, by TechnoOerba)
 
 **Documentation**
 - A documentation index, docs/README.md, that leads to every page under docs/ (#475, by TechnoOerba)
@@ -449,6 +453,7 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 - The mod journal test tells mods apart by id, so two mods written at the same moment no longer fail it (#999, by TechnoOerba)
 - The README and the new-issue page link the Discord server, where test builds are announced (#1001, by TechnoOerba)
 - A release candidate carries its own What's new notes, so testers see the window and its Try it buttons before the release (#1002, by TechnoOerba)
+- The log no longer says at the start that a mod is left out for something the build has (#1008, by TechnoOerba)
 
 ## 0.2.1 (2026-12-23)
 
