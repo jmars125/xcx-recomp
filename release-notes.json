@@ -1,0 +1,465 @@
+{
+ "version": "0.3.0-rc1",
+ "notice": {
+  "title": "Keep your install folder",
+  "text": "Updates use the game files in it. Setup now takes an extracted 2.0.0 game folder or a .nup file, and no longer NSP, NSZ or XCI files. The folder also works as the game for a second install or another PC."
+ },
+ "highlights": [
+  {
+   "title": "P2P Co-op (alpha)",
+   "text": "Bring a friend to Mira: explore, fight and fly Skells together. It is an early version: stay near each other for story scenes, and tell us about rough edges or crashes.",
+   "setting": "XCX_ONLINE_MODE",
+   "opens": ""
+  },
+  {
+   "title": "Mod Catalog",
+   "text": "The plain mod list is now a catalog: browse by picture, see what each mod does, and save setups to switch between. Nine mods are currently available, with many more in the works.",
+   "setting": "",
+   "opens": "catalog"
+  },
+  {
+   "title": "Updates from the game",
+   "text": "You don't have to leave the game to update anymore. When a release is out, press Update and it'll switch over when you quit. You'll see what changed here. RecompLauncher still does its own updates.",
+   "setting": "XCX_UPDATE_CHECK",
+   "opens": ""
+  }
+ ],
+ "also": [
+  {
+   "title": "Local Co-op (split screen)",
+   "text": "A second player on the same PC, with their own controller and save (Windows)",
+   "setting": "",
+   "opens": "split-screen"
+  },
+  {
+   "title": "AMD FSR 3 upscaling",
+   "text": "A cleaner upscaled picture, on most graphics cards",
+   "setting": "XCX_UPSCALER",
+   "opens": ""
+  },
+  {
+   "title": "Water reflections",
+   "text": "New optional effects for lakes, rivers and the sea",
+   "setting": "XCX_WATER_REFLECTIONS",
+   "opens": ""
+  },
+  {
+   "title": "Grass bending",
+   "text": "New optional effects for grass that parts for you, Skells, and enemies",
+   "setting": "XCX_GRASS_BEND",
+   "opens": ""
+  },
+  {
+   "title": "Contrast and saturation",
+   "text": "Two sliders for the picture, on the Display tab (SDR screens)",
+   "setting": "XCX_COLOR_CONTRAST",
+   "opens": ""
+  },
+  {
+   "title": "5.1 surround sound",
+   "text": "Speaker setup on the Sound tab",
+   "setting": "XCX_SPEAKER_SETUP",
+   "opens": ""
+  },
+  {
+   "title": "Screen-space rays for AO",
+   "text": "Contact shade option for Ambient occlusion",
+   "setting": "XCX_AO",
+   "opens": ""
+  },
+  {
+   "title": "Overdrive music",
+   "text": "Toggles which battle track plays on through Overdrive",
+   "setting": "XCX_OVERDRIVE_MUSIC",
+   "opens": ""
+  },
+  {
+   "title": "Performance optimizations",
+   "text": "About 12% less CPU time for the game's own code; steadier on the Steam Deck",
+   "setting": "",
+   "opens": ""
+  },
+  {
+   "title": "Smoother above 30 fps",
+   "text": "Hair, cloth, weather, Skells and the camera behave more like at 30",
+   "setting": "",
+   "opens": ""
+  },
+  {
+   "title": "Cutscenes above 30 fps",
+   "text": "Screen shakes, fades, props and effects run at their proper speed",
+   "setting": "",
+   "opens": ""
+  },
+  {
+   "title": "Cleaner motion with upscaling",
+   "text": "Characters and enemies no longer smear as they move with DLSS or FSR",
+   "setting": "",
+   "opens": ""
+  },
+  {
+   "title": "A new look for the F1 menu",
+   "text": "Styled after the game's own menus. Toggle prior version in F1 > Game.",
+   "setting": "",
+   "opens": ""
+  },
+  {
+   "title": "Ultrawide improvements",
+   "text": "Fixes for 21:9, 16:9, the map, Skell box, markers, and damage numbers.",
+   "setting": "",
+   "opens": ""
+  },
+  {
+   "title": "Faster shader preparation",
+   "text": "About 4 times faster on Windows, 7 times on the Steam Deck",
+   "setting": "",
+   "opens": ""
+  },
+  {
+   "title": "A faster XCX Setup",
+   "text": "A new look, quicker builds, and about 14 GB less disk space needed",
+   "setting": "",
+   "opens": ""
+  },
+  {
+   "title": "Simpler Controls tab",
+   "text": "A page each for controller and keyboard, with rows named after the action",
+   "setting": "",
+   "opens": ""
+  },
+  {
+   "title": "New keyboard and mouse keys",
+   "text": "Default keys made for this game",
+   "setting": "",
+   "opens": ""
+  },
+  {
+   "title": "Screenshots with F12...",
+   "text": "Or a controller button you choose",
+   "setting": "",
+   "opens": ""
+  },
+  {
+   "title": "More controller buttons",
+   "text": "Bind Share, the back paddles and the touchpad click",
+   "setting": "",
+   "opens": ""
+  },
+  {
+   "title": "Nine more menu languages",
+   "text": "Japanese, Korean, French, German, Spanish and others",
+   "setting": "",
+   "opens": ""
+  },
+  {
+   "title": "72 and 80 fps limits",
+   "text": "More choices on the Display tab",
+   "setting": "",
+   "opens": ""
+  }
+ ],
+ "mods": [
+  {
+   "id": "positioning",
+   "name": "Party AI Positioning",
+   "tagline": "Your squad positions properly before Art strikes.",
+   "author": "TechnoOerba",
+   "cover": "pictures/cover.jpg",
+   "text": {
+    "zh-Hans": {
+     "name": "队伍AI走位",
+     "tagline": "队友会先绕到敌人背后再出手。"
+    }
+   }
+  },
+  {
+   "id": "creator.hairstyles",
+   "name": "More Hairstyles",
+   "tagline": "Every hairstyle, on every face.",
+   "author": "WarpedEdge",
+   "cover": "pictures/cover.jpg",
+   "text": {
+    "zh-Hans": {
+     "name": "更多发型",
+     "tagline": "每张脸型，都能选择所有发型。"
+    }
+   }
+  },
+  {
+   "id": "creator.facial-hair",
+   "name": "Facial Hair Styles",
+   "tagline": "Every mustache and beard, on every male face.",
+   "author": "WarpedEdge",
+   "cover": "pictures/cover.jpg",
+   "text": {
+    "zh-Hans": {
+     "name": "胡须样式",
+     "tagline": "每张男性脸型，都能选择所有胡须。"
+    }
+   }
+  },
+  {
+   "id": "target-lines",
+   "name": "Target Lines",
+   "tagline": "Now a mod: see who every fighter is attacking.",
+   "author": "TechnoOerba",
+   "cover": "pictures/cover.jpg",
+   "text": {
+    "zh-Hans": {
+     "name": "目标连线",
+     "tagline": "看清每个战斗者在攻击谁。"
+    }
+   }
+  },
+  {
+   "id": "battle-spoils",
+   "name": "Battle Spoils",
+   "tagline": "Skip the Battle Spoils window: loot shows in a panel while you play.",
+   "author": "TechnoOerba",
+   "cover": "pictures/cover.jpg",
+   "text": {
+    "zh-Hans": {
+     "name": "战利品",
+     "tagline": "拿走战利品，继续前进。"
+    }
+   }
+  },
+  {
+   "id": "kill-chain",
+   "name": "Kill Chain",
+   "tagline": "Chase one enemy family for better chests.",
+   "author": "TechnoOerba",
+   "cover": "pictures/cover.jpg",
+   "text": {
+    "zh-Hans": {
+     "name": "连杀链",
+     "tagline": "连续击败同一族群，宝箱会更好。"
+    }
+   }
+  },
+  {
+   "id": "feats",
+   "name": "Feats",
+   "tagline": "A record book of your big moments, with tiers to chase.",
+   "author": "TechnoOerba",
+   "cover": "pictures/cover.jpg",
+   "text": {
+    "zh-Hans": {
+     "name": "功绩",
+     "tagline": "记录你的高光时刻，还有阶段目标可追。"
+    }
+   }
+  },
+  {
+   "id": "stack-size",
+   "name": "Bigger Item Stacks",
+   "tagline": "Hold 255 of an item instead of 99.",
+   "author": "TechnoOerba",
+   "cover": "pictures/cover.jpg",
+   "text": {
+    "zh-Hans": {
+     "name": "更大的物品堆叠",
+     "tagline": "同一种物品可持有超过99个。"
+    }
+   }
+  },
+  {
+   "id": "classic.enemy-index",
+   "name": "Classic: Enemy Index",
+   "tagline": "Enemy entries fill in as you defeat them, like on Wii U.",
+   "author": "TechnoOerba",
+   "cover": "pictures/cover.jpg",
+   "text": {
+    "zh-Hans": {
+     "tagline": "像 Wii U 版一样，击败敌人才逐步解锁图鉴。"
+    }
+   }
+  }
+ ],
+ "sections": [
+  {
+   "name": "Crashes",
+   "lines": [
+    "Textures can no longer overwrite the memory of others",
+    "The game no longer closes when, with the F1 menu open, you press Y on the controller and then an arrow key, Enter, Space or Esc on the keyboard"
+   ]
+  },
+  {
+   "name": "Graphics",
+   "lines": [
+    "Choose Fit interface to widescreen and more game resolutions on the Display tab",
+    "Use Low memory on the Advanced tab to reduce graphics memory reservations and shader worker counts",
+    "Adjust Texture memory threshold in Advanced to choose when the game clears released textures from the cache",
+    "Limit texture eviction work in Low memory mode on the Advanced tab",
+    "Add Screen-space rays to Ambient occlusion on the Graphics tab for contact shade on visible surfaces",
+    "HDR10 on Wayland now works when the driver exposes more than 64 surface formats",
+    "A Far grass setting on the Graphics tab: Lighter keeps far grass thinner when Grass distance is above Original, for less grass memory",
+    "Grass distance above Original uses less grass memory, with the same look",
+    "Ultrawide: the Soul Voices page no longer comes apart around the cursor",
+    "Ultrawide: part markers, damage numbers and Soul Voice balloons stay on their target near the old 16:9 border",
+    "Ultrawide: the arts palette no longer jumps to the right for a moment in busy fights",
+    "A Grass bending setting on the Graphics tab: grass leans away from the party, Skells and enemies, and the paths they took rise again over 6 seconds; off by default",
+    "World and menu textures no longer turn corrupted after long play sessions",
+    "Bilinear + sharpen, a new Upscaler choice on the Graphics tab: bilinear scaling followed by AMD FSR 1's sharpening alone, for less GPU time than FSR 1, and sharpening at native resolution too",
+    "FSR 4 costs less each frame",
+    "Terrain shadows no longer get stuck missing or corrupted",
+    "Fixed objects that could be drawn with outdated data",
+    "AMD FSR 3, a new Upscaler choice on the Graphics tab, for most graphics cards",
+    "Characters, vehicles and enemies no longer look ragged or smeared while they move with a temporal upscaler (DLSS, FSR 4, FSR 3.1)",
+    "On ultrawide screens the hexes and icons on the map now reach the screen edges when you zoom in",
+    "The Skell box in the pause menu keeps its insurance and frame level numbers on ultrawide screens",
+    "The F1 menu says under Upscaler why the chosen DLSS or FSR is not running, and the log names the file that answered when DLSS loads its NGX core",
+    "A Water reflections setting on the Graphics tab: lakes and rivers, or all water including the open sea, mirror what is on screen",
+    "Keep the character pane from jumping left as the pause menu closes on ultrawide screens",
+    "Contrast and Saturation sliders in Display → Picture for SDR screens",
+    "Cutscene movies keep their original shape on wide and tall displays. Set `movie_aspect = stretch` in xcx.ini to fill the display",
+    "The interface fit now chooses full, 21:9 or 16:9 on widescreen frames instead of only 16:9 or stretched"
+   ]
+  },
+  {
+   "name": "Frame rate and pacing",
+   "lines": [
+    "Turn on Frame queue in Display to start frames earlier at the frame rate limit. This may add one frame of input lag.",
+    "The game's own code runs faster: about 12% less CPU time, and a steadier frame rate in cities on the Steam Deck",
+    "Changing the frame rate limit during a 30 fps cutscene no longer changes its speed, and the mouse camera stays accurate above 250 fps",
+    "Timers in the game stay exact when the frame rate wavers slightly around the limit",
+    "The Day length, time of day and weather settings no longer drift over long sessions at different frame rates",
+    "Screen shakes in cutscenes no longer run faster above 30 fps",
+    "Less work for the graphics card in some scenes",
+    "Fewer stalls when the game drops or replaces shaders",
+    "Snapshot GPU data at submit uses less CPU",
+    "Hair, cloth, swinging gear and footing move at their original speed above 30 fps",
+    "Fixed weather and lighting transitions, sun glare, and scenery fades playing at the wrong speed above 30 fps",
+    "Loading of textures, models and distant map parts, and object fades, keep their original timing above 30 fps",
+    "Player and Skell movement, steering, banking, terrain tilt and flight pitch now respond more consistently above 30 fps. Skell jumps, cooldowns and player action holds also keep closer to their original timing",
+    "Swinging parts, turning characters and Skells, and falling enemy parts behave more like at 30 fps",
+    "Field camera movement, manual zoom, indoor camera transitions, and event-start fades follow their 30 fps timing more closely at higher frame rates",
+    "Fixed Skell and character material animations running too fast in cutscenes above 30 fps with Cutscene frame rate set to Limit or Mixed",
+    "72 and 80 FPS choices for Frame rate limit on the Display tab",
+    "Less CPU work when many small textures come into view together",
+    "Shorter waits on Windows when reading a cached shader for the first time",
+    "More frames when the game thread is the limit, as with the desktop default settings: about 6% in a busy New Los Angeles street",
+    "Objects and enemies in cutscenes no longer snap back to a default pose during dialogue choices above 30 fps",
+    "In cutscenes above 30 fps with Cutscene frame rate set to Limit or Mixed, the communicator no longer vanishes from the hand early during calls, and characters and items no longer fade in or out too fast",
+    "The game packs translated shaders automatically to reduce stalls when first turning the camera in an area",
+    "Above 30 fps, some battle effects, such as the rings that sweep out when a Soul Voice is answered, no longer end too early"
+   ]
+  },
+  {
+   "name": "Game and menus",
+   "lines": [
+    "At a save's load, the online prompt offers Simulated Online, Co-op and Play in Offline Mode, and the choice sets the Online mode on the Game tab",
+    "A change of the Online mode on the Game tab now applies without a restart: at once from Off and at the title screen, else on the return to the title screen or at the next start, and the row says when",
+    "5.1 surround sound: the Speaker setup row on the Sound tab (Stereo, 5.1, Automatic)",
+    "Choose a Walk key and Walking speed on the Controls tab",
+    "Japanese, Korean and Traditional Chinese labels in text entry and Chinese glyph shapes for Chinese menus on Linux",
+    "Choose Traditional Chinese, Japanese and Korean in the settings menu",
+    "Choose French, Italian and Spanish in the settings menu",
+    "Choose German, Dutch and Portuguese in the settings menu",
+    "Pause in background pauses the whole game, not only the sound",
+    "The Credits tab is always the last tab of the F1 menu, after the Cheats tab when cheats are on",
+    "Battle Spoils, a mod in the Mod Catalog: takes a fight's chests without the Battle Spoils window and lists the loot in a short panel while you play",
+    "The F1 menu takes the look of the game's own menus; Menu style on its Game tab brings back the earlier look",
+    "The Hover row on the Cheats tab has a new value, 0.5 m Steps, for ledges, caves and rooms: half a meter a press, or a slow, steady rise while held",
+    "The in-game clock, play time and the Day length timer also stop while Pause in background is active",
+    "Co-op between computers: with Open to other computers on (F1, Game tab), whoever makes a room gets an invite to send a friend, who pastes it to join",
+    "On a Steam Deck in Desktop Mode with the game started outside Steam, B opens the F1 menu: a tip now says to start the game from Steam with a gamepad layout",
+    "On the Save and Load screens, the bottom slot shows its own thumbnail after a page change, not the one from the page before",
+    "An Overdrive music setting on the Sound tab: Keep battle track lets the fight's music play on through Overdrive instead of the Overdrive theme",
+    "Menu language no longer offers Russian; a menu set to Russian is in English now",
+    "F3 opens the Cheats tab, F5 changes the display mode and F6 the presentation mode while no button is bound to them",
+    "Co-op: a Co-op players setting on the Game tab sets how many players a room takes, 2 (default), 3 or 4",
+    "The F1 menu's Controls tab opens on two halves, Controller and Keyboard and mouse, each with its own page of settings and bindings and its own reset",
+    "Add a player on this PC (F1, Game tab, Split screen): a second player joins on the bottom half of the screen, with their own controller and save. Windows only so far",
+    "The F1 menu's Controls tab asks for a second press before it resets a device's bindings, and grays out what can't be used: the controller's buttons with no controller connected, and Clear stick calibration with nothing to clear",
+    "Co-op: when the player who created a room leaves or is lost, the others make the room again and carry on",
+    "F12 saves a screenshot in the screenshots folder beside the game; choose another key or a controller button in the Screenshot row of the Controls tab",
+    "Share, the back paddles and the touchpad click of a controller can be bound on the Controls tab",
+    "New default keys for the keyboard and mouse, made for this game: Space jumps, the left mouse button uses an Art, the right one cancels. The Key layout row on Controls > Keyboard and mouse brings the old ones back as Classic; players whose xcx.ini names keys of their own stay on Classic",
+    "The Controls tab names its rows after what each button does (\"Jump\"), with the Switch button in small letters below, and lists Movement, Jump and Sprint first; button prompts show your key also when a button has several",
+    "Simulated online: new wording for Quick Assignment, two Squad Tasks pages and the note about online mode, in all nine languages",
+    "Stats on the Game tab shows play time for this session and across all saves in the current profile",
+    "On Linux, gamepad input keeps working while the window has no focus (XCX_PAD_BACKGROUND, auto by default, off under Steam)",
+    "Stick deadzones now take 0 to 50 percent instead of 0 to 40, matching TotK Recomp",
+    "Co-op and Hybrid can be picked as Online mode without any other setup; Online mode itself stays Off by default",
+    "Co-op: the Game tab sets up rooms for friends on other computers, with port 24872 by default and a message when a port is taken",
+    "A new controller picture on the F1 menu's Controls tab",
+    "The button hints of the F1 menu, the mod catalog and the update windows show the icons you chose under Button Icon Type"
+   ]
+  },
+  {
+   "name": "Mods",
+   "lines": [
+    "Mods that come with the game: a Classic entry in the Mods tab whose parts can be turned on, and every mod can now show its own description in English and Chinese",
+    "Classic: Enemy Index, off at first: entries fill in as you defeat enemies, as in the original release",
+    "64 Lua mods can run at once instead of 16; past that the first 64 run, and the Mods tab and XCX Setup refuse one more and name the ones left off",
+    "With a mod that has more hairstyles on, the character creator's Hair tab has a Modify row: a window to change a hairstyle's size, position and tilt",
+    "A mod's update no longer resets all of its settings: only a value that no longer fits goes back to its default, and the old settings file is kept as a copy",
+    "XCX Setup and the game's Mods tab install a zip that holds only a mod.json with settings or rules",
+    "Linux: the game no longer closes when a helper process it writes to, such as the shader translator, has ended",
+    "A mod made for an older version of the game no longer hides what later updates added to its data tables, and more table mods work side by side",
+    "Target Lines is a mod now, in F1 > Mods: your old choice carries over, and arcs from your party end at the body part they are attacking",
+    "Bigger Item Stacks, a mod that comes with XCX Recomp: hold 255 of a material, collectible or other stacking item instead of 99",
+    "More Hairstyles, a mod that comes with XCX Recomp: all 122 hairstyles on every face in the character creator, for either gender",
+    "Feats, a mod that comes with XCX Recomp: a record book of what the game's Achievements don't count (tyrants slain, distance traveled, Overdrives), with four tiers each and a screen under Intel",
+    "The Mod Catalog, in F1 > Mods: every mod you have as a card with a picture, to search, filter and turn on or off without leaving the game",
+    "Every mod has a page in the Mod Catalog, with its pictures, credits, the mods it needs and a switch",
+    "A mod's settings are on its page in the Mod Catalog, which also says which mod wins when two set the same thing",
+    "While a mod in the Cheats category runs, achievements count as Casual",
+    "Party AI Positioning, a mod that comes with XCX Recomp: squad members walk to a foe's back or side before arts that do more from there",
+    "Script mods, Lua and WebAssembly, turn on and off at once in the Mods tab. One that also changes game files or another part that only a start reads waits for the next start, and its page says so",
+    "Mods, and the parts of a mod, can be installed, updated and removed in the Mod Catalog",
+    "The Load order tab: pick a mod up, carry it to its place, and see what each mod changes",
+    "The Mod Catalog installs a mod together with everything it needs, updates all mods at once and shows what's new, and can go back to the version before",
+    "Kill Chain, a mod that comes with XCX Recomp: defeating one family of enemies in a row makes better chests more likely, with a counter under the minimap",
+    "Facial Hair Styles, a mod in the Mod Catalog: 4 mustaches and 8 beards for every male face. Turn it on and the game makes the mod's files from your own game while you play, in about a minute, and uses them from the next start",
+    "The Mod Catalog installs a zip, RAR or 7z you downloaded: Install from a file shows what is in it and asks first",
+    "When the game crashes after you changed your mods, the next start goes back to the last setup that worked, and you can put your changes back",
+    "Restart without mods from F1 > Mods, with `--no-mods`, or by holding L and R as the game starts",
+    "The Mod Catalog has collections: sets of mods that go well together, turned on in one step and off again without touching the mods you had on before",
+    "The Mod Catalog has profiles: keep your whole setup of mods, settings and load order under a name, see what would change before you switch, and go back to the one before",
+    "One button turns all mods off, and applying the profile it leaves turns them back on",
+    "Mods from the library update by themselves: most new versions download while you play and are used from the next start; **Check for updates** turns it off",
+    "The game remembers which mods a save needs, says so on the Load screen, and asks before it loads that save without them",
+    "The Mod Catalog and XCX Setup say what a mod means for your saves before you turn it on, turn it off or remove it"
+   ]
+  },
+  {
+   "name": "Setup and install",
+   "lines": [
+    "Setup builds the game from a .nup package with the 2.0.0 update in it",
+    "Preparing the shaders is about 4x faster on Windows and 7x on the Steam Deck, two games or a preparation can share one shader cache, and a translator update deletes the old translator's shaders",
+    "The game says when a new release is out: a card on the title screen, and the version plate at the top right of the F1 menu opens its notes, with Release page and Skip this version; Check for updates (Game tab) can turn it off",
+    "The update window can install a new release itself: Update downloads Setup's package and checks it against the release's SHA-256, and when the game quits (or at Restart and update) Setup backs up the saves, rebuilds the game from the same files and starts it again",
+    "Linux Setup can create a desktop shortcut or an applications menu entry for the installed game.",
+    "The first start after an update shows What's new at the title screen: the release's highlights (Try it opens F1 on a new setting), the people who made it (linked to Credits) and its changes, once per version; What's new after an update (Game tab) turns it off",
+    "Updates build in the background while you are at the title screen and switch in seconds when you quit, and the version an update replaced can be brought back from the update window",
+    "Damaged add-on content no longer stays installed: Setup keeps the earlier copy, and tells you when an add-on file fails its hash check",
+    "XCX Setup has a new look matching the F1 menu, with Xenoblade X and Glass styles in Options, and marks turned-off steps as skipped; its window is now in English only",
+    "Setup extracts the game much faster and needs about 14 GB less free disk space; on Windows it also compiles the game much faster",
+    "Setup now installs AMD FSR 3, which runs on most graphics cards: on Windows with FSR 4 in one download (about 36 MB, ticked by default), on Linux from the release itself",
+    "RecompLauncher can tell a finished XCX Recomp build from one that was cut short, and offers to build it again",
+    "RecompLauncher: the Upscaling, Frame rate and Game language settings show what the game uses, and a pick is no longer ignored, also when `xcx.ini` has the setting twice",
+    "RecompLauncher: an Open Mods Folder button on the game page, and a list of what the game needs from your PC",
+    "Add archive in XCX Setup no longer installs a Lua mod's zip as game files that do nothing: it says that it is a Lua mod and how to add it by hand",
+    "Setup installs into a game folder that so far only holds mods, logs or saves, such as one RecompLauncher made, and keeps what is in it",
+    "Setup builds the game from an extracted game folder or a .nup file; it no longer takes .xci, .nsp or .nsz files, or asks for keys",
+    "An existing install updates without its original game files, whatever it was made from",
+    "XCX Setup's Mods tab points to the Mod Catalog in the game, and says that a future release removes the tab",
+    "Offer test builds on the F1 menu's Game tab: turn it on and the game also offers release candidates, so you can help test the next version"
+   ]
+  }
+ ],
+ "contributors": [
+  "HK47196",
+  "jmars125",
+  "JulienLEUILLIER",
+  "m90403",
+  "ShannoonRuaaa",
+  "TechnoOerba",
+  "ulvvi",
+  "valentderah",
+  "WarpedEdge",
+  "Xarishark"
+ ]
+}
