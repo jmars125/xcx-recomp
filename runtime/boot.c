@@ -482,6 +482,7 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     rt_battle_results_update();
     rt_battle_spoils_update();
     rt_battle_music_update();
+    rt_skell_music_update();
     rt_field_update();   // the field's HUD, while a mod's toast or a feat's card waits (runtime/game_field.c)
     game_watch_update();   // fast travels, wipes, zone moves, New LA, while a mod listens (runtime/game_watch.c)
     rt_feats_update();   // the Feats records and their notices (runtime/feats.c)

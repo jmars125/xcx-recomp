@@ -77,6 +77,8 @@ void rt_field_notice(Cpu *c);                 // game_field.c: the game's own no
 void rt_battle_music_pick(Cpu *c);             // battle_music.c: before the game picks the music layer to play
 void rt_battle_music_lock(Cpu *c, int start);  // battle_music.c: before a battle lock starts or ends
 int rt_battle_music_overdrive(Cpu *c);         // battle_music.c: before Overdrive's theme plays; 1 = skip it
+void rt_battle_music_tyrant(Cpu *c);            // battle_music.c: before a Tyrant's theme plays; 1 = maintain normal battle theme
+void rt_skell_music_flight(Cpu *c);            // skell_music.c: before the Skell flight music plays; 1 = maintain normal area theme
 void rt_squad_position_step(Cpu *c);           // squad_position.c: a fighter's battle step (x1 its AI object)
 int rt_squad_position_queue(Cpu *c);           // squad_position.c: before the AI's queue-an-action function; 1 = held
 void rt_squad_position_move(uint64_t mover);  // squad_position.c: before the AI mover's update (x0)

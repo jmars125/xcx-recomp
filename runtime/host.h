@@ -569,6 +569,11 @@ void rt_battle_music_update(void);                         // every present
 void rt_field_update(void);                                // game_field.c: every present, the field's HUD state
 void rt_feats_update(void);                                // feats.c: every present, the records and their notices
 int rt_battle_music_available(void);                       // this game build has the hook (the 2.0.0 update)
+
+//---- skell music (skell_music.c): XCX_SKELL_FLIGHT_MUSIC
+void rt_skell_music_update(void);                          // every present
+int rt_skell_music_available(void);                        // this game build has the hook (the 2.0.0 update)
+
 // ---- day length (day_length.c): XCX_DAY_LENGTH, the game clock's speed
 void rt_day_length_update(void);                           // every present
 int rt_day_length_state(void);                             // 0 not this game build, 2 the clock didn't read as one, 1 on

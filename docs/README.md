@@ -71,6 +71,7 @@ Each page covers one group of settings in the F1 menu: what each option does and
 | [Color](color.md) | contrast and saturation for SDR output |
 | [Battle results](battle-results.md) | the EXP, the Battle Spoils window and the notices at the end of a fight |
 | [Battle music](battle-music.md) | keeping the field music playing through ordinary fights, and the fight's music through Overdrive |
+| [Skell Music](skell-music.md) | Keeping the area's theme playing when flying with skells |
 | [Surround sound](surround-sound.md) | stereo or 5.1 speakers |
 | [Cheats](cheats.md) | the Cheats tab, with the built-in cheats and any your mods add |
 | [In-game updates](in-game-updates.md) | the check for a newer release at each start, updating from the game and going back, and What's new after an update |

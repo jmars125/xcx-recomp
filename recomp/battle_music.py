@@ -13,10 +13,11 @@ BUILD = 'ec4ed46bbc4a9ebbe7ce0af7a4a8ebbc09e5724a'
 SHA256 = '0a9dbf1f3816dd0fab0a08883d538c74d9b9fd7d939cb29aaf0947d71a201026'
 
 HOOKS = {0xdb914: 'rt_battle_music_pick(c);',
+         0xddc80: 'rt_battle_music_tyrant(c);',
          0x389754: 'rt_battle_music_lock(c, 1);',
          0x389528: 'rt_battle_music_lock(c, 0);',
          0xdc05c: 'if (rt_battle_music_overdrive(c)) return;'}
-WORDS = {0xdb914: 0xa9bc7bfd, 0x389754: 0xa9be7bfd, 0x389528: 0xa9be7bfd, 0xdc05c: 0xd10103ff}
+WORDS = {0xdb914: 0xa9bc7bfd, 0xddc80: 0xd10103ff, 0x389754: 0xa9be7bfd, 0x389528: 0xa9be7bfd, 0xdc05c: 0xd10103ff}
 
 
 def verified(mod):

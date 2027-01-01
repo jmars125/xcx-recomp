@@ -38,10 +38,18 @@ enum {
     LOCK_ON = 0x158,        // byte
     BATTLE_FLAGS = 0xf0,    // in the music manager, u32: layer 1's flags
     ACTIVE = 2,
+    DIR_PENDING = 0x100,    // bit 8 of DIR_FLAGS: pick_request has a track update to copy
+    RANK_TYRANT = 2,
+    DIR_TRACK_LEN = 0x368,  // u32: strlen(DIR_TRACK)
+    DIR_INTRO = 0x36c,      // char[]: 28-second fight-start track
+    DIR_INTRO_LEN = 0x3ec,  // u32: strlen(DIR_INTRO)
+    PARTY_GUARD = 0x1d55108,
+    PARTY_STATE = 0x1d55110,
 };
 
 static int on;               // big fights only
 static int od_keep;          // Overdrive music: keep the battle track
+static int ty_keep;          // Tyrant music: keep black tar even on tyrants
 static uint64_t base;        // main's, set before on
 static unsigned cfg_seen = ~0u;
 static int locks;            // battle locks with an id that are on
@@ -75,6 +83,12 @@ void rt_battle_music_update(void) {
     if (keep != od_keep) {
         rt_log("overdrive music: %s", keep ? "keep battle track" : "original");
         __atomic_store_n(&od_keep, keep, __ATOMIC_RELEASE);
+    }
+
+    int keepTyrant = !strcmp(cfg_value("XCX_TYRANT_MUSIC"), "black_tar");
+    if (keepTyrant != ty_keep) {
+        rt_log("tyrant music: %s", keepTyrant ? "black_tar" : "original");
+        __atomic_store_n(&ty_keep, keepTyrant, __ATOMIC_RELEASE);
     }
 }
 
@@ -121,4 +135,44 @@ void rt_battle_music_pick(Cpu *c) {
 int rt_battle_music_overdrive(Cpu *c) {
     (void)c;
     return __atomic_load_n(&od_keep, __ATOMIC_ACQUIRE);
+}
+
+// 1 when the controlled character is in a Skell, 0 on foot (or while party state isn't ready).
+static int player_in_skell(void) {
+    uint64_t guard = *(volatile uint64_t *)(base + PARTY_GUARD);
+    if (!guard || !(*(volatile uint8_t *)guard & 1)) return 0;
+    uint64_t party = *(volatile uint64_t *)(base + PARTY_STATE);
+    if (!party) return 0;
+    uint32_t slot = 0;
+    if (*(volatile uint8_t *)(party + 0x15)) slot = 0;
+    else if (*(volatile uint8_t *)(party + 0x29)) slot = 1;
+    else if (*(volatile uint8_t *)(party + 0x3d)) slot = 2;
+    else if (*(volatile uint8_t *)(party + 0x51)) slot = 3;
+    return *(volatile uint8_t *)(party + slot * 0x14 + 0x16) == 0;
+}
+
+void rt_battle_music_tyrant(Cpu *c) {
+    if (!__atomic_load_n(&ty_keep, __ATOMIC_ACQUIRE)) return;
+
+    uint64_t d = c->x[0];
+    if (!d) return;
+
+    uint32_t flags = *(volatile uint32_t *)(d + DIR_FLAGS);
+    if (!(flags & DIR_PENDING) || (flags & DIR_SPECIAL)) return;
+
+    if (*(volatile uint32_t *)(d + DIR_RANK) != RANK_TYRANT) return;
+
+    static const char *const tyrant_tracks[] = {"x53_00"}; // uncontrollable
+    int usual_tyrant = 0;
+    for (size_t i = 0; i < sizeof tyrant_tracks / sizeof *tyrant_tracks; i++)
+        if (!memcmp((const void *)(d + DIR_TRACK), tyrant_tracks[i], 7)) usual_tyrant = 1;
+    if (!usual_tyrant) return;
+
+    int in_skell = player_in_skell();
+    const char *tar = in_skell ? "x07_01" : "x45_00";
+
+    memcpy((void *)(d + DIR_TRACK), tar, 7);
+    *(volatile uint32_t *)(d + DIR_TRACK_LEN) = 6;
+    *(volatile uint8_t *)(d + DIR_INTRO) = 0;
+    *(volatile uint32_t *)(d + DIR_INTRO_LEN) = 0;
 }

@@ -538,6 +538,14 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_OVERDRIVE_MUSIC_DESC] = "Whether Overdrive brings in its own theme. Keep battle track lets the fight's music play on "
                                      "through Overdrive. Takes effect with the next Overdrive.",
     [UI_MENU_OVERDRIVE_MUSIC_KEEP] = "Keep battle track",
+    [UI_MENU_TYRANT_MUSIC] = "Tyrant music",
+    [UI_MENU_TYRANT_MUSIC_DESC] = "Replaces Tyrants' theme with the normal battle music. Black Tar plays the normal battle theme. "
+                                  "Takes effect with the next Tyrant fight. When used with big fights only, "
+                                  "Black tar will play instead of Uncontrollable.",
+    [UI_MENU_TYRANT_MUSIC_KEEP] = "Black Tar",
+    [UI_MENU_SKELL_FLIGHT_MUSIC] = "Skell flight music",
+    [UI_MENU_SKELL_FLIGHT_MUSIC_DESC] = "Whether flying a Skell changes the area theme into the flight music. Keep area theme keeps the area's music playing. Takes effect with the next takeoff.",
+    [UI_MENU_SKELL_FLIGHT_MUSIC_KEEP] = "Keep area theme",
     [UI_MENU_OPERATION_MODE] = "Console mode",
     [UI_MENU_OPERATION_MODE_DESC] = "Whether the game thinks it runs docked or handheld.",
     [UI_MENU_MODE_DOCKED] = "Docked", [UI_MENU_MODE_HANDHELD] = "Handheld",
