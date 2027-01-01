@@ -1445,7 +1445,7 @@ NVN_API(nvnCommandBufferDrawArrays) {
 // Noctilum's grass among them. Their return addresses all lie in main+0x992308..0x9928f8 (the first function's at
 // 0x992308, 0x9923b4, 0x99243c, 0x9924e4 and 0x99256c, the second's at 0x992730, 0x9927ec, 0x99282c, 0x9928bc and
 // 0x9928f8), and no other draw call returns into that range (XCX_DRAW_CALLERS=1 in Noctilum, where the nearest others
-// return to main+0x99053c and main+0x9adb04). The replay narrows the AMD draw barrier to those draws
+// return to main+0x99053c and main+0x9adb04). The replay narrows the draw barrier to those draws
 // (vk_exec_draw.c draw_barrier_prepare).
 enum { GRASS_DRAW_LO = 0x992308, GRASS_DRAW_HI = 0x9928f8 };
 static uint32_t draw_flags(const Cpu *c) {

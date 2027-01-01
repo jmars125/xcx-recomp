@@ -482,7 +482,7 @@
 # RX 6000), which applies alpha to coverage while the dynamic state says off.
 # vk_dyn_a2c =
 # Barrier between draws, 0 or 1: in the scene's G-buffer pass, where a grass draw meets a draw with other shaders, a new
-# pass starts and waits for the draws before it. Default: on for AMD cards; off elsewhere.
+# pass starts and waits for the draws before it. Stops grass from flickering. Default: on.
 # vk_draw_barrier =
 # Pin the shader subgroup size to 32 (or XCX_VK_SUBGROUP if set) when the GPU allows it.
 # vk_subgroup_pin = 1
