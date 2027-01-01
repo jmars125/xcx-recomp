@@ -75,7 +75,8 @@ The catalog looks inside and asks before it installs anything. It says:
 
 - **An archive with several versions** asks which one you want.
 - **Another version of a mod you have** can update it, or be installed as a separate mod.
-- **A mod the library lists** is recognized, and gets its name and updates from there.
+- **A mod the library lists** is recognized, and gets its name and updates from there. The zip a listed mod takes its game files from is
+  refused, with the name of the mod to install from the catalog instead.
 - **A mod that isn't in the library** says **Not checked by the mod library**. Install those only from people you trust.
 
 A mod that runs code of its own (a script, a module that draws, or a page) can't be installed from a file, and the catalog says so. It
@@ -115,8 +116,8 @@ tab of the mod's page has **Stay on** with the version you have, if you don't wa
 Some updates wait for you to press **Update**:
 
 - you changed the mod's files, or copied the mod in by hand
-- it could matter to your saves, or nobody can tell whether it does. That is often so for a mod with a script, for example one that adds a
-  button to the menu, or one that changes the game's event scripts or maps
+- it could matter to your saves, or nobody can tell whether it does. That is always so when a `.wasm` file changed, and often for a mod with a
+  Lua script, for example one that adds a button to the menu, or one that changes the game's event scripts or maps
 - it is a mod that is used whole or not at all, and its game files changed
 - it needs another mod that you don't have or that is off, it clashes with one that is on, or another mod of yours needs the
   version you have
