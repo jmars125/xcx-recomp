@@ -429,7 +429,7 @@ typedef enum {
     UI_UPD_NO_NOTES,
     UI_UPD_IMPORTANT_NOTE,    // "%s fixes an important problem": %s the newest release since yours marked critical
     UI_UPD_HINT_SELECT, UI_UPD_HINT_CLOSE, UI_UPD_HINT_SCROLL,
-    UI_UPD_GROUP, UI_UPD_CHECK, UI_UPD_CHECK_DESC, UI_UPD_DAILY, UI_UPD_LAUNCHER_NOTE, UI_UPD_TESTS, UI_UPD_TESTS_DESC,
+    UI_UPD_GROUP, UI_UPD_CHECK, UI_UPD_CHECK_DESC, UI_UPD_LAUNCHER_NOTE, UI_UPD_TESTS, UI_UPD_TESTS_DESC,
     // the update window's download and switch (runtime/update_get.c)
     UI_UPD_GET, UI_UPD_GET_AGAIN,   // the Update button; after a failure
     UI_UPD_DOWNLOADING,       // "Downloading: %.0f of %.0f MB"

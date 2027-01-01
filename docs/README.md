@@ -73,7 +73,7 @@ Each page covers one group of settings in the F1 menu: what each option does and
 | [Battle music](battle-music.md) | keeping the field music playing through ordinary fights, and the fight's music through Overdrive |
 | [Surround sound](surround-sound.md) | stereo or 5.1 speakers |
 | [Cheats](cheats.md) | the Cheats tab, with the built-in cheats and any your mods add |
-| [In-game updates](in-game-updates.md) | the daily check for a newer release, updating from the game and going back, and What's new after an update |
+| [In-game updates](in-game-updates.md) | the check for a newer release at each start, updating from the game and going back, and What's new after an update |
 | [Menu style](menu-style.md) | the F1 menu in the look of the game's own menus, or its earlier look |
 | [Online settings](sim-online/settings.md) | Online mode, Squad activity and the co-op rows |
 

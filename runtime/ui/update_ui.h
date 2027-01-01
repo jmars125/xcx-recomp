@@ -17,7 +17,7 @@
 #include "imgui.h"
 
 // Once per overlay frame, before the menu decides whether it has anything to draw: notices the title screen (it starts
-// the day's check, upd_title_screen) and runs the card's clock. A load and a compare while nothing changes.
+// the update check, upd_title_screen) and runs the card's clock. A load and a compare while nothing changes.
 void upd_ui_tick(bool menu_open);
 // The card is on screen: the overlay has something to draw.
 bool upd_ui_live(void);

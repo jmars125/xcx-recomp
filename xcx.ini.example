@@ -235,12 +235,13 @@
 # squads finish squad tasks faster. Takes effect within a few seconds.
 # sim_activity = steady
 
-# Check for updates (the Game tab, group Updates): daily (default) asks GitHub once a day, at the title screen (retrying
-# after an hour on failure), whether a newer release is out; a card on the title screen and the version at the top right
-# of the F1 menu then say so. Most mods from the mod library update by themselves too: once a day, during play, the game reads
-# the library's list and downloads new versions of the ones installed, for the next start. Nothing is sent but the
-# requests. off: neither. Never under RecompLauncher, which keeps the game up to date itself.
-# update_check = daily
+# Check for updates (the Game tab, group Updates): on (default) asks GitHub at each start, at the title screen, whether a
+# newer release is out (and, once a session has checked, again at the title screen after an hour); a card on the title screen
+# and the version at the top right of the F1 menu then say so. Most mods from the mod library update by themselves too:
+# once a day, during play, the game reads the library's list and downloads new versions of the ones installed, for the
+# next start. Nothing is sent but the requests. off: neither. Never under RecompLauncher, which keeps the game up to date
+# itself.
+# update_check = on
 # Offer test builds (the Game tab, group Updates): 1 also offers release candidates of the next version, such as
 # 0.4.0-rc1, which can have bugs. 0 (default): only releases; a game that is itself a candidate still hears of the later
 # ones of its own version and of its release.

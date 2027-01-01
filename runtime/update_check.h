@@ -1,8 +1,8 @@
-// In-game update check: reads the project's GitHub releases once a day (on a thread of its own, never the main or
+// In-game update check: reads the project's GitHub releases at each start (on a thread of its own, never the main or
 // render thread) and tells the F1 menu whether a newer stable release exists (a release candidate also hears of the later
 // candidates of its release). State lives in
 // <game folder>/update/state.json. Under RecompLauncher (env RECOMPLAUNCHER) nothing is checked or sent: the launcher
-// does the updating (What's new still keeps its own record in update/). Setting: XCX_UPDATE_CHECK (daily / off; while
+// does the updating (What's new still keeps its own record in update/). Setting: XCX_UPDATE_CHECK (on / off; while
 // off the state file is not even read). Tests set XCX_UPDATE_FEED in the environment: an https URL or a local file read
 // instead of GitHub; every title screen then checks, and the state goes to update/state-test.json instead. With a local
 // feed, XCX_UPDATE_FEED_ANSWER stands in for a server's answer: offline, or an HTTP status (403 / 429 read as GitHub's
@@ -79,7 +79,7 @@ typedef struct UpdStatus {
 } UpdStatus;
 
 void upd_init(void);                   // once at start: reads the state file while the check is on; no network
-void upd_title_screen(void);           // call when the title screen shows: starts a check if due (once a day)
+void upd_title_screen(void);           // call when the title screen shows: starts a check if due (each start, then hourly)
 // The player asked: checks even if not due (still never under the launcher or while off), at most once per
 // UPD_CHECK_NOW_GAP seconds after the last check started, and not within the hour after GitHub's rate limit. False when
 // no check started (too soon, off, one runs).

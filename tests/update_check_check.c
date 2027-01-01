@@ -36,7 +36,7 @@ const char rt_port_version[] = "0.2.0+973c626";
 // ---- stubs for what update_check.c reaches
 static char cfg_check[16], cfg_wn[4], cfg_tests[4];
 const char *cfg_value(const char *name) {
-    if (!strcmp(name, "XCX_UPDATE_CHECK")) return cfg_check[0] ? cfg_check : "daily";
+    if (!strcmp(name, "XCX_UPDATE_CHECK")) return cfg_check[0] ? cfg_check : "on";
     if (!strcmp(name, "XCX_WHATS_NEW")) return cfg_wn[0] ? cfg_wn : "1";
     if (!strcmp(name, "XCX_UPDATE_TEST_BUILDS")) return cfg_tests[0] ? cfg_tests : "0";
     return "";
@@ -823,9 +823,15 @@ int main(int argc, char **argv) {
     snprintf(cfg_check, sizeof cfg_check, "Off");                 // the word in any case
     cfg_ver++;
     CHECK(upd_status().state == UPD_OFF);
-    snprintf(cfg_check, sizeof cfg_check, "0");                   // any other word is Daily, as the docs say
+    snprintf(cfg_check, sizeof cfg_check, "0");                   // as the settings beside it are turned off
+    cfg_ver++;
+    CHECK(upd_status().state == UPD_OFF && upd_check_off());
+    snprintf(cfg_check, sizeof cfg_check, "yes");                 // any other word is On, as the docs say
     cfg_ver++;
     CHECK(upd_status().state != UPD_OFF);
+    snprintf(cfg_check, sizeof cfg_check, "daily");               // the word a 0.3.0 test build wrote
+    cfg_ver++;
+    CHECK(upd_status().state != UPD_OFF && !upd_check_off());
     cfg_check[0] = 0;
     cfg_ver++;
     CHECK(upd_status().state != UPD_OFF);
@@ -834,7 +840,7 @@ int main(int argc, char **argv) {
     new_session();
     CHECK(upd_status().state == UPD_IDLE && upd_status().newer == NULL);
 
-    // A check through the real feed address (the stub plays GitHub): daily due logic.
+    // A check through the real feed address (the stub plays GitHub), and when the title screen asks again in the session.
     snprintf(fetch_src, sizeof fetch_src, "%s", feed);
     upd_title_screen();
     wait_done();
@@ -852,13 +858,13 @@ int main(int argc, char **argv) {
         path_of(p, sizeof p, "state.json"); CHECK(plat_file_exists(p));
     }
     upd_title_screen(); wait_done();
-    CHECK(fetch_calls == 1);                                  // not due again the same day
-    fake_now += 3600 * 23;
+    CHECK(fetch_calls == 1);                                  // not due again at once
+    fake_now += UPD_TITLE_GAP - 1;
     upd_title_screen(); wait_done();
-    CHECK(fetch_calls == 1);
-    fake_now += 3600 * 2;
+    CHECK(fetch_calls == 1);                                  // the same session, under an hour
+    fake_now += 1;
     upd_title_screen(); wait_done();
-    CHECK(fetch_calls == 2);                                  // over a day
+    CHECK(fetch_calls == 2);                                  // back at the title screen an hour later
     fake_now += UPD_CHECK_NOW_GAP;                            // Check now waits a minute after the last check
     upd_check_now(); wait_done();
     CHECK(fetch_calls == 3);                                  // asked: checks even though not due
@@ -870,7 +876,26 @@ int main(int argc, char **argv) {
     CHECK(st.newer && st.newer[0].notes && strstr(st.newer[0].notes, "A thing") && st.newer[0].critical);
     CHECK(st.newer && !strcmp(st.newer[0].assets[0].sha256, "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"));
     upd_title_screen(); wait_done();
-    CHECK(fetch_calls == 3);                                  // still the same day
+    CHECK(fetch_calls == 3);                                  // a restart right after a check doesn't ask again
+
+    // Every start asks, once the last good check is five minutes old; the session's next visit then waits the hour.
+    fake_now += UPD_START_GAP - 1;
+    new_session();
+    upd_title_screen(); wait_done();
+    CHECK(fetch_calls == 3);
+    fake_now += 1;
+    upd_title_screen(); wait_done();
+    CHECK(fetch_calls == 4);                                  // the start's own check was not made yet: due now
+    fake_now += UPD_START_GAP;
+    upd_title_screen(); wait_done();
+    CHECK(fetch_calls == 4);
+    new_session();
+    upd_title_screen(); wait_done();
+    CHECK(fetch_calls == 5);                                  // the next start, minutes later
+    fake_now -= 86400;                                        // the clock was set back: asks, and is right again after it
+    new_session();
+    upd_title_screen(); wait_done();
+    CHECK(fetch_calls == 6 && upd_status().checked_at == fake_now);
 
     // Off costs nothing at start-up: upd_init leaves the state file unread. Turned on in the session, the file is read
     // by a thread of its own (upd_status runs on the render thread), and the saved answer shows once it is done.
@@ -886,7 +911,23 @@ int main(int argc, char **argv) {
     upd_status();
     CHECK(wait_loaded());
     st = upd_status();
-    CHECK(st.state == UPD_AVAILABLE && st.count == 2 && fetch_calls == 3);
+    CHECK(st.state == UPD_AVAILABLE && st.count == 2 && fetch_calls == 6);
+
+    // Turned on with the title screen asking before the file was read: the check thread reads it, finds a check from a
+    // moment ago and sends nothing; with an older one it asks.
+    for (int old = 0; old < 2; old++) {
+        snprintf(cfg_check, sizeof cfg_check, "off");
+        cfg_ver++;
+        new_session();
+        cfg_check[0] = 0;
+        cfg_ver++;
+        plat_mutex_lock(&g_mu); g_loading = true; plat_mutex_unlock(&g_mu);   // no read by another thread gets in first
+        fake_now += old ? UPD_START_GAP : 1;
+        upd_title_screen();
+        plat_mutex_lock(&g_mu); g_loading = false; plat_mutex_unlock(&g_mu);
+        wait_done();
+        CHECK(loaded_now() && fetch_calls == 6 + old);
+    }
 
     // Skip: that release and older stay quiet, a newer one shows again; survives a restart.
     upd_skip("v0.2.1");

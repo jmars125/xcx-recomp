@@ -13,7 +13,8 @@
 #include "platform/platform.h"
 
 #define UPD_FEED_URL "https://api.github.com/repos/" UPD_REPO "/releases?per_page=30"
-#define UPD_DAY 86400
+#define UPD_START_GAP 300         // a start asks unless the last good check is newer than this (a restart or two asks once)
+#define UPD_TITLE_GAP 3600        // back at the title screen in a session that has checked: this long after the last one
 #define UPD_RETRY 3600            // after a failed check, the title screen waits this long before it tries again
 #define UPD_FEED_MAX (4u << 20)
 #define UPD_KEEP 30               // releases kept
@@ -487,6 +488,12 @@ static uint32_t g_list_gen = 1;       // bumped only when g_rel is replaced: the
 static int64_t (*upd_clock)(void);    // tests replace the clock
 static const char *upd_installed_override;   // and the installed version
 
+// Whether the title screen's check is due: on every start unless the last good check is a few minutes old, and, once this
+// session has checked, again on a later visit after an hour. Called with g_mu held.
+static bool due_locked(int64_t now) {
+    if (g_checked_at <= 0 || g_checked_at > now) return true;   // never, or the clock was set back
+    return now - g_checked_at >= (g_attempt_at ? UPD_TITLE_GAP : UPD_START_GAP);
+}
 static int64_t now_s(void) { return upd_clock ? upd_clock() : (int64_t)(plat_unix_time_ns() / 1000000000ull); }
 static void gen_bump(void) { __atomic_fetch_add(&g_gen, 1, __ATOMIC_RELEASE); }
 
@@ -502,8 +509,12 @@ static bool launcher(void) {
     }
     return v;
 }
-// Only "off" turns the check off; any other word is Daily, as docs/in-game-updates.md says.
-static bool setting_off(void) { return !strcasecmp(cfg_value("XCX_UPDATE_CHECK"), "off"); }
+// "off" (or 0, as the settings beside it are written) turns the check off; any other word is On ("daily" was its name
+// before), as docs/in-game-updates.md says.
+static bool setting_off(void) {
+    const char *v = cfg_value("XCX_UPDATE_CHECK");
+    return !strcasecmp(v, "off") || !strcmp(v, "0");
+}
 // XCX_UPDATE_FEED, a test path read from the environment only (no settings row, no xcx.ini line): an https URL or a
 // local file read instead of GitHub's list. While it is set every title screen checks, and the state lives in
 // state-test.json, so a test's list, skip and card never touch the player's state.json.
@@ -716,7 +727,7 @@ static int64_t check_time_of(const JNode *lc) {
 
 // Reads the state file into the state. The read and the parse happen outside g_mu, so upd_status on the render thread
 // never waits for a parse; only the hand-over takes the lock. last_check counts only with a list that parsed: a time
-// without its list would say "checked today" with nothing to show until tomorrow.
+// without its list would say "checked just now" with nothing to show.
 static void state_load(void) {
     char path[UPD_PATH_CAP + 64];
     path_of(path, sizeof path, state_name());
@@ -886,10 +897,9 @@ static void check_thread(void *arg) {
     ensure_loaded(true);
     char feed[UPD_PATH_CAP];
     bool test_feed = feed_override(feed, sizeof feed);
-    if (!force && !test_feed) {   // the state file may have been read just now: a check it records today stands
+    if (!force && !test_feed) {   // the state file may have been read just now: a check it records from a moment ago stands
         plat_mutex_lock(&g_mu);
-        int64_t now = now_s();
-        bool due = g_checked_at <= 0 || g_checked_at > now || now - g_checked_at >= UPD_DAY;
+        bool due = due_locked(now_s());
         if (!due) { g_checking = false; gen_bump(); }
         plat_mutex_unlock(&g_mu);
         if (!due) return;
@@ -958,7 +968,7 @@ static bool start_check(bool force) {
     bool test_feed = feed_override(feed, sizeof feed);
     plat_mutex_lock(&g_mu);
     int64_t now = now_s();
-    bool due = force || test_feed || g_checked_at <= 0 || g_checked_at > now || now - g_checked_at >= UPD_DAY;
+    bool due = force || test_feed || due_locked(now);
     if (!force && !test_feed && g_failed && g_fail_at <= now && now - g_fail_at < UPD_RETRY) due = false;
     if (force && check_now_at_locked(now)) due = false;
     bool go = due && !g_checking;

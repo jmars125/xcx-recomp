@@ -415,7 +415,7 @@ void close_page(void) {
 
 static void plate_open(const char *why);
 
-// ---- the title screen: the day's check and the card
+// ---- the title screen: the update check and the card
 
 // The card of a release withdrawn since the last look; true when there was one to tell of.
 static bool gone_card(bool menu_open, uint64_t now) {

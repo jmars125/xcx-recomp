@@ -1,7 +1,7 @@
 # In-game updates
 
 A new release of XCX Recomp brings fixes and features, but nothing in the game says when one is out. With the update
-check on, the game asks GitHub once a day whether a newer release exists and tells you where you already look: a card
+check on, the game asks GitHub at each start whether a newer release exists and tells you where you already look: a card
 on the title screen, and the version at the top right of the F1 menu, which opens the release notes.
 
 The update window's **Update** button downloads the new release's Setup, checks it, and builds the new version in the
@@ -15,13 +15,17 @@ QR code instead).
 
 | Value | What it does |
 |---|---|
-| `daily` (*Daily*, the default) | once a day, when the title screen shows, the game reads the project's list of releases |
+| `on` (*On*, the default) | at each start, when the title screen shows, the game reads the project's list of releases |
 | `off` (*Off*) | no check, no card, and (outside RecompLauncher) no plate; `update/state.json` is not even read |
 
-The setting covers mods from the mod library too: with Daily most of them update by themselves
+The setting covers mods from the mod library too: with On most of them update by themselves once a day
 ([mod-catalog/installing.md](mod-catalog/installing.md), "Updates"), with Off the library is not contacted for that.
 
-Only `off` turns the check off; any other word means Daily. The setting applies at once.
+`off` (or `0`) turns the check off; any other word means On, `daily` from the 0.3.0 test builds included. The setting
+applies at once.
+
+A start within five minutes of the last good check doesn't ask again, so restarting a few times sends one request. Once a
+session has checked, going back to the title screen checks again when the last check is an hour old.
 
 **Offer test builds** (the same group; `update_test_builds`, 0 or 1, off by default) is for players who want to help
 test the next version: with it on, the game also offers release candidates, such as 0.4.0-rc1 to a game on 0.3.0. They
@@ -122,8 +126,8 @@ sure:
 
 - no connection, an error, GitHub's hourly limit, an answer that can't be read whole or an empty list, and the list saved
   by an earlier run. Until a check has succeeded since the release was withdrawn, a package that is ready still installs:
-  the game can't know yet. Checks run at the title screen, once a day, or with **Check now**, so this is the usual case when
-  you quit on the day you downloaded it.
+  the game can't know yet. Checks run at each start, on a later visit to the title screen, or with **Check now**, so this
+  is the usual case when the release is withdrawn while you play.
 - a release that may only have moved off the page. The game reads one page of 30, which GitHub orders by day
   (`created_at`), so a missing release counts as withdrawn only when the page reaches back to an earlier day than the
   release's own. `xcx-ready.json` keeps that date with the package; one downloaded by 0.3.0-rc1 has none, and stays when
@@ -256,8 +260,9 @@ and the window shows at every start, like the update check's own state.
 
 ## What is sent
 
-One request a day to `api.github.com`, for the project's public list of releases. Nothing about you or your game goes
-with it. **Update** downloads the release's Setup package from GitHub; nothing is sent with that either. Drafts and
+One request at each start, and at most one an hour after that when you are back at the title screen, to
+`api.github.com`, for the project's public list of releases. Nothing about you or your game goes with it. **Update**
+downloads the release's Setup package from GitHub; nothing is sent with that either. Drafts and
 pre-releases are left out, and so are tags that are not a plain version number. Release candidates (`test-0.3.0-rc2`)
 are the exception: with **Offer test builds** on the game offers them all, and a game that is itself a candidate, such
 as `0.3.0-rc1`, is always offered the later ones of its own version. Once the release is out, it takes the place of its
