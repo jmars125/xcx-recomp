@@ -2,12 +2,13 @@
 
 The release notes of each version, newest first. Built by `tools/gather_changelog.py`.
 
-## 0.3.0-rc2 (2026-12-31)
+## 0.3.0-rc3 (2027-01-01)
 
 **Crashes**
 - Textures can no longer overwrite the memory of others (#721, #602, #717, by HK47196)
 - The game no longer closes when, with the F1 menu open, you press Y on the controller and then an arrow key, Enter, Space or Esc on the keyboard (#850, by TechnoOerba)
 - In co-op, the game of the player who made the room no longer crashes when a player who left during a defeat or a fast travel comes back. (#951, by TechnoOerba)
+- Co-op: a rare crash that could close the game in the middle of a long fight (#1024, by TechnoOerba)
 
 **Graphics**
 - Choose Fit interface to widescreen and more game resolutions on the Display tab (#480, by ShannoonRuaaa)
@@ -43,6 +44,7 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 - Cutscene movies keep their original shape on wide and tall displays. Set `movie_aspect = stretch` in xcx.ini to fill the display (#904, by ShannoonRuaaa)
 - The interface fit now chooses full, 21:9 or 16:9 on widescreen frames instead of only 16:9 or stretched (#915, by ShannoonRuaaa)
 - `XCX_DLSS_CHAR_MASK` scales how strongly the DLSS bias mask favors the current frame on things that move on their own (default 100, 0 off) (#916, by ShannoonRuaaa)
+- Grass no longer flickers at a higher Grass distance on some NVIDIA cards (#1027, by TechnoOerba)
 
 **Frame rate and pacing**
 - Adjust First interrupt delay under Virtual core preemption on the Advanced tab (#484, by ShannoonRuaaa)
@@ -168,6 +170,7 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 - The Credits tab is up to date for 0.3.0, and lists the contributors with the most commits first (#1005, by TechnoOerba)
 - What's new shows which box you are reading, has a Credits tab, and changes tabs with L and R (#1007, by TechnoOerba)
 - An update that is withdrawn after you downloaded it is removed at the game's next check for updates, and doesn't install (#1012, by TechnoOerba)
+- The game checks for updates each time you start it; Check for updates on the Game tab turns it off (#1023, by TechnoOerba)
 
 **Mods**
 - A female hairstyle on a male avatar, picked in the character creator with a mod that lists every hairstyle, shows and fits in the field (#500, by WarpedEdge)

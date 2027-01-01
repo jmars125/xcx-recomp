@@ -1,5 +1,5 @@
 {
- "version": "0.3.0-rc2",
+ "version": "0.3.0-rc3",
  "notice": {
   "title": "Keep your install folder",
   "text": "Updates use the game files in it. Setup now takes an extracted 2.0.0 game folder or a .nup file, and no longer NSP, NSZ or XCI files. The folder also works as the game for a second install or another PC."
@@ -309,7 +309,8 @@
    "name": "Crashes",
    "lines": [
     "Textures can no longer overwrite the memory of others",
-    "The game no longer closes when, with the F1 menu open, you press Y on the controller and then an arrow key, Enter, Space or Esc on the keyboard"
+    "The game no longer closes when, with the F1 menu open, you press Y on the controller and then an arrow key, Enter, Space or Esc on the keyboard",
+    "Co-op: a rare crash that could close the game in the middle of a long fight"
    ]
   },
   {
@@ -341,7 +342,8 @@
     "Keep the character pane from jumping left as the pause menu closes on ultrawide screens",
     "Contrast and Saturation sliders in Display > Picture for SDR screens",
     "Cutscene movies keep their original shape on wide and tall displays. Set `movie_aspect = stretch` in xcx.ini to fill the display",
-    "The interface fit now chooses full, 21:9 or 16:9 on widescreen frames instead of only 16:9 or stretched"
+    "The interface fit now chooses full, 21:9 or 16:9 on widescreen frames instead of only 16:9 or stretched",
+    "Grass no longer flickers at a higher Grass distance on some NVIDIA cards"
    ]
   },
   {
@@ -415,7 +417,8 @@
     "The button hints of the F1 menu, the mod catalog and the update windows show the icons you chose under Button Icon Type",
     "The Credits tab is up to date for 0.3.0, and lists the contributors with the most commits first",
     "What's new shows which box you are reading, has a Credits tab, and changes tabs with L and R",
-    "An update that is withdrawn after you downloaded it is removed at the game's next check for updates, and doesn't install"
+    "An update that is withdrawn after you downloaded it is removed at the game's next check for updates, and doesn't install",
+    "The game checks for updates each time you start it; Check for updates on the Game tab turns it off"
    ]
   },
   {
