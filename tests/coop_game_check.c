@@ -696,6 +696,7 @@ static int world_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t *result);
 static int lift_call(uint64_t fn, const uint64_t *a, uint64_t *result);
 static int foe_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint64_t *result);
 static unsigned publishes;
+static int pool_locks, pool_locked;      // how often the action pool's lock was taken, and whether it is held
 static uint64_t published_pool;
 uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
     uint64_t a[8] = {0}, x8 = c->x[8], controller = GAME(CTRL);
@@ -729,7 +730,16 @@ uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
         counted++, counted_by = (int32_t)(uint32_t)a[2], counted_published = (unsigned)a[3];
         put32(a[0] + 0x2c0, get32(a[0] + 0x2c0) + (uint32_t)a[2]);
         return 0;
+    case 0x17322b0:         // a lock is taken, and given back
+        CHECK(!pool_locked, "the lock was taken twice");
+        pool_locks++, pool_locked = 1;
+        return 0;
+    case 0x17322c0:
+        CHECK(pool_locked, "a lock that is not held was given back");
+        pool_locked = 0;
+        return 0;
     case 0x457900:          // the action pool's publisher
+        CHECK(!pool_locked, "the publisher ran under the lock");
         publishes++, published_pool = a[0];
         return 0;
     case 0x1732d30:
@@ -2057,6 +2067,39 @@ static void one_request(void) {         // the game asks for the character itsel
     publishes = 0;
     CHECK(rt_coop_record_publish(&pool) && publishes == 1 && published_pool == GAME(NOTES + 0x800) &&
           pool.x[0] == GAME(NOTES + 0x800) && pool.x[19] == 77, "the pool's publish: %u", publishes);
+    // a ring whose first places are empty although batches are counted: they are passed over, the others stay in order
+    {
+        enum { RINGS_AT = 0x5f88000 };
+        uint64_t (*ring)[0x108] = (void *)(uintptr_t)GAME(RINGS_AT), (*node)[8] = (void *)(uintptr_t)GAME(RINGS_AT + 0x4000);
+        uint64_t map = GAME(NOTES + 0x800);
+        memset(ring, 0, 4 * sizeof *ring), memset(node, 0, 4 * sizeof *node);
+        // the root is node 1; node 0 on its left, node 3 on its right with node 2 on its left
+        put64(map + 0x18, coop_address(node[0])), put64(map + 0x20, coop_address(node[1]));
+        node[1][0] = coop_address(node[0]), node[1][1] = coop_address(node[3]), node[1][2] = map + 0x20;
+        node[0][2] = node[3][2] = coop_address(node[1]);
+        node[3][0] = coop_address(node[2]), node[2][2] = coop_address(node[3]);
+        for (int i = 0; i < 4; i++) node[i][4] = i < 3 ? (uint64_t)i + 1 : (uint64_t)-2, node[i][5] = coop_address(ring[i]);
+        put8(map + 0x98, 1), pool_locks = 0;
+        ring[2][0x100] = 258, ring[2][0x101] = 10;                     // two more than fit: the oldest is at place 12 now
+        for (int i = 0; i < 256; i++) ring[2][i] = 1000 + (uint64_t)i;
+        ring[3][0x100] = 2, ring[3][0x101] = 4, ring[3][5] = 9;        // the last node: place 4 empty, place 5 filled
+        ring[0][0x100] = 3, ring[0][0x101] = 255, ring[0][1] = 7;      // places 255 and 0 empty, place 1 filled
+        ring[1][0x100] = 300, ring[1][0x101] = 5;                      // counted past the ring, and nothing in it
+        CHECK(rt_coop_record_publish(&pool) && publishes == 2, "the pool's publish with rings: %u", publishes);
+        CHECK(ring[0][0x100] == 1 && ring[0][0x101] == 1 && ring[0][1] == 7, "the first ring: %llu from %llu",
+              (unsigned long long)ring[0][0x100], (unsigned long long)ring[0][0x101]);
+        CHECK(ring[2][0x100] == 256 && ring[2][0x101] == 12, "the ring past its places: %llu from %llu",
+              (unsigned long long)ring[2][0x100], (unsigned long long)ring[2][0x101]);
+        CHECK(ring[3][0x100] == 1 && ring[3][0x101] == 5, "the last ring: %llu from %llu",
+              (unsigned long long)ring[3][0x100], (unsigned long long)ring[3][0x101]);
+        CHECK(pool_locks == 1 && !pool_locked, "the lock was taken %d times", pool_locks);
+        CHECK(log_has("were more than fit"), "%s", logged);
+        CHECK(!ring[1][0x100], "the second ring still counts %llu", (unsigned long long)ring[1][0x100]);
+        CHECK(log_has("began with an empty place"), "%s", logged);
+        ring[0][0x100] = 2, ring[0][2] = 8;                            // as it should be: nothing is touched
+        CHECK(rt_coop_record_publish(&pool) && ring[0][0x100] == 2 && ring[0][0x101] == 1, "a whole ring was changed");
+        put64(map + 0x18, 0), put64(map + 0x20, 0), put8(map + 0x98, 0), publishes = 1;
+    }
     pool.x[0] = 0;
     CHECK(!rt_coop_record_publish(&pool) && publishes == 1, "a pool of 0 was published");
     coop_game_room(0, 0);

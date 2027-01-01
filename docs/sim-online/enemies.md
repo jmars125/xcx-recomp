@@ -75,6 +75,10 @@ publisher instead while a session of the add-on runs. The byte stays clear, so n
 category 1 still never leaves (main+0x4568d0, [players.md](players.md)). The receiving game takes the records at
 main+0x44139c, each case finding its actor (main+0x1f57d0) and dropping a record whose actor it does not have.
 
+Each station's batches wait in a ring of 256 places. The game never checks for a full one, and an empty first place
+crashes it (main+0x456f88, seen once on the owner's game). The hook mends the rings under the pool's own lock before the
+publisher looks, and the log says so ("began with an empty place", "were more than fit").
+
 A record about another game's character (a hit on it, a heal, a reaction) goes to that character's game only: the game
 finds the station (main+0x8208c, seven callers) by handing the character's party entry to a lookup by player number
 (main+0x45eb50). In a mission the two are the same. In a room the first joined player has number 1 and stands in party

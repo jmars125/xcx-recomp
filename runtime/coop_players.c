@@ -666,6 +666,45 @@ int rt_coop_skell_copy_target(Cpu *c) {
     return 0;
 }
 
+// Each station's batches wait in a ring: 256 places, how many wait at +0x800, the first one's place at +0x808
+// (main+0x456550 adds one, main+0x456e50 takes one an update and puts it back at the front when the link is busy). The
+// game never checks for a full ring and trusts the count: a first place that is empty ends it (a crash at
+// main+0x456f88, seen once on the owner's game). So before the publisher looks, a ring that counts more than its places
+// is set to the 256 batches still there (the others are overwritten), and empty first places are passed over. The log
+// says how the ring stood. The rings are a map by station (-2: all stations): a node is left, right, parent, the station
+// at +0x20 and its ring at +0x28.
+enum { RING = 256, RING_COUNT = 0x800, RING_FIRST = 0x808, RINGS_MAX = 16 };
+static void ring_mend(uint64_t ring, uint64_t station) {
+    uint64_t count = coop_u64(ring, RING_COUNT), first = coop_u64(ring, RING_FIRST) % RING;
+    if (!count || (count <= RING && coop_u64(ring, (unsigned)first * 8))) return;
+    uint64_t left = count < RING ? count : RING, at = count > RING ? (first + count) % RING : first;
+    while (left && !coop_u64(ring, (unsigned)at * 8)) at = (at + 1) % RING, left--;
+    unsigned filled = 0;
+    for (unsigned i = 0; i < RING; i++) filled += coop_u64(ring, i * 8) != 0;
+    *(uint64_t *)(uintptr_t)(ring + RING_FIRST) = at;
+    *(uint64_t *)(uintptr_t)(ring + RING_COUNT) = left;
+    static int told[2];
+    if (told[count > RING]++ < 8)
+        rt_log("coop: the batches for station %lld %s (%llu counted from place %llu, %u there): %llu left",
+               (long long)station, count > RING ? "were more than fit" : "began with an empty place",
+               (unsigned long long)count, (unsigned long long)first, filled, (unsigned long long)left);
+}
+static void rings_mend(Cpu *c, uint64_t pool) {
+    int locks = coop_u8(pool, 0x98);
+    if (locks) coop_call(c, COOP_MAIN(0x17322b0), pool + 0x78, 0, 0, 0, 0);
+    uint64_t end = pool + 0x20, node = coop_u64(pool, 0x18), next;
+    for (int i = 0; i < RINGS_MAX && node && node != end; i++, node = next) {
+        ring_mend(coop_u64(node, 0x28), coop_u64(node, 0x20));
+        if ((next = coop_u64(node, 8))) {
+            for (uint64_t left; (left = coop_u64(next, 0)); next = left) {}
+        } else {
+            uint64_t at = node;
+            for (next = coop_u64(at, 0x10); next && next != end && coop_u64(next, 0) != at; next = coop_u64(at, 0x10)) at = next;
+        }
+    }
+    if (locks) coop_call(c, COOP_MAIN(0x17322c0), pool + 0x78, 0, 0, 0, 0);
+}
+
 // The action pool (step 10). Hits, attacks, Arts, battle counters and deaths are records of category 2 that the game
 // queues for the other games (main+0x4568d0). The controller's update (main+0x45fd50) hands the queued batches to the
 // pool's publisher (main+0x457900: each station's batch by main+0x456e50, then the reliable ones by main+0x45d694) only
@@ -676,6 +715,7 @@ int rt_coop_skell_copy_target(Cpu *c) {
 int rt_coop_record_publish(Cpu *c) {
     uint64_t pool = c->x[0];
     if (!atomic_load_explicit(&on, memory_order_acquire) || thread != plat_thread_id() || !coop_pointer(pool)) return 0;
+    rings_mend(c, pool);
     coop_call(c, COOP_MAIN(0x457900), pool, 0, 0, 0, 0);
     return 1;
 }
