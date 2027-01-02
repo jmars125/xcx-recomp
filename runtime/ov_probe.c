@@ -93,6 +93,7 @@ static Ov ovs[] = {
     {"time.IsInitialized", "_ZN2nn4time13IsInitializedEv"},
     {"time.UserClock.GetCurrentTime", "_ZN2nn4time23StandardUserSystemClock14GetCurrentTimeEPNS0_9PosixTimeE"},
     {"time.NetworkClock.GetCurrentTime", "_ZN2nn4time26StandardNetworkSystemClock14GetCurrentTimeEPNS0_9PosixTimeE"},
+    {"time.NetworkClock.IsAccuracySufficient", "_ZN2nn4time26StandardNetworkSystemClock20IsAccuracySufficientEv"},
     {"time.SteadyClock.now", "_ZN2nn4time19StandardSteadyClock3nowEv"},
     {"time.ToCalendarTime",
      "_ZN2nn4time14ToCalendarTimeEPNS0_12CalendarTimeEPNS0_22CalendarAdditionalInfoERKNS0_9PosixTimeE"},
@@ -435,6 +436,7 @@ static void probe_time(void) {
     CHECK(CALL("time.UserClock.GetCurrentTime", U(&user)) == 0 && CALL("time.NetworkClock.GetCurrentTime", U(&net)) == 0 &&
           llabs(user - now) <= 2 && llabs(net - now) <= 2, "system clocks %lld/%lld vs %lld", (long long)user,
           (long long)net, (long long)now);
+    CHECK((uint8_t)CALL("time.NetworkClock.IsAccuracySufficient", 0) == 1, "the network clock is not accurate");
     int64_t s1 = (int64_t)CALL("time.SteadyClock.now", 0), s2 = (int64_t)CALL("time.SteadyClock.now", 0);
     CHECK(s1 > 0 && s2 >= s1, "steady clock %lld, %lld", (long long)s1, (long long)s2);
 

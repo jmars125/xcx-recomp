@@ -1042,10 +1042,13 @@ class Build(unittest.TestCase):
         self.assertEqual(press('DOWN')[2], everything[:11])
         self.assertEqual(press('Y')[2], sorted(art, key=lambda i: (-art[i][1], i))[:11])   # by power; alike ones in the game's order
         self.assertEqual(press('Y')[2], sorted(art, key=lambda i: (art[i][2], i))[:11])    # by recharge
-        self.assertEqual([press('X')[2] for _ in range(4)], [[5], [20, 9], sorted(range(40, 51)), []])   # melee, ranged, debuff, healing: none
+        for kind, listed in (('melee', [5]), ('ranged', [20, 9]), ('debuff', sorted(range(40, 51))), ('buff', [31]), ('aura', [])):   # no art has kind 4
+            _, words, arts = press('X')
+            self.assertEqual(arts, listed, kind)
+            self.assertIn('{shown|{kind-%s}|{sort-cooldown}}' % kind, words)
         self.assertIn('{none}', press()[1])
         self.assertEqual(press('A')[0:3:2], (0, []))                                       # nothing to open a popup for
-        press('X', 'X', 'X', 'Y')
+        press('X', 'Y')                                                                    # all kinds again
         self.assertEqual(press('R')[2], [5, 9])
         words = press('DOWN', 'A')[1]
         self.assertTrue({'{who|{art.9}}', '{pc.0}', '{pc.11}'} <= set(words), words)

@@ -3,6 +3,8 @@
 //
 //   mod_check_judge <mods folder> <folder>...
 //   mod_check_judge --check-mod <folder>             xcx.exe --check-mod itself (runtime/mod_check.c)
+//   mod_check_judge --names <folder> <builder>...    the same, which registers a start's capabilities; then capabilities.txt is written
+//                                                    beside the folder, as at a start, and "feature <name>" and "build <name>" printed for each the game has
 // For each folder: "mod <folder>", then
 //   "numbers <1: left out> <why>"          mod_strict.c      a number of its own where only a name goes
 //   "requires <0 met | 1 | 2 no list> <why>"  mod_state.c
@@ -17,9 +19,11 @@
 #include "../runtime/mod_rules.c"
 #include "mod_catalog_notes.h"
 #include "mod_check.h"
+#include "mod_features.h"
 #include "mod_catalog_card.h"
 #include "mod_internal.h"
 #include "mod_json.h"
+#include "mod_make.h"
 #include "mod_page.h"
 #include "mod_strict.h"
 #include "mod_saved_names.h"
@@ -151,6 +155,18 @@ static void script(const char *folder) {
 int main(int argc, char **argv) {
     if (argc >= 2 && !strcmp(argv[1], MOD_CHECK_ARG)) return mod_check_run(argc == 3 ? argv[2] : NULL);
     if (argc < 3) return 2;
+    if (!strcmp(argv[1], "--names")) {
+        if (mod_check_run(argv[2])) return 1;
+        mod_capabilities_publish();
+        for (size_t i = 0; i < sizeof MOD_FEATURES / sizeof *MOD_FEATURES; i++) printf("feature %s\n", MOD_FEATURES[i].name);
+        for (int a = 3; a < argc; a++) {
+            char path[2000], text[200];
+            const int n = snprintf(text, sizeof text, "{\"build\": \"%s\"}", argv[a]);
+            snprintf(path, sizeof path, "%s/mod.json", argv[2]);
+            if (plat_file_write_atomic(path, text, (size_t)n) && mod_make_of(argv[2]) >= 0) printf("build %s\n", argv[a]);
+        }
+        return 0;
+    }
     mods_dir = argv[1];
     mod_capabilities_builtin();
     wasm_make_init(0, NULL);

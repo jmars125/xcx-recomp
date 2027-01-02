@@ -145,6 +145,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Custom enemies](mod-enemies.md) | new kinds of enemies, where they spawn and their Enemy Index entries |
 | [Enemy Index stages](enemy-index-stages.md) | what a mod can set for Enemy Index entries that fill in as you defeat an enemy |
 | [mod.json, field by field](mod-json.md) | every key of every file a mod can have, with its limits |
+| [What a mod can ask of the game](mod-capability-list.md) | every name for `requires`, `features` and `build`, and the first release that has it |
 | [Mod catalog cards](mod-catalog-cards.md) | the optional `mod.json` keys that say what your mod is: pitch, pictures, what it needs and clashes with |
 | [A mod's page in the catalog](mod-page.md) | what a mod's README, changelog and credits show on its page, and the README's own blocks |
 | [Mod state](mod-state.md) | how a mod remembers events, discoveries and collectibles in your save |
@@ -187,6 +188,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Test hooks](testing.md) | automated runs that play the game without anyone at the controller |
 | [Save generator](save-generator.md) | a test save for the end of any chapter, worked out from your own game files |
 | [The Mod Catalog's code](mod-catalog-code.md) | how the catalog is built, and how to add to it |
+| [Capabilities](mod-capabilities.md) | when a change needs a name that mods can require, and how one is added, deprecated and removed |
 | [From an idea to a feature](ideas-and-designs.md) | where ideas and the designs of big features live, and how to move one forward |
 | [Releases and patches](releasing.md) | version numbers, release branches and how a fix reaches the last release |
 

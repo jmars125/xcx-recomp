@@ -288,6 +288,17 @@ class CommandTest(VisitedCase):
         with mock.patch.object(W, 'apply', survey):
             self.assertIn('flag:1:%d=1' % SHED, self.run_state('--after', '3')[0])
 
+    def test_the_places_around_a_probe_of_a_typical_map(self):
+        around = ['flag:1:%d=1' % f for f in (HILL, VALLEY)]     # the missions find Land anyway
+        for typical, probe, want in (([2], 1, around), ([2], 0, []), ([4], 1, []), (None, 1, [])):
+            def the_map(st, *_, typical=typical, probe=probe):
+                st.flags[(1, SITE)] = probe
+                st.typical = st.typical if typical is None else typical     # None: a state without the option
+                return {}
+            with self.subTest(typical=typical, probe=probe), mock.patch.object(W, 'apply', the_map):
+                lines = self.run_state('--after', '3')[0]
+                self.assertEqual([x for x in around if x in lines], want)
+
 
 if __name__ == '__main__':
     unittest.main()

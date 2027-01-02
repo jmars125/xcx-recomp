@@ -141,6 +141,31 @@ static void cursor_update(HWND h) {
     if (h && input_keys_off() && !menu_is_open() && GetForegroundWindow() == h) gfx_window_give_focus();
 }
 
+// ---- the free cursor over the window: hidden while the player is on a controller (input_cursor_hidden)
+// Only with the game in front, either half of a split screen: a game behind other windows, such as a test run, never hides
+// the cursor of someone at work.
+static int cursor_off(HWND h) {
+    if (cur_captured) return 1;
+    if (!input_cursor_hidden() || cur_suspend) return 0;
+    return !gfx_window_background() && (GetForegroundWindow() == h || gfx_window_other_half() == 2);
+}
+
+// Window thread. Windows asks for the cursor (WM_SETCURSOR) only when the mouse moves; one at rest is changed here.
+static void cursor_shown_update(HWND h) {
+    static int was, logged;   // was: the free cursor only, as the mouse camera's capture hides it by itself
+    const int off = cursor_off(h), hidden = off && !cur_captured;
+    POINT p;
+    if (GetCursorPos(&p) && WindowFromPoint(p) == h && SendMessageW(h, WM_NCHITTEST, 0, MAKELPARAM(p.x, p.y)) == HTCLIENT)
+        SetCursor(off ? NULL : LoadCursorW(NULL, (LPCWSTR)IDC_ARROW));
+    if (hidden != was && logged++ < 32) rt_log("input: cursor %s", hidden ? "hidden: a controller is in use" : "shown");
+    was = hidden;
+}
+
+void ikb_cursor_refresh(void) {
+    HWND h = gfx_window_handle();
+    if (h) PostMessageW(h, WM_APP_CURSOR, 0, 0);
+}
+
 int input_cursor_released(void) { return (cur_rel & CUR_REL) != 0; }
 
 void input_cursor_suspend(int on) {
@@ -150,7 +175,18 @@ void input_cursor_suspend(int on) {
 
 // Window procedure hook (gfx_window_win.c calls it first). Returns 1 with *res set when the message is fully handled.
 int input_window_msg(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT *res) {
+    // the keyboard or the mouse in use shows the cursor again
+    if (m == WM_KEYDOWN || m == WM_SYSKEYDOWN || (m > WM_MOUSEMOVE && m <= WM_MOUSELAST)) input_cursor_used();
     switch (m) {
+    case WM_APP_CURSOR:
+        cursor_shown_update(h);
+        *res = 0;
+        return 1;
+    case WM_MOUSEMOVE: {
+        POINT p = {(short)LOWORD(l), (short)HIWORD(l)};
+        if (ClientToScreen(h, &p)) input_cursor_at(p.x, p.y);   // on the screen: a window that moves is no mouse in use
+        break;
+    }
     case WM_CREATE: {
         RAWINPUTDEVICE rid = {.usUsagePage = 1, .usUsage = 2, .dwFlags = 0, .hwndTarget = h};   // generic mouse
         if (!RegisterRawInputDevices(&rid, 1, sizeof rid)) rt_log("input: raw mouse registration failed (%lu)", GetLastError());
@@ -171,7 +207,7 @@ int input_window_msg(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT *res) {
         break;   // DefWindowProc must see WM_INPUT for cleanup
     }
     case WM_SETCURSOR:
-        if (cur_captured && LOWORD(l) == HTCLIENT) { SetCursor(NULL); *res = TRUE; return 1; }
+        if (LOWORD(l) == HTCLIENT && cursor_off(h)) { SetCursor(NULL); *res = TRUE; return 1; }
         break;
     case WM_SYSCOMMAND:   // Alt pressed alone would enter the window menu loop, which stalls the game: Alt is a game key
         if ((w & 0xFFF0) == SC_KEYMENU && l == 0) { *res = 0; return 1; }
@@ -188,6 +224,7 @@ int input_window_msg(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT *res) {
     case WM_ACTIVATEAPP:
         InterlockedExchange(&cur_active, w != 0);
         cursor_update(h);
+        ikb_cursor_refresh();
         break;
     case WM_SETFOCUS: case WM_KILLFOCUS: case WM_SIZE: case WM_MOVE:
         cursor_update(h);

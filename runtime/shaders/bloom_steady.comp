@@ -1,0 +1,46 @@
+#version 450
+// The bloom's bright picture held steady while a temporal upscaler moves the scene by part of a pixel each frame
+// (vk_bloom.c): each texel is averaged with the frames before it. Where the light around a texel changes a lot (a lamp
+// switched, something bright passing), the average is left and the frame's own value taken, so the glow does not
+// trail. A change under about a third is eased in over the offset's cycle. The test compares the light of a 5x5
+// neighborhood: the offset moves light between the texels inside it and changes their sum far less than that of one
+// texel. The limits are wide on purpose: at render scale 50 a lamp is a few pixels, its sum changes more, and narrower
+// limits (0.2 and 0.4) let it flicker again.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D now_tex;   // the bright picture the game drew
+layout(binding = 1) uniform sampler2D old_tex;   // the average so far
+layout(binding = 2, rgba16f) uniform writeonly image2D out_img;
+layout(push_constant) uniform P {
+    float share;   // this frame's share of the average, 1 to take the frame as it is
+} pc;
+
+const float SAME = 0.35, OTHER = 0.6;   // the change of the light around a texel: kept whole below, dropped above
+const float DARK = 0.05;                // light too faint to compare
+
+float light(vec3 c) { return c.r + c.g + c.b; }
+
+// One bad texel (no number, or infinite) would stay in the average and spread: it counts as black.
+vec3 at(sampler2D t, ivec2 q) {
+    vec3 c = texelFetch(t, q, 0).rgb;
+    return any(isnan(c)) || any(isinf(c)) ? vec3(0.0) : c;
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = imageSize(out_img);
+    if (any(greaterThanEqual(p, size))) return;
+    vec3 now = at(now_tex, p);
+    float share = pc.share;
+    if (share < 1.0) {
+        float a = 0.0, b = 0.0;
+        for (int y = -2; y <= 2; y++)
+            for (int x = -2; x <= 2; x++) {
+                ivec2 q = clamp(p + ivec2(x, y), ivec2(0), size - 1);
+                a += light(at(now_tex, q));
+                b += light(at(old_tex, q));
+            }
+        float change = abs(a - b) / (max(a, b) + DARK);
+        share = mix(share, 1.0, smoothstep(SAME, OTHER, change));
+        now = mix(at(old_tex, p), now, share);
+    }
+    imageStore(out_img, p, vec4(now, 1.0));
+}

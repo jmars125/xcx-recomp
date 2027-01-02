@@ -85,6 +85,10 @@ typedef struct {
     char wait_version[MODLIB_VERSION];     // ... this one; may be empty
     int kept;                              // the version before is here (modlib_back); not while it waits to come back
     char kept_version[MODLIB_VERSION];     // ... this one; may be empty
+    // A record of the library's says this installed copy was withdrawn (mod_withdrawn.h): its reason ("broken", ...)
+    // and day, empty without one. some: only certain versions, this one among them, not the whole mod.
+    char withdrawn_reason[16], withdrawn_date[11];
+    int withdrawn_some;
     int same_mod;   // modlib_install_files only: the player said it is the mod in its place, under another name
 } ModLibRow;
 enum { MODLIB_WAITS_NOT, MODLIB_WAITS_UPDATE, MODLIB_WAITS_BACK };
@@ -272,6 +276,9 @@ int modlib_version_whole(const char *dir);
 // on fit what is there. What it left over is deleted when the library is first read. At start-up, before anything reads the mods; does
 // nothing in the second player's copy of the game.
 void modlib_put_back(void);
+// Matches the installed mods against what mod-withdrawn.txt remembers, and logs those a record is about. At start-up,
+// without a network; does nothing in the second player's copy of the game.
+void modlib_withdrawn_start(void);
 // Turns the mod off and deletes its folder, and the version before (not a built-in mod: those are only turned off).
 void modlib_remove(const char *id);
 // The same for every installed part of a library entry in parts (library.ini group), in one job: the catalog shows

@@ -126,6 +126,11 @@ The draw that sums the three blur sizes reads their weights from its constants (
 level other than Original, a copy of those constants with the weights scaled (0, 0.5, 1.5 or 2) is bound in place of
 the game's for that draw (`bloom_scale` and `bloom_copy` in `runtime/vk_exec_draw.c`). No pass is added.
 
+With DLSS or FSR on, the scene moves by part of a pixel each frame, and the glow of thin distant lamps would flicker
+with it. At every level but Off, the samples of the bloom's first step then move with the scene, and one small compute
+pass averages their picture over a few frames (`runtime/vk_bloom.c`; `XCX_BLOOM_STEADY=0` leaves both out, for
+comparisons). Without an upscaler neither happens.
+
 ## Camera rain droplets
 
 In rain the game draws round droplets in a small space just in front of the camera. They follow the view, and on

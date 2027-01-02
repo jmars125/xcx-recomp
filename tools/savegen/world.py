@@ -29,11 +29,12 @@ import places
 from didyoumean import fail, is_number, number, unknown
 from fields import pairs
 from fnlayouts import LAYOUTS
-from gameconst import (BOX_OPENED, COLLECT_REGISTERED, COLLECT_REWARDED, COND_TYPES, FN_SITES, MISSION_INDEX,
-                       OFFER_COL, REWARD_CLAIMED, STEP_INDEX, TASK_ID, ZONES)
+from gameconst import (BOX_OPENED, CHAPTER_ROWS, COLLECT_REGISTERED, COLLECT_REWARDED, COND_TYPES, FLIGHT_FLAG,
+                       FN_SITES, LICENSE_MISSION, MISSION_INDEX, OFFER_COL, REWARD_CLAIMED, STEP_INDEX, TASK_ID, ZONES)
 from rules import OBJECTIVES
 
-KEYS = {'landmarks': 'places found: comma list of all, zones, and kinds (landmark, unexplored, viewpoint, area)',
+KEYS = {'map': 'typical: the map an ordinary player has by then, on the continents the other options leave alone',
+        'landmarks': 'places found: comma list of all, zones, and kinds (landmark, unexplored, viewpoint, area)',
         'fn_sites': 'FrontierNav probes: comma list of all, <zone>, <zone>=<how many>, <site>, <site>=<probe id> (0: '
                     'stays empty), only (no probe elsewhere), and one whole layout: balanced, mining or revenue',
         'tyrants': 'tyrants beaten: comma list of all, continents, and enemy rows',
@@ -71,6 +72,17 @@ PROBE_ROW = 'C6C329D4'          # the FnetVeinList row that needs a probe; 0: th
 # All 65 saves compared from this story value on have a probe at 116 (the 12 before it don't). Four
 # FLD_ConditionList_FNStat rows name the site, but no FLD_GameCondition row uses them, and no script we know of asks.
 SEEN_SITE, SEEN_FROM = 116, 2007
+
+# A typical map (`--map typical`), our own choice: how much of what is in reach a player has done, by how they get
+# around. In reach are tyrants up to the party's level, and sites and boxes up to SLACK levels above it
+# (difficulty.py): a player can run past the enemies there.
+FOOT, SKELL, FLIGHT = range(3)
+SHARES = {FOOT: {SITE: .5, BOX_CLEARS: .15, TYRANT_CLEARS: .1}, SKELL: {SITE: .75, BOX_CLEARS: .5, TYRANT_CLEARS: .25},
+          FLIGHT: {SITE: 1, BOX_CLEARS: .5, TYRANT_CLEARS: .5}}
+SLACK = 10
+SKELL_BY, FLIGHT_BY = 6, 9     # players have a Skell once this chapter is over, and fly after this one
+LED_TO = {2: 2, 4: 4, 5: 5}     # continent: the chapter that takes the player there; the others open with a Skell
+BY_FLIGHT = {110, 320}          # no save compared has a probe here before its Skells fly; all other sites some save has
 
 
 def finished(st, row):
@@ -117,6 +129,7 @@ class Zone:
 
     def __init__(self, world, number_, whole=True):
         self.w, self.number, self.whole = world, number_, whole
+        self.fixed = whole          # chapters and missions may not add to it
         hexes = world.t.rows(HEX_TABLES[number_], ['flg_open', 'seg_type', 'seg_id', 'fieldLoc_id'])
         self.hexes = [h for h in hexes if h['seg_type'] != UNUSED]
         self.unused = [h for h in hexes if h['seg_type'] == UNUSED]
@@ -208,6 +221,30 @@ class Zone:
             self.add(left[0])
         return bool(left)
 
+    def fill(self, stage):
+        """What a typical player has of it at a stage (SHARES): the easiest part of each kind that is in reach."""
+        level, ways = self.w.st.party_level, []
+        if not self.w.st.flags.get((1, FLIGHT_FLAG)):       # a stage counts as flying before the mission is done
+            self.empty |= BY_FLIGHT & set(self.sites)
+        for h in self.hexes:
+            s, site = self.segments.get(h['_id']), self.site_of.get(h['_id'])
+            kind = s['evt_clear_type'] if s else SITE
+            if site and site not in self.empty:
+                ways.append((SITE, self.w.site_difficulty(site), site))
+            elif s and not s[CLEAR_CONDITION]:
+                what = s['evt_clear_value1']
+                if kind == TYRANT_CLEARS:
+                    ways.append((kind, self.w.level(what) + SLACK, h['_id']))
+                elif kind == BOX_CLEARS and self.w.difficulty(what) < 5:
+                    ways.append((kind, self.w.box_difficulty(what), h['_id']))
+        for kind, share in SHARES[stage].items():
+            reach = sorted((hard, i) for k, hard, i in ways if k == kind and hard <= level + SLACK)
+            for _, i in reach[:round(len(reach) * share)]:
+                if kind == SITE:
+                    self.probes[i] = BASIC
+                elif any(s in self.probes for s in self.near[i]):
+                    self.cleared.add(i)
+
     def beat(self, enemy=None):
         """Clear the segments of the zone's tyrants (or of one). A segment no probe shows gets one beside it, or stays
         unbeaten where none may go."""
@@ -249,7 +286,7 @@ class Zone:
 class World:
     def __init__(self, st, tables, difficulty=None):
         self.st, self.t = st, tables
-        self._rate_sites, self._site_difficulty = difficulty, None
+        self._rules, self._site_difficulty, self._box_difficulty = difficulty, None, None
         self.places = places.places(tables)
         self._place = {p['_id']: p for p in self.places}
         veins = tables.by_id('FnetVeinList', ['name'])
@@ -286,8 +323,13 @@ class World:
     def site_difficulty(self, site):
         """How hard a site is to get to; worked out when the first further probe needs it."""
         if self._site_difficulty is None:
-            self._site_difficulty = self._rate_sites(self) if self._rate_sites else dict.fromkeys(SITE_ROWS, 0)
+            self._site_difficulty = self._rules.sites(self) if self._rules else dict.fromkeys(SITE_ROWS, 0)
         return self._site_difficulty[site]
+
+    def box_difficulty(self, box):
+        if self._box_difficulty is None:
+            self._box_difficulty = self._rules.boxes(self)
+        return self._box_difficulty[box]
 
     def difficulty(self, box):
         return self._boxes[box][DIFFICULTY]
@@ -297,6 +339,30 @@ class World:
 
     def find(self, place, found=True):
         self.st.flags[(1, self._place[place]['flg'])] = int(found)
+
+    def map(self, text):
+        """The typical map: the continents no other option names, where the story has been or a Skell goes."""
+        asked = words(text, 'map')
+        for word, _ in asked:
+            if word != 'typical':
+                unknown('map', word, ['typical'])
+        if not asked:
+            return
+        if not self._rules or not self.t.archive:
+            fail('map: typical needs the whole game (--game): the table file alone has no spawn points to rate by')
+        past = {n: finished(self.st, row) for n, row in CHAPTER_ROWS.items()}
+        stage = (FLIGHT if past[FLIGHT_BY] or self.st.flags.get((1, FLIGHT_FLAG)) else
+                 SKELL if past[SKELL_BY] or finished(self.st, LICENSE_MISSION) else FOOT)
+        filled = [z for z in CONTINENTS.values() if z not in self.zones]
+        for z in filled:
+            zone = self.zone(z)
+            zone.fixed = False
+            if stage > FOOT or past.get(LED_TO.get(z)):
+                zone.fill(stage)
+        self.st.typical = filled
+        self.st.notes.append('map: typical of a player at level %d, %s' % (
+            self.st.party_level, ('on foot', 'with a Skell', 'with a Skell that flies')[stage]) if filled else
+            'map: nothing is left for typical: the other options name every continent')
 
     def landmarks(self, text):
         known, zones, kinds = {p['zone'] for p in self.places}, set(), set()
@@ -427,7 +493,7 @@ class World:
             if ty == PROBE and row.get(PROBE_ROW) in site_of:
                 site = site_of[row[PROBE_ROW]]
                 zone = self.raised(self.site_zone[site])
-                if not zone.whole:
+                if not zone.fixed:
                     zone.probes[site] = BASIC
                 if site in zone.probes:
                     sites.setdefault(site, []).append(why)
@@ -438,7 +504,7 @@ class World:
             unmet.append((why, COND_TYPES[ty] if row.get(PROBE_ROW, 1) else 'FrontierNav total'))
         if self.st.story >= SEEN_FROM:
             zone = self.raised(self.site_zone[SEEN_SITE])
-            if not zone.whole and SEEN_SITE not in zone.probes:
+            if not zone.fixed and SEEN_SITE not in zone.probes:
                 zone.probes[SEEN_SITE] = BASIC
                 seen[str(SEEN_SITE)] = 'in every save compared'
                 self.st.notes.append('map: a probe at %d, as in every save compared from story %d on, though nothing '
@@ -452,7 +518,7 @@ class World:
                 sum(round(self.zones.get(n, zone).rate() * 100) for n, zone in zones.items()) // len(numbers) / 100)
             before = [(dict(n.probes), list(n.added), set(n.cleared)) for n in zones.values()]
             while rate() < percent:
-                if not any(n.step() for n in sorted(zones.values(), key=Zone.rate) if not n.whole):
+                if not any(n.step() for n in sorted(zones.values(), key=Zone.rate) if not n.fixed):
                     break
             if rate() < percent:            # out of reach: no use in part of it
                 for (n, zone), was in zip(zones.items(), before):
@@ -461,7 +527,7 @@ class World:
                         del self.zones[n]
                 unmet.append((why, COND_TYPES[SHARE]))
             shares.append({'why': why, 'zone': 'all' if every else z, 'asked': percent, 'rate': rate})
-            kept.append([str(n) for n, zone in sorted(zones.items()) if zone.whole])
+            kept.append([str(n) for n, zone in sorted(zones.items()) if zone.fixed])
         for s in shares:                    # as it ends: a later one can raise it further
             s['rate'] = s['rate']()
         self.st.bypassed += unmet
@@ -532,9 +598,9 @@ def words(text, key):
 
 def apply(st, opts, tables, asks=None, difficulty=None):
     """Write the map the options ask for into the state, and what chapters and missions ask of it (`asks`; None: leave
-    that out); opts = {key: command-line string}; difficulty: a function of the World that gives {site: how
-    hard it is to get to} (difficulty.py; None: further probes go by number). After the missions are written: a segment
-    a mission clears follows them. Returns the report's `map`."""
+    that out); opts = {key: command-line string}; difficulty: what rates sites and boxes (the module difficulty.py;
+    None: further probes go by number). After the missions are written: a segment a mission clears follows them. Returns
+    the report's `map`."""
     opts = {k: str(v) for k, v in opts.items() if v}
     if not opts and not asks and (asks is None or st.story < SEEN_FROM):
         return {}
@@ -543,6 +609,8 @@ def apply(st, opts, tables, asks=None, difficulty=None):
         if key in opts:
             getattr(w, key)(opts[key])
     asked = w.survey(opts['survey']) if 'survey' in opts else {}
+    if 'map' in opts:
+        w.map(opts['map'])
     if asks is not None:
         w.meet(asks)
     return w.finish(asked)

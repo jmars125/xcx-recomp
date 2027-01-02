@@ -63,6 +63,8 @@ jobs:
             base=base/master
           fi
           python tools/pr_checks.py --base "$base"
+      # Here, where the tags are: the list of what mods can ask for keeps what the releases before promised.
+      - run: python tools/mod_capabilities.py --check
 
   tests:
     if: github.event_name != 'push' || github.ref != 'refs/heads/master' || github.repository == 'jmars125/xcx-recomp'

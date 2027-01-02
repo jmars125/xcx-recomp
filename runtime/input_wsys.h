@@ -14,7 +14,12 @@ void ikb_cursor_update(void);                 // what input_cursor_allowed says 
 void ikb_menu_closed(void);                   // the menu closed: a capture that Esc gave up comes back
 void ikb_cursor_claim(void);                  // the player asked for the mouse: captured without a click first
 
+void ikb_cursor_refresh(void);                // what input_cursor_hidden says may have changed
+
 // ---- what input.c provides the back end
+int input_cursor_hidden(void);                // the player is on a controller: no cursor over the window (cursor_idle.h)
+void input_cursor_used(void);                 // the keyboard or the mouse was used: the cursor shows
+void input_cursor_at(int x, int y);           // the free cursor is here, always in the same coordinates (Win32: the screen's, SDL: the window's); window thread
 int input_cursor_allowed(void);               // no text entry or menu open, the mouse camera on, input not disabled
 
 int ikb_glyph_key(int key); // Current unshifted keyboard label, as a supported letter/digit key; mouse buttons, Space, Tab, Shift, Ctrl and the arrow keys as themselves; 0 unsupported.

@@ -675,6 +675,12 @@ site xcx60 main 3126a0 1e270121 1e270121 @page:x11 bd404d67 1e270821
 site xcx60 main 98cc70 1e220120 1e230100
 site xcx60 main 98cc78 540000ed 540000eb
 site xcx60 main 98cc80 1e213800 1e203820 35000008@3 1e2703e0
+# The same tracks' curve between two keys (s0 = (time - key) / gap, s2 the gap in 30 fps frames, s11 = 1.0). A screen that
+# swaps pictures moves its texture offset (track types 2 and 3) a whole picture between keys one frame apart. At a steady
+# 30 the time only lands on the keys; at higher rates the frames in between showed slices of two pictures. Keep the first
+# key until the second one's time when the offset moves 0.05 or more in one frame; slower scrolls stay smooth. w9, s3 and
+# s4 are rewritten before their next read, and no flags are live here.
+site xcx60 main 98ce0c 1e221800 1e221800 1e2b2040 5400000c@16 79401329 121f7929 7100093f 54000001@16 bc5ec103 bc5fc104 1e233883 1e20c063 1e269004 1e240863 1e2b2060 5400000b@16 1e2703e0
 # Map light animation timeline (main+0x982d30, main+0x98303c, main+0x984400): this+0x74 is a raw 1.0f/frame step
 # independent of RenderScene+0x89c; scale by page[+0x4c] at all three frame-step consumers. x8 and scratch FP registers
 # (s2 at 982db0, s1 at 983074/984668) are dead at each site.

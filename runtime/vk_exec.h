@@ -148,6 +148,12 @@ int vk_water_fields(const float *c3, float *o);
 void vk_water_hist_swap(VkDescriptorImageInfo *d);
 void vk_water_hist_pass(VkExec *ex);
 void vk_water_hist_frame(void);
+// vk_bloom.c: the bloom held steady under a temporal upscaler: the frame's offset for the bright pass's samples (0: none,
+// leave the draw), that draw's target noted, its average as the next pass begins, per present.
+int vk_bloom_offset(float j[2]);
+void vk_bloom_drawn(VkExec *ex);
+void vk_bloom_pass(VkExec *ex);
+void vk_bloom_frame(void);
 // vk_bokeh.c (XCX_BOKEH): far bokeh as the game's scaling pass begins, the projection from the scene draws, per present.
 void vk_bokeh_pass(VkExec *ex);
 void vk_bokeh_draw(VkExec *ex);

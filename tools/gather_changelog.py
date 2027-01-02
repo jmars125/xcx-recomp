@@ -12,7 +12,9 @@ lines by area in the release notes' order and prints the body for the release pa
     python tools/gather_changelog.py --release 0.1.23      # at release time: print the notes, add them as a new
                                                            # section at the top of CHANGELOG.md and delete the
                                                            # gathered files, and write release-notes.json, the
-                                                           # data of the game's What's new window (commit the result)
+                                                           # data of the game's What's new window (commit the result).
+                                                           # A full release also fills in the list of what mods can ask
+                                                           # for (docs/mod-capabilities.md)
     python tools/gather_changelog.py --sort-people v0.3.0  # put highlights.md's person: blocks in order: who has the
                                                            # most commits since that release first (needs the network)
 
@@ -41,6 +43,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 import credits  # noqa: E402
+import mod_capabilities  # noqa: E402
 
 CHANGELOG_DIR = ROOT / 'changelog'
 CHANGELOG_FILE = ROOT / 'CHANGELOG.md'
@@ -626,6 +629,8 @@ def main(argv=None):
     ap.add_argument('--dir', type=Path, default=CHANGELOG_DIR, help=argparse.SUPPRESS)
     ap.add_argument('--mods', type=Path, default=MODS_DIR, help=argparse.SUPPRESS)
     ap.add_argument('--changelog', type=Path, default=CHANGELOG_FILE, help=argparse.SUPPRESS)
+    ap.add_argument('--capabilities', type=Path, default=mod_capabilities.SOURCE, help=argparse.SUPPRESS)
+    ap.add_argument('--capability-table', type=Path, default=mod_capabilities.TABLE, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     if args.date and not args.release:
         ap.error('--date goes with --release')
@@ -693,6 +698,12 @@ def main(argv=None):
         shipped = shipped_mods(args.mods)
     except EntryError as e:
         problems.append(str(e))
+    if args.release:
+        try:
+            # a candidate is checked as the release it is for, and fills in nothing: it may still change
+            able, able_news = mod_capabilities.for_release(args.capabilities, re.split('[-+]', args.release)[0])
+        except (mod_capabilities.Wrong, ValueError, OSError) as e:
+            problems.append(f'{args.capabilities.name}: {e}')
     if problems:
         print('\n'.join(problems), file=sys.stderr)
         return 1
@@ -734,6 +745,8 @@ def main(argv=None):
         kept = args.dir / RELEASES_NAME / f'{args.release}.json'
         kept.parent.mkdir(exist_ok=True)
         kept.write_text(json.dumps(notes, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
+        mod_capabilities.write(able, args.capabilities, args.capability_table)
+    print('\n'.join(able_news), file=sys.stderr)
     carried = with_earlier(notes, releases)
     args.notes.write_text(json.dumps(carried, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
     # a release missing here has its file on another branch (docs/releasing.md)

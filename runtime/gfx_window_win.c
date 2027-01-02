@@ -200,6 +200,8 @@ static void give_focus(HWND h, int asked) {
     rt_log("couch: the keyboard goes to the other half%s%s", asked ? ", which asked for it" : "", ok ? "" : ": refused");
 }
 
+int gfx_window_background(void) { return g_background; }
+
 int gfx_window_other_half(void) {
     HWND other = other_half();
     return !other || IsHungAppWindow(other) ? 0 : other == GetForegroundWindow() ? 2 : 1;
