@@ -19,9 +19,9 @@ static int ui_has_group(const ui_groups_t *g, uint64_t group) {
     return 0;
 }
 
-// As the pause pane slides out, its last digits can be wholly off the canvas before its border is
-// drawn (#166). Keep the bounds and shared ancestors of the offscreen elements. They are evidence
-// of a scrolling layer unless the moving border encloses them all under its own parent.
+// As a pane slides out, its last digits can be wholly off the canvas before its border is drawn, as the pause pane's are
+// (#166). Keep the bounds and shared ancestors of the offscreen elements. They are evidence of a scrolling layer unless
+// the moving border encloses them all under its own parent, or sits in a layout of its own (ui_scrolls).
 static void ui_note_offscreen(ui_offscreen_t *o, ui_groups_t g, float lo, float hi, float ylo, float yhi) {
     if (!o->any) {
         *o = (ui_offscreen_t){1, lo, hi, ylo, yhi, g};
@@ -35,8 +35,12 @@ static void ui_note_offscreen(ui_offscreen_t *o, ui_groups_t g, float lo, float 
         if (o->common.of[i] && !ui_has_group(&g, o->common.of[i])) o->common.of[i] = 0;
 }
 
-static int ui_scrolls(const ui_offscreen_t *o, uint64_t group, float lo, float hi, float ylo, float yhi) {
-    return o->any && (!group || o->lo < lo || o->hi > hi || o->ylo < ylo || o->yhi > yhi ||
+// A pane right inside a layout made at run time (layout, see ui_in_pane) lies over no scrolling layer: it slides with its own
+// layout, whatever else the frame draws. On a wide frame the names of enemies in the side areas are off the canvas too, and
+// while the pause menu slid in over the field or out again they held its pane at the 16:9 place (#166). The names cannot be
+// told from a scrolling layer by how they are drawn: the map's segments go through the same depth-sorted list.
+static int ui_scrolls(const ui_offscreen_t *o, uint64_t group, uint64_t layout, float lo, float hi, float ylo, float yhi) {
+    return o->any && !layout && (!group || o->lo < lo || o->hi > hi || o->ylo < ylo || o->yhi > yhi ||
                       !ui_has_group(&o->common, group));
 }
 

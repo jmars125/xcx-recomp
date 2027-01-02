@@ -1016,7 +1016,7 @@ static float ui_shift(uint64_t node, float lo, float hi, float k) {
 // Skell box. A shade over a layer that scrolls past the canvas (the map's tiles, the Affinity Chart's portraits: an
 // element of the list lay wholly off the canvas in this frame or the last) instead
 // keeps its inner end and reaches out to the screen edge (UI_PANE_STRETCH), as moving it would also move the tiles
-// under it. There too only a corner shade counts: zoomed in, the map's tiles are over half the clip width wide, and a
+// under it, unless it sits right inside a run-time list item as the pause pane does (ui_scrolls). There too only a corner shade counts: zoomed in, the map's tiles are over half the clip width wide, and a
 // column of them landing on a side edge while the map scrolls was smeared out to the screen edge for that frame (#90).
 // Returns the side to move an element to.
 #define UI_PANE_STRETCH 2
@@ -1076,8 +1076,8 @@ static int ui_edge_pane(const Cpu *c, float lo, float hi, float ylo, float yhi, 
     if (shade && fabsf(yhi - 1) >= UI_EDGE_EXACT && fabsf(ylo + 1) >= UI_EDGE_EXACT) shade = 0;   // not in a corner
     if (shade) {
         uint64_t layout = ui_list_item && !groups.of[2] ? groups.of[1] : 0;   // the item the pane sits in, or 0
-        if (ui_scrolls(&cur, groups.of[0], lo, hi, ylo, yhi) ||
-            ui_scrolls(&last, groups.of[0], lo, hi, ylo, yhi)) return exact ? UI_PANE_STRETCH : 0;
+        if (ui_scrolls(&cur, groups.of[0], layout, lo, hi, ylo, yhi) ||
+            ui_scrolls(&last, groups.of[0], layout, lo, hi, ylo, yhi)) return exact ? UI_PANE_STRETCH : 0;
         if (rec.panes.n < UI_PANE_MAX) {
             int i = rec.panes.n++;
             rec.panes.lo[i] = lo, rec.panes.hi[i] = hi, rec.panes.ylo[i] = ylo, rec.panes.yhi[i] = yhi;

@@ -205,10 +205,22 @@ static void check_pause_pane(void) {
     ui_offscreen_t off = {0};
     ui_note_offscreen(&off, main_, 1.01f, 1.05f, -0.77f, -0.75f);
     ui_note_offscreen(&off, level, 1.02f, 1.06f, -0.92f, -0.90f);
-    assert(!ui_scrolls(&off, MAIN, 0.239f, 1.081f, -1, -0.48f));
-    // An element of another parent off the canvas is one.
+    assert(!ui_scrolls(&off, MAIN, TOP, 0.239f, 1.081f, -1, -0.48f));
+    assert(!ui_scrolls(&off, MAIN, 0, 0.239f, 1.081f, -1, -0.48f));
+    // For a pane in no layout of its own, an element of another parent off the canvas is one.
     ui_note_offscreen(&off, doll, 1.02f, 1.06f, -0.92f, -0.90f);
-    assert(ui_scrolls(&off, MAIN, 0.239f, 1.081f, -1, -0.48f));
+    assert(ui_scrolls(&off, MAIN, 0, 0.239f, 1.081f, -1, -0.48f));
+    // The pause menu opening over the field, with an enemy's name in the left side area of the wide frame: the pane sits in
+    // a layout of its own and moves all the same (#166).
+    const ui_groups_t name = {{INNER, OTHER}}, none = {{0}};
+    memset(&off, 0, sizeof off);
+    ui_note_offscreen(&off, name, -1.51f, -1.18f, 0.10f, 0.14f);
+    assert(!ui_scrolls(&off, MAIN, TOP, 0.239f, 1.081f, -1, -0.48f));
+    assert(!ui_scrolls(&off, MAIN, TOP, 0.164f, 1.005f, -1, -0.48f));
+    // The shade behind the map's survey rates has no parent and no layout: a segment past the canvas still holds it (#90).
+    memset(&off, 0, sizeof off);
+    ui_note_offscreen(&off, none, 1.12f, 1.40f, -0.20f, 0.10f);
+    assert(ui_scrolls(&off, 0, 0, 0, 1, 0.511f, 1));
 }
 
 int main(void) {
