@@ -82,6 +82,7 @@ value as it is then.
 | 0x79c8b4, 0x79f26c | the window pauses the enemies too, until it closes | left out |
 | 0x79f238 | the window's closing clears the list of spoils | those that came while it was open are kept first |
 | 0x40a58c | a battle's end asks for the window when the list has spoils | the kept ones go into the list before |
+| 0x44b2bc, 0x44b358, 0x44b3ec | a character's buffs and debuffs go into its object's list | the call, then `rt_coop_effects_end`: an entry that ends the list ([enemies.md](enemies.md)) |
 | 0x4568d0 | queues a record for the other games | left out for an online mission's own state |
 | 0x128bc0 | a fast travel to a skip travel id | noted when the map asks for it (the call at 0x562bcc), for the others to make too ([world.md](world.md)) |
 | 0x38fdc8 | a lift platform's update | the platform follows the other games' platforms of its lift ([world.md](world.md), "Lifts") |

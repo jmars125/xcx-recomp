@@ -2664,6 +2664,31 @@ static void owner_companion_skells(void) {
     rt_coop_order_answer(&order);
     CHECK(sk.published == 5, "and it again: %d", sk.published);
     put64(speaker + 0x238, 0), put64(speaker + 0x1d0, was);
+
+    // a character's buffs and debuffs in its object: the list ends with an entry that says so, and only one
+    const uint64_t list = (uint64_t)(uintptr_t)mem_kernel_alloc(0x1410, 16);
+    uint8_t *const effects = (uint8_t *)(uintptr_t)list;
+    memset(effects, 0xaa, 0x1410);
+    put8(list + 0x10, 7), put8(list + 0x60, 18), put64(list + 0x13c0, 2);
+    rt_coop_effects_end(list);
+    int clear = 1;
+    for (int i = 1; i < 0x50; i++) clear &= !effects[0xb0 + i];
+    CHECK(get64(list + 0x13c0) == 3 && effects[0xb0] == 0xff && clear && effects[0x10] == 7 && effects[0x60] == 18 &&
+              effects[0x100] == 0xaa,
+          "two effects and the end: %llu, class %u", (unsigned long long)get64(list + 0x13c0), effects[0xb0]);
+    rt_coop_effects_end(list);              // the game left the list as it was
+    CHECK(get64(list + 0x13c0) == 3 && effects[0x100] == 0xaa, "one end: %llu", (unsigned long long)get64(list + 0x13c0));
+    put64(list + 0x13c0, 0);                // the game wrote it again, with nothing on
+    rt_coop_effects_end(list);
+    CHECK(get64(list + 0x13c0) == 1 && effects[0x10] == 0xff, "no effect is the end alone: %llu, class %u",
+          (unsigned long long)get64(list + 0x13c0), effects[0x10]);
+    memset(effects + 0x10, 1, 0x13b0), put64(list + 0x13c0, 62);
+    rt_coop_effects_end(list);
+    CHECK(get64(list + 0x13c0) == 63 && effects[0x10 + 62 * 0x50] == 0xff, "every class on, and the end still fits");
+    effects[0x10 + 62 * 0x50] = 1;
+    rt_coop_effects_end(list);
+    CHECK(get64(list + 0x13c0) == 63, "a full list stays as it is");
+    mem_kernel_free(effects, 0x1410);
     // the companion boards: the owner reports it once its entry is settled
     CHECK(!coop_players_companions_ride(), "the companion walks");
     put8(entry_at(1) + 0x15, 0), put8(entry_at(1) + 0x16, 0);     // a companion's entry: the settled byte stays 0

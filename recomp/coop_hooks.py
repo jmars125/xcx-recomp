@@ -64,6 +64,8 @@ and main+0x95b48) name the character by party entry, which is another one on eac
 every game knows, and the calls that take them (main+0x441c84, main+0x441bb8) get the entry the character has there.
 A character's spoken answer to a battle order is played by the order's code on its own game alone (main+0x4d948); the hook
 in front of that call also sends it to the other games.
+An object's list of its character's buffs and debuffs is sent entry by entry; after the three calls that write one
+(main+0x44b2bc, main+0x44b358, main+0x44b3ec) it gets an entry that says where it ends.
 Another build gets no hook.
 """
 
@@ -84,11 +86,14 @@ CUE_TO_CALL = 0x6a240                    # the same lookup for a soul voice's cu
 VOICE_SENDS, SEND_TARGET = (0x95b48, 0x6a274), 0x456b78   # a soul voice's request and its cue leave
 VOICE_TAKEN = {0x441bb8: 0x95a88, 0x441c84: 0x6a178}      # and arrive
 ANSWER_CALL, ANSWER_TARGET = 0x4d948, 0x201d40        # a character's spoken answer to a battle order
+# an object takes its character's buffs and debuffs (a player's or companion's, a Skell's, an enemy's): the call, its
+# target, and where in the object the list is
+EFFECTS = {0x44b2bc: (0x43e96c, 0x648), 0x44b358: (0x4382cc, 0x748), 0x44b3ec: (0x43b5cc, 0x380)}
 CALLS = {UPDATE_CALL: UPDATE_TARGET, **LEFT_CALLS, OVER_CALL: OVER_TARGET, DEFEAT_CALL: DEFEAT_TARGET,
          EVENT_CALL: EVENT_TARGET, SPOILS_HOLD: SPOILS_TARGET, SPOILS_RELEASE: SPOILS_TARGET,
          ASKED_CALL: ASKED_TARGET, END_CALL: END_TARGET, CLEAR_CALL: CLEAR_TARGET,
          TO_CALL: TO_TARGET, CUE_TO_CALL: TO_TARGET, **dict.fromkeys(VOICE_SENDS, SEND_TARGET), **VOICE_TAKEN,
-         ANSWER_CALL: ANSWER_TARGET}
+         ANSWER_CALL: ANSWER_TARGET, **{site: target for site, (target, _) in EFFECTS.items()}}
 HOOKS = {
     0x3bb5f0: 'if (rt_coop_start_host(c)) return;',
     0x3bbe90: 'if (rt_coop_start_join(c)) return;',
@@ -145,6 +150,12 @@ WORDS = {
     0x441c84: 0x97f0a13d,     # bl main+0x6a178: a cue that has come, w1: the character
     TO_CALL: 0x940f7299,      # bl main+0x45eb50: a hit, heal, reaction or buff for another game's character
     ANSWER_CALL: 0x9406d0fe,  # bl main+0x201d40 (a voice part, a line, 1)
+    0x44b2bc: 0x97ffcdac,     # bl main+0x43e96c (an object, a character's effects), which goes on in main+0x435990
+    0x44b358: 0x97ffb3dd,     # bl main+0x4382cc: the same for a Skell
+    0x44b3ec: 0x97ffc078,     # bl main+0x43b5cc: the same for an enemy
+    0x43e96c: 0x91192000,     # add x0, x0, #0x648
+    0x4382cc: 0x911d2000,     # add x0, x0, #0x748
+    0x43b5cc: 0x910e0000,     # add x0, x0, #0x380
     END_CALL: 0x9402260e,     # bl main+0xf30e0 (groups 0x38000, 0)
     0x40a58c: 0xa9bf7bfd,     # stp x29, x30, [sp, #-0x10]!
     CLEAR_CALL: 0x97e3931a,   # bl main+0x83ea0 (the list of spoils, 0: all of it)
@@ -235,6 +246,8 @@ def call(mod, address, target):
         return f'f_{target:x}(c); rt_coop_skell_event(c);'
     if site == ANSWER_CALL:
         return f'rt_coop_order_answer(c); f_{target:x}(c);'
+    if site in EFFECTS:
+        return f'{{ uint64_t list = c->x[0] + {EFFECTS[site][1]:#x}; f_{target:x}(c); rt_coop_effects_end(list); }}'
     if site == ASKED_CALL:
         return f'f_{target:x}(c); rt_coop_spoils_asked(c);'
     if site == CLEAR_CALL:

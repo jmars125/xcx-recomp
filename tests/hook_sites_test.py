@@ -299,6 +299,10 @@ class HookSites(unittest.TestCase):
         answer = mod.base + coop_hooks.ANSWER_TARGET
         self.assertEqual(coop_hooks.call(mod, mod.base + coop_hooks.ANSWER_CALL, answer),
                          f'rt_coop_order_answer(c); f_{answer:x}(c);')
+        for off, (target, where) in coop_hooks.EFFECTS.items():
+            writer = mod.base + target
+            self.assertEqual(coop_hooks.call(mod, mod.base + off, writer),
+                             f'{{ uint64_t list = c->x[0] + {where:#x}; f_{writer:x}(c); rt_coop_effects_end(list); }}')
         clear = mod.base + coop_hooks.CLEAR_TARGET
         self.assertEqual(coop_hooks.call(mod, mod.base + coop_hooks.CLEAR_CALL, clear),
                          f'rt_coop_spoils_closing(c); f_{clear:x}(c);')

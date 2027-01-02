@@ -89,6 +89,12 @@ character stands in the entry, and for a companion's copy to the owner's. The se
 object, so they need no change on the receiving game. Played on two games, the joined player alone in a fight for a
 minute: its HP stayed at 1543 of 1543 before, and went 1401, 1245, 943, 444, 274, 0 with the correction.
 
+A character's buffs and debuffs travel in its object as a list, one keyed value for each that is on. On a link that loses
+packets a changed value still arrives, but the news that a key is gone can stay lost (seen in traces of both games, not
+read in the network library). So an effect that had ended could stay on the character in the other game until another effect
+took its place in the list: with 6% of the packets lost, a companion's debuff stood for 31 s after the owner's had ended. `rt_coop_effects_end` (runtime/coop_players.c) adds an entry of class 0xff after the last
+one, where the game's own code stops reading and clears the rest, so an effect's end is a changed value too.
+
 In the game (`r10a2`, the owner standing idle, the joiner attacking a shared enemy, a temporary readout of the owner's
 enemy objects' HP at +0x264): the joiner's hit showed 99 on the enemy's tail, and the owner's enemy went from 61605
 to 61507 HP. No other enemy of the owner's lost HP. The joiner's battle then ended within a few seconds: the owner's
