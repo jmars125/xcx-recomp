@@ -15,12 +15,16 @@ closing a page that goes wrong.
 
 | Key | |
 |---|---|
-| `list` | the list the row goes at the end of: `"intel"`, which has room for two rows of mods |
+| `list` | the list of the game's menu the row goes in: `"intel"`, at its end, with room for two rows of mods, or `"party"`, after Soul Voices, with room for one |
 | `label` | what the row says, `{name}` for a text of the mod's folder. At most 95 bytes, without a backslash (write `é` as it is, not as `\u00e9`); the menu shows the first 63, without the button icons |
 | `screen` | the `.wasm` with the page; it may be the one of `"script"`, `"draw"` or `"decide"` |
 
-Pages need game version 2.0.0. `"mod-screens"` in `"requires"` is needed: a game without pages would show the mod as on, and no row. The rows go to the first mods on the **Load order** tab that
+Pages need game version 2.0.0. `"mod-screens"` in `"requires"` is needed: a game without pages would show the mod as on, and no row. The Party list came later: a row there needs `"party-list"` in `"requires"` as well. The rows go to the first mods on the **Load order** tab that
 want one; the others say so on their page in the Mod Catalog.
+
+Once a save has a Skell the game fills all nine places of the Party list. The tenth is made when the game starts, so a mod with a row there
+that is turned on later shows it in such a save only from the next start (the log says so), and never while a mod has its own copy of the
+menu's layout, `ui/image/03010_mainmenu.wilay`.
 
 ## The module
 
@@ -176,7 +180,7 @@ A mod without a page costs nothing, and one with a page nothing while it is clos
 - `runtime/mod_screen_row.h`: `"menu"` in mod.json, for the game and for `--check-mod`.
 - `runtime/mod_screen.c`: the rows, the page that is up. The game's thread reads the controller and queues presses, the overlay's thread runs the module. The
   menu's update never waits for a mod. `mod_game_page_closed` (`runtime/mod_game.c`) hands a closed page to its mod's script.
-- `runtime/mod_menu_adapter.c` puts the rows into the game's list ([menu-rows.md](menu-rows.md)).
+- `runtime/mod_menu_adapter.c` puts the rows into the game's lists; `runtime/party_layout.c` and `runtime/party_row10.c` make the Party list's tenth ([menu-rows.md](menu-rows.md)).
 - `runtime/game_facts.c`: the facts and names. `runtime/game_party.c` reads the save in play, `runtime/game_tables.c` the game's tables, once, when a mod first asks.
   `runtime/ui/game_pics.cpp`: the pictures; a sheet of the game is loaded when a page first asks for one of its pictures.
 - `runtime/wasm_page.c`: what a page may hold, and the names in its texts. `runtime/mod_texts.c`: a folder's texts by name.

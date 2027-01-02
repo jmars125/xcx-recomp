@@ -33,6 +33,7 @@ For `requires`: what the game has to have for your mod to work.
 | [`mod-choices`](mod-choices.md) | `decide`: your mod makes a choice for the game, such as a squad member's next move. | Not released yet |
 | [`mod-tutorials`](tutorials.md#from-any-mod) | A tutorial of your own in the game's tip window, and what opens it. | 0.3.0 |
 | [`mod-screens`](mod-screens.md) | `menu`: a page of your mod in the game's own menu. | 0.3.0 |
+| [`party-list`](mod-screens.md) | `"list": "party"` in `menu`: the row of your page is in the Party list, not in Intel. | Not released yet |
 | [`page-closed`](mod-screens.md#when-the-page-closes) | `on_page_closed`: your script hears that your page in the game's menu has closed. | Not released yet |
 | [`game-facts`](mod-screens.md#the-party-arts-and-classes) | `fact`, `picture` and names such as `{art.12}`: the party, its arts and classes, with the game's own names and pictures. | Not released yet |
 | [`wasm-mods`](wasm-mods.md) | A script in WebAssembly (`"script": "main.wasm"`). | 0.3.0 |

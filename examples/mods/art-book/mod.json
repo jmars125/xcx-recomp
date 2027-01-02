@@ -6,7 +6,8 @@
   "requires": [
     "wasm-mods",
     "mod-screens",
-    "game-facts"
+    "game-facts",
+    "party-list"
   ],
   "card": {
     "author": "TechnoOerba",
@@ -22,7 +23,7 @@
     ]
   },
   "menu": {
-    "list": "intel",
+    "list": "party",
     "label": "{title}",
     "screen": "main.wasm"
   }

@@ -77,6 +77,7 @@ import avatar_hair  # noqa: E402
 import avatar_beard  # noqa: E402
 import mod_state  # noqa: E402
 import native_ui  # noqa: E402
+import party_row10  # noqa: E402
 import regions  # noqa: E402
 import session_test  # noqa: E402
 import coop_hooks  # noqa: E402
@@ -299,6 +300,7 @@ class Emitter:
         self.session_test = session_test.verified(mod)
         self.coop_hooks = coop_hooks.verified(mod)
         self.native_ui = native_ui.verified(mod)
+        self.party_row10 = party_row10.verified(mod)
         self.starts = starts
         self.patched = patched or {}   # {address: (set index, [replacement words])} (recomp/patches.py)
         self.spins = spins or {}       # {spin wait back-edge: its head} (recomp/patches.py `spin`)
@@ -561,6 +563,8 @@ class Emitter:
                 raise ValueError(f'Session test: hook site {entry:#x} is in a function with an unresolved jump')
             if self.coop_hooks and coop_hooks.entry(mod, entry):
                 raise ValueError(f'Co-op session: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.party_row10 and party_row10.entry(mod, entry):
+                raise ValueError(f'Tenth menu row: hook site {entry:#x} is in a function with an unresolved jump')
             if self.cloth_step and cloth_step.entry(mod, entry):
                 raise ValueError(f'Cloth step: hook site {entry:#x} is in a function with an unresolved jump')
             if self.native_ui and native_ui.entry(mod, entry):
@@ -631,6 +635,8 @@ class Emitter:
             out.append('    rt_mod_menu_invalidate();')
         if self.mod_menu_hook and entry == mod_menu.LABEL_ENTRY:
             out.append('    uint64_t menu_label = rt_mod_menu_label(c->x[0], c->x[1], c->x[2], c->x[3]);')
+        if not all_labels and self.party_row10 and (hook := party_row10.entry(mod, entry)):
+            out.append('    ' + hook)   # after the label hook, which asks about the menu's own view and row
 
         def call(t, a):
             if t in starts:
@@ -1206,6 +1212,7 @@ def main():
     session_test.validate_patches(table)
     coop_hooks.validate_patches(table)
     native_ui.validate_patches(table)
+    party_row10.validate_patches(table)
     if args.mod_menu_hook:
         mod_menu.validate_patches(table)
     avatar_hair.validate_patches(table)

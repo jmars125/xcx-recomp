@@ -23,6 +23,9 @@ const char *ui_text(UiTextId id) { (void)id; return "%s stopped"; }
 int mod_action_toast(const char *owner, const char *text) { (void)owner; snprintf(toast, sizeof toast, "%s", text); return 1; }
 const char *romfs_mods_dir(void) { return root; }
 int romfs_mods_enabled(char (*ids)[65], int cap) { int n = 0; for (int i = 0; i < 8 && n < cap; i++) if (on[i]) snprintf(ids[n++], 65, "%s", on[i]); return n; }
+static int busy, waited;   // busy: that many looks find another thread at the list, and the old one is what there is
+int romfs_mods_settled(void) { return !busy || !--busy; }
+int romfs_mods_numbered(char (*ids)[65], int cap) { return busy ? 0 : romfs_mods_enabled(ids, cap); }
 uint32_t romfs_mods_generation(void) { return gen; }
 uint32_t mod_state_switches(void) { return switches_; }
 uint32_t mod_state_save_loads(void) { return save_loads; }
@@ -52,6 +55,7 @@ void plat_mutex_lock(PlatMutex *m) { (void)m; WANT(!held_lock, "the lock twice")
 void plat_mutex_unlock(PlatMutex *m) { (void)m; held_lock = 0; }
 static uint64_t clock_ns = 5000000000ull;
 uint64_t plat_now_ns(void) { return clock_ns; }
+void plat_sleep_ms(uint32_t ms) { clock_ns += ms * 1000000ull, waited += (int)ms; }
 static uint64_t pad;
 static int32_t stick[2];
 static int blocked;
@@ -127,7 +131,7 @@ int main(int argc, char **argv) {
     mod_screen_rows_update();
     WANT(!mod_screen_rows(MOD_LIST_INTEL) && !mod_screen_live() && !frame(), "a row out of nothing");
     // rows, and why the others have none
-    static const struct { const char *mod, *why; } bad[] = {{"bad-list", "its \"list\" has to be"}, {"bad-label", "it has no \"label\""}, {"bad-file", "its \"screen\" has to be the name"}, {"no-needs", "the mod needs \"mod-screens\""}, {"bad-kind", "it has to be an object"}};
+    static const struct { const char *mod, *why; } bad[] = {{"bad-list", "its \"list\" has to be"}, {"no-list", "needs \"party-list\""}, {"bad-label", "it has no \"label\""}, {"bad-file", "its \"screen\" has to be the name"}, {"no-needs", "the mod needs \"mod-screens\""}, {"bad-kind", "it has to be an object"}};
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
         on[0] = bad[i].mod, gen++, no_row = 0;
         mod_screen_rows_update(), mod_screen_watch();
@@ -139,6 +143,22 @@ int main(int argc, char **argv) {
     mod_screen_rows_update(), mod_screen_watch();
     WANT(mod_screen_rows(MOD_LIST_INTEL) == 2 && no_row == 1 && heard("that list has no room"), "%d rows", nrows);
     WANT(!strcmp(mod_screen_label(MOD_LIST_INTEL, 0), "A row") && !strcmp(mod_screen_label(MOD_LIST_INTEL, 1), "{gone}") && !*mod_screen_label(MOD_LIST_INTEL, 2), "labels");
+    // Party's list has room for one, whatever Intel's holds; at boot a row counts though its .wasm isn't there yet
+    WANT(mod_screen_wanted(MOD_LIST_INTEL) && !mod_screen_wanted(MOD_LIST_PARTY), "wanted");
+    on[1] = "p", on[2] = "q", on[3] = "b", gen++, no_row = 0;
+    WANT(mod_screen_wanted(MOD_LIST_PARTY), "not wanted");
+    // another thread is at the list: waited for, and not for ever
+    busy = 40, waited = 0;
+    WANT(mod_screen_wanted(MOD_LIST_PARTY) && waited >= 38 && waited < 45 && !heard("was busy"), "busy for a while: waited %d", waited);
+    busy = 1 << 30, waited = 0;
+    WANT(!mod_screen_wanted(MOD_LIST_PARTY) && waited == 2000 && heard("was busy"), "busy for good: waited %d", waited);
+    busy = 0;
+    mod_screen_rows_update(), mod_screen_watch();
+    WANT(mod_screen_rows(MOD_LIST_INTEL) == 2 && mod_screen_rows(MOD_LIST_PARTY) == 1 && no_row == 1 && !strcmp(mod_screen_label(MOD_LIST_PARTY, 0), "Ours"), "Party's row");
+    WANT(mod_screen_answer(MOD_LIST_PARTY, 0, 0) && !mod_screen_answer(MOD_LIST_PARTY, 1, 0), "Party's answers");
+    on[1] = "none", on[2] = "b", on[3] = "c", gen++, no_row = 0;
+    mod_screen_rows_update(), mod_screen_watch();
+    WANT(heard("that list has no room"), "c again");
     const int had = reads;
     mod_screen_rows_update(), mod_screen_watch();
     WANT(reads == had && no_row == 1, "read again");
@@ -244,7 +264,15 @@ int main(int argc, char **argv) {
     memset(&fake, 0, sizeof fake), pad = 1, stick[0] = 20000, mod_screen_open(MOD_LIST_INTEL, 0), said[0] = 0;
     for (int i = 0; i < 170; i++) tick(2, 10), frame();
     WANT(!mod_screen_up() && !fake.inputs && heard("B was held"), "a stuck stick");
-    stick[0] = 0, open_a();
+    stick[0] = 0;
+    // a page in Party's list opens, closes itself and tells its mod's script like one in Intel's
+    on[0] = "q", gen++, mod_screen_rows_update(), memset(&fake, 0, sizeof fake), told = 0, pad = 1;
+    WANT(mod_screen_answer(MOD_LIST_PARTY, 0, 6) && mod_screen_up() && blocked && !told, "Party's page is not open");
+    tick(1, 16), tick(0, 16);
+    WANT(frame() && fake.open == 1 && fake.starts == 1 && fake.draws == 1, "its first frame");
+    fake.close_at = WASM_SCREEN_INPUT + 1, tick(2, 16);
+    WANT(!frame() && !mod_screen_up() && !blocked && !fake.open && told == 1 && !strcmp(told_id, "q"), "Party's page closed: heard %d times, for %s", told, told_id);
+    on[0] = "a", gen++, mod_screen_rows_update(), open_a();
     // names and what was left out
     WANT(!strcmp(mod_screen_text("row", NULL), "A row") && !mod_screen_text("no", NULL), "names");
     WANT(!strcmp(mod_screen_text("art.9", NULL), "Nine") && !strcmp(mod_screen_text("art.9.range", NULL), ""), "the game's names come first, an empty one too");

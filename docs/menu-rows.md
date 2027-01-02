@@ -39,27 +39,66 @@ The eight main rows, with the number of children:
 
 | Row | Children | Notes |
 | --- | --- | --- |
-| Party | 9 | 7 shown on a new save; the two Skell rows are hidden until the game's Skell flag (see below) is set |
+| Party | 9 | 7 shown on a new save; the two Skell rows are hidden until the game's Skell flag (see below) is set; a mod's page ([mod-screens.md](mod-screens.md)) adds one after Soul Voices |
 | Missions, Map, Active Members | none | open their screen |
 | Intel | 6 | children at `0x2762f00` (span `0x2762d90`), Achievements last; the Feats mod appends a seventh, Feats, and mods' pages ([mod-screens.md](mod-screens.md)) add up to two rows after it |
 | Online | 5 | the mod menu appends a row when it is built in and a page is registered, and two for the runtime's own rows: co-op's Return to Squad Leader ([sim-online/world.md](sim-online/world.md) "The range") and Disconnect ([sim-online/addon.md](sim-online/addon.md) "Disconnect") |
 | Save | none (see menu-load-game.md: it becomes the Data row with two children) | opens the Save screen |
 | System | 6 | has the red new-item dot |
 
-The Online and Intel extras (`runtime/mod_menu_adapter.c`) share one copy of the eight parent rows: each menu build
-starts from the game's table, and the copy points the Online row, the Intel row or both at their longer child lists. A
-synthetic row uses its parent's plain handler and its label id; the label hook swaps in our text. The Online row's choose
+The Online, Intel and Party extras (`runtime/mod_menu_adapter.c`) share one copy of the eight parent rows: each menu build
+starts from the game's table, and the copy points each of these rows that has extras at its longer child list. A
+synthetic row uses its parent's plain handler and its label id (the page's row in Party's list uses Intel's); the label hook swaps in our text. The Online row's choose
 hook catches the mod page's row and Return to Squad Leader before the handler runs, so the menu stays open on the sub-list.
-Feats and Disconnect open something of their own instead: the handler's op 6 opens it, and the menu waits (op 4) until it has
-closed, so no button meant for it reaches the list. The runtime's rows and Feats have a mark in their `this` adjustment, by
-which an entry hook on the handler answers for them (`rt_mod_menu_row`, `rt_feats_row`).
+Feats, Disconnect and mods' own pages in Intel's and Party's lists ([mod-screens.md](mod-screens.md)) open something of their own instead: the handler's op 6 opens it, and the menu waits (op 4) until
+it has closed, so no button meant for it reaches the list. The runtime's rows, Feats and those pages have a mark in their `this`
+adjustment, by which an entry hook on the handler answers for them (`rt_mod_menu_row`, `rt_feats_row`, `rt_mod_screen_row`).
 
 Every sub-list shares one layout and has nine slots. The layout has exactly eight main rows and nine sub rows
-(`mc_MenuTitle01..08`, `mc_SubMenuTitle01..09`; probing 09 or higher on the main list finds nothing). There is no way to
-add a ninth main row from a hook: the panes are layout data, and no call that creates or moves a pane was found. The
+(`mc_MenuTitle01..08`, `mc_SubMenuTitle01..09`; probing 09 or higher on the main list finds nothing). A hook alone can't
+add a row: the panes are layout data, and no call that creates or moves a pane was found. With a changed copy of the layout it can; "A tenth
+sub-list row" below is how the Party list gets one. The
 table code builds only two levels: the list builder takes level 0 or 1 and does nothing for another value, so a child
 row's own child list is never opened. A third level would mean refilling the sub-list from a hook when a folder-like row is
 chosen and handling Back; that was not tried.
+
+## A tenth sub-list row
+
+Once a save has a Skell the game shows all nine Party rows, so the row of a mod's page there
+([mod-screens.md](mod-screens.md)) needs a tenth. Two pieces make it (`runtime/party_layout.c` and `runtime/party_row10.c`), for a mod that
+wants the row and is on. The layout is made when that is so at the start of the game and stays for the run; a mod turned off later leaves the
+row bound and hidden:
+
+**The layout.** `ui/image/03010_mainmenu.wilay` is served with an edited copy, made from the game's own file at its first
+load in a run, as for the creator's list ([creator-layout.md](creator-layout.md) has the format). It is kept in `<profile>/party-layout/`
+(about 120 KB) and compared with a fresh one each run. An enabled mod's copy of the file wins.
+
+- `mc_SubMenuTitle` gets a tenth child, `mc_SubMenuTitle10`: the 09 row's symbol once more, 0.025 (one row) further down.
+  Symbols are numbered in the order the tree is walked, and the display lists and the instance table use those numbers, so
+  the new symbol goes in after row 01 and the ones behind it move up by one.
+- `mc_FrameSub` is the line with a ring at each row, in four pictures (5, 6, 7 and 9 rings); the labels `lay01` to `lay09`
+  show one of them. A new label `lay10`, frames 51 to 55, shows the 5-ring picture and, four rows down, the 6-ring one.
+
+**The row.** The menu's view (menu `+0x98`) keeps its nine sub rows (0xb8 bytes each) at `+0x680`, with the selected row's
+number right behind them at `+0xcf8`. The list of shown children (menu `+0x1160`, count at `+0x1188`) holds ten. The tenth
+row lives in a small view of ours, as its row 0, bound with the game's own code (`0x66c69c` clear, `0x66a9e0` bind). Entry
+hooks then send the game's functions there:
+
+| Function | What it does | For the tenth row |
+| --- | --- | --- |
+| `0x66ab00`, `0x669c50` | last step of the view's set-up; the view's end | the row is bound, released |
+| `0x66ba60` | every row's animation, once a frame | steps ours too |
+| `0x66be9c` | plays `lay%02d` for the number of rows | hides the row when there are fewer than ten |
+| `0x66bee8`, `0x66bf80`, `0x66c0e8`, `0x66c134` | a row's label, gray, "is it gray", red dot | row 9 becomes row 0 of our view |
+| `0x66c27c`, `0x66c380`, `0x66c3d4` | chosen animation, highlight again, "is it running" | on our view while the tenth row is selected |
+| `0x66c16c`, `0x66c208` | select a row, select none | split between the two views |
+
+The menu also keeps each child's red dot and gray state in room for nine per main row (12 bytes each from `+0x11ac`, 0x78
+per main row), so a tenth child shares the next main row's. Return to Skell, the tenth child here, never has a dot;
+`0x83bbc0` and `0x66c134` are answered so. Its gray state is worked out anew each frame and is right.
+
+When the layout has no tenth row (a mod's copy, or the mod was turned on after the start), the mod's row hides itself while the nine game
+rows are shown, and the log says so.
 
 ## Handlers
 

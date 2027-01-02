@@ -704,6 +704,7 @@ int mod_whole_check_all(void) {
     // "menu": a mod's page in the game's menu, in a build with the menu's hooks (docs/mod-screens.md)
     mod_capability_set("mod-screens", rt_mod_menu_capable());
     mod_capability_set("game-facts", rt_mod_menu_capable());   // fact, picture and the game's names in texts, newer than pages
+    mod_capability_set("party-list", rt_mod_menu_capable());   // a page's row in the Party list, newer than the Intel list's
     mod_capability_set("page-closed", rt_mod_menu_capable());   // on_page_closed, newer than the pages
     // the runtime's feature for every hairstyle in the character creator, in a build with its hooks (docs/character-creator.md)
     mod_capability_set(AVATAR_HAIR_FEATURE, avatar_beard_hooks_built());

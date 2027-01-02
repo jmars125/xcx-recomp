@@ -35,6 +35,7 @@ import mod_state  # noqa: E402
 import enemy_index  # noqa: E402
 import layout_files  # noqa: E402
 import native_ui  # noqa: E402
+import party_row10  # noqa: E402
 import regions  # noqa: E402
 import romfs_mods  # noqa: E402
 import coop_hooks  # noqa: E402
@@ -232,6 +233,15 @@ class HookSites(unittest.TestCase):
     def test_regions(self):
         self.check(regions)
         self.mismatch(regions)
+
+    def test_party_row10(self):
+        self.check(party_row10)
+        self.mismatch(party_row10)
+        self.refuses(party_row10, party_row10.WORDS)
+        # every entry it lists is hooked, and only those
+        mod = FakeModule(party_row10)
+        self.assertEqual({a for a in party_row10.WORDS if party_row10.entry(mod, BASE + a)}, set(party_row10.SITES))
+        self.assertEqual(party_row10.entry(mod, BASE + 0x66ab04), '')
 
     def test_session_test(self):
         self.check(session_test)

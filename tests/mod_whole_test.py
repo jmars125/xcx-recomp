@@ -101,7 +101,7 @@ class ModWhole(unittest.TestCase):
 
     def test_check_mods_registers_the_pages_of_mods_as_the_build_has_them(self):
         """on in a build with the menu's hooks, off in one without (docs/mod-screens.md)"""
-        for name in 'mod-screens', 'page-closed', 'game-facts':
+        for name in 'mod-screens', 'page-closed', 'game-facts', 'party-list':
             self.assertIn(f'log mods: capability {name} on', self.run_check('check-all'))
             self.assertIn(f'log mods: capability {name} off', self.run_check('check-all', XCX_TEST_NO_MENU_HOOKS='1'))
 

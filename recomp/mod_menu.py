@@ -1,4 +1,4 @@
-"""Opt-in main-menu rows (Online's and Intel's lists) for the inspected XCX DE 2.0.0 image."""
+"""Opt-in main-menu rows (Online's, Intel's and Party's lists) for the inspected XCX DE 2.0.0 image."""
 import hashlib
 
 BUILD_ID = 'ec4ed46bbc4a9ebbe7ce0af7a4a8ebbc09e5724a'

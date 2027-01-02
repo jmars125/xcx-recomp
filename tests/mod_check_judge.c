@@ -170,7 +170,7 @@ int main(int argc, char **argv) {
     mods_dir = argv[1];
     mod_capabilities_builtin();
     wasm_make_init(0, NULL);
-    mod_capability_set("game-events", 1), mod_capability_set("chest-events", 1), mod_capability_set("mod-tutorials", 1), mod_capability_set("mod-rules", 1), mod_capability_set("mod-screens", 1), mod_capability_set("page-closed", 1), mod_rules_capabilities(1), mod_capability_set("mod-choices", 1), mod_capability_set("game-facts", 1), mod_capability_set("creator-hairstyles", 1), mod_capability_set("creator-facial-hair", 1);   // boot.c's
+    mod_capability_set("game-events", 1), mod_capability_set("chest-events", 1), mod_capability_set("mod-tutorials", 1), mod_capability_set("mod-rules", 1), mod_capability_set("mod-screens", 1), mod_capability_set("page-closed", 1), mod_rules_capabilities(1), mod_capability_set("mod-choices", 1), mod_capability_set("game-facts", 1), mod_capability_set("party-list", 1), mod_capability_set("creator-hairstyles", 1), mod_capability_set("creator-facial-hair", 1);   // boot.c's
     for (int a = 2; a < argc; a++) {
         const char *folder = argv[a];
         char why[600];

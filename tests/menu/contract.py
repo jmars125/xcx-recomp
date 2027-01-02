@@ -13,12 +13,12 @@ stubs=['#include "cpu.h"','#include <stdlib.h>','#include <string.h>','#include 
 for x in sorted(refs):
  code={0x700040b93c:'c->x[0]=4;',0x700040ba84:'c->x[0]=0;',0x70005f2aa4:'c->x[0]=2;',0x700083b998:'c->x[0]=guard;',0x700040bc48:'++feedback;',0x700066c27c:'++transition;',0x7000560464:'++shown;',0x7000917160:'++message_calls;',0x700091720c:'assert(!strcmp((const char*)c->x[1],"Original label"));++raw_calls;for(int i=0;i<19;++i)c->x[i]=i;'}.get(x,'abort();')
  stubs.append(f'void f_{x:x}(Cpu *c){{(void)c;{code}}}')
-stubs+=['#include "folder_text.h"','int feats,pages,answered[3];int mod_screen_rows(int list){(void)list;return pages;}','void mod_screen_rows_update(void){}',   # runtime/mod_screen.c
+stubs+=['#include "folder_text.h"','int feats,pages,answered[3];extern int party;int mod_screen_rows(int list){return list?party:pages;}','void mod_screen_rows_update(void){}',   # runtime/mod_screen.c
  'const char *mod_screen_label(int list,int i){(void)list;return i?"Page 1 "\n"1234567890123456789012345678901234567890123456789012345"\n"\\xc3\\xaex":"Page 0";}',
  '#include "ui_text.h"','const char *ui_text(UiTextId id){return id==UI_NATIVE_DISCONNECT?"Disconnect":"";}',   # runtime/ui_text.c
  'int feats_on(void){return feats;}','FolderTexts feats_row_text;','const char *folder_text(const FolderTexts *t,int i){(void)t;(void)i;return "Feats";}',   # runtime/feats.c, folder_text.c
  'int rt_feats_row(Cpu *c){if((c->x[0]&7)!=2)return 0;c->x[0]=43;return 1;}',   # runtime/feats_tutorial.c
- 'int rt_load_menu_label(Cpu *c){(void)c;return 0;}',   # docs/menu-load-game.md: another hook in the label function
+ 'int rt_load_menu_label(Cpu *c){(void)c;return 0;}','int rt_party_row10(Cpu *c,int what){(void)c;(void)what;return 0;}',   # docs/menu-load-game.md: another hook in the label function
  'int mod_screen_answer(int list,int i,uint32_t op){answered[0]=list;answered[1]=i;answered[2]=(int)op;return 42;}']
 (out/'stubs.c').write_text('\n'.join(stubs)+'\n');(out/'mod_menu_config.h').write_text('#define MOD_MENU_HOOKS 1\n')
 subprocess.run(['clang','-std=gnu11','-O1','-g','-DXCX_NO_TEST_HOOKS','-I'+str(out),'-Iruntime',out/'paths.c',out/'stubs.c','tests/menu/adapter.c','runtime/mod_menu_adapter.c','runtime/mod_menu.c','runtime/mod_settings.c','tests/mods/settings_io.c','-o',out/'test'],cwd=ROOT,check=True);subprocess.run([out/'test'],check=True)

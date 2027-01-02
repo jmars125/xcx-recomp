@@ -28,7 +28,7 @@ class ModScreen(unittest.TestCase):
         mods = {   # the mod.json, and what its .wasm holds: the library mod_screen_check.c plays
             'a': ({'menu': {**row, 'label': '{row}'}, 'requires': needs}, 'a'), 'b': ({'menu': {**row, 'label': '{gone}'}, 'requires': needs}, 'x'),
             'c': ({'menu': row, 'requires': needs}, 'a'), 'no-page': ({'menu': {**row, 'label': 'Plain'}, 'requires': needs}, 'n'), 'none': ({'name': 'No page'}, 'a'),
-            'no-file': ({'menu': row, 'requires': needs}, None), 'bad-list': ({'menu': {**row, 'list': 'party'}, 'requires': needs}, 'a'),
+            'no-file': ({'menu': row, 'requires': needs}, None), 'p': ({'menu': {**row, 'list': 'party', 'label': 'Ours'}, 'requires': [*needs, 'party-list']}, None), 'q': ({'menu': {**row, 'list': 'party'}, 'requires': [*needs, 'party-list']}, 'a'), 'no-list': ({'menu': {**row, 'list': 'party'}, 'requires': needs}, 'a'), 'bad-list': ({'menu': {**row, 'list': 'map'}, 'requires': needs}, 'a'),
             'bad-label': ({'menu': {**row, 'label': ''}, 'requires': needs}, 'a'), 'bad-file': ({'menu': {**row, 'screen': '../a.wasm'}, 'requires': needs}, 'a'),
             'no-needs': ({'menu': row, 'requires': ['wasm-mods']}, 'a'), 'bad-kind': ({'menu': 'main.wasm', 'requires': needs}, 'a')}
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:

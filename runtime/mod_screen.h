@@ -1,5 +1,6 @@
 // Pages mods open from the game's menu (docs/mod-screens.md). A mod whose mod.json has
-//     "menu": {"list": "intel", "label": "{title}", "screen": "main.wasm"}      (and "requires": ["mod-screens"])
+//     "menu": {"list": "intel" or "party", "label": "{title}", "screen": "main.wasm"}      (and "requires": ["mod-screens"],
+// with "party-list" as well for the Party list)
 // has a row in that list of the main menu; choosing it opens a full page the mod draws and the pad steers.
 //
 // Two threads. The game's asks once a frame while the menu waits (mod_screen_tick): it reads the pad, makes presses and key repeats of
@@ -14,12 +15,15 @@
 extern "C" {
 #endif
 
-enum { MOD_LIST_INTEL, MOD_LISTS };
-enum { MOD_ROWS_INTEL = 2 };   // rows a list has room for (nine show at once)
+enum { MOD_LIST_INTEL, MOD_LIST_PARTY, MOD_LISTS };
+enum { MOD_ROWS_INTEL = 2, MOD_ROWS_PARTY = 1 };   // rows a list has room for (nine show at once, ten with party_row10.c)
 
 // ---- the rows, on the menu's thread
 // Reads the enabled mods' mod.json again when they changed; else two loads. Called before the menu's lists are built.
 void mod_screen_rows_update(void);
+// Whether a mod that is on wants a row in that list, also one whose .wasm is still being made ready: for what the game reads only at its
+// start. Reads files, at boot, after the capabilities are registered (a mod whose "requires" is not known yet is left out).
+int mod_screen_wanted(int list);
 // Once a frame, on the overlay's thread: tells on the Mods tab which mods get no row. Three loads while nothing changed.
 void mod_screen_watch(void);
 int mod_screen_rows(int list);                          // how many a list has, in load order

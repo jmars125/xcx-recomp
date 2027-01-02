@@ -238,6 +238,8 @@ TESTS = [
     (['tests/wasm_page_test.py', '-v'], BOTH, [], "runtime/wasm_page.c: what a mod's page may hold, names and their parts, with wild numbers and random bytes"),
     (['tests/screen_page_test.py', '-v'], BOTH, [], "runtime/ui/screen_page.cpp: a mod's page as painted, the game's pictures in it too, with Dear ImGui and no window"),
     (['tests/bc7_dec_test.py', '-v'], BOTH, [], "runtime/bc7_dec.c: random blocks of every mode, against a second decoder written from the format"),
+    (['tests/party_row10_test.py', '-v'], BOTH, [], "runtime/party_row10.c: a tenth row of the menu's lists on a made-up menu: which calls go to it, the cursor, no red dot"),
+    (['tests/party_layout_test.py', '-v'], BOTH, [], "runtime/party_layout.c: a made-up menu layout gets its tenth row, others are refused, and none is read or written past its end"),
     (['tests/mod_screen_test.py', '-v'], BOTH, [], "runtime/mod_screen.c: which mods get a row in the game's menu, what of the pad a page hears, a page that is stopped"),
     (['tests/mod_box_test.py', '-v'], BOTH, [], "runtime/ui/mod_box.cpp: a mod's box as painted, with Dear ImGui and no window"),
     (['tests/mod_draw_test.py', '-v'], BOTH, [], "runtime/mod_draw.c: which mods get a box, when each is asked, one that is stopped, where boxes go"),

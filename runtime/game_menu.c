@@ -30,7 +30,7 @@
 #define F_MSG_TEXT (MAIN + 0x3de0e4)   // (text table, message id) -> UTF-8 text
 #define MENU_TABLE 0x100
 #define LEVELS 2
-#define SLOTS 10                       // main list 8, sub-lists 9
+#define SLOTS 10                       // main list 8, sub-lists 9, or 10 with a mod's page in Party
 #define TEXT_MAX 48
 #define MAIN_ROWS 8                    // the main list always has eight rows (docs/menu-rows.md)
 

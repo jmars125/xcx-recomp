@@ -1,10 +1,12 @@
 // Checked XCX DE 2.0.0 main-menu child adapters: up to three rows after the Online row's five (a registered mod page,
-// mod_menu.c, and the runtime's own two, mod_menu_runtime_row) and, after Intel's six, Feats (feats.c) and the mods' pages
-// (mod_screen.h): nine rows at most, all that a list shows. They share one copy of the eight parent rows, and either list
-// can be installed without the other. All guest access is synchronous on the menu's own thread.
+// mod_menu.c, and the runtime's own two, mod_menu_runtime_row), after Intel's six Feats (feats.c) and the mods' pages
+// (mod_screen.h), nine rows at most in both, and one page in Party's list, its tenth row (party_row10.h). They share one copy of
+// the eight parent rows, and each list can be installed without the others. All guest access is synchronous on the menu's own thread.
 #include "host.h"
 #include "mod_menu.h"
 #include "mod_screen.h"
+#include "party_layout.h"
+#include "party_row10.h"
 #include "feats.h"
 #include "feats_tutorial.h"
 #include "ui_text.h"
@@ -22,7 +24,7 @@ extern const char rt_game_name[];
 #define PARENTS (MAIN+0x2763140)
 #define ONLINE_KIDS (MAIN+0x2762e10)
 #define INTEL_KIDS (MAIN+0x2762f00)
-enum {INTEL_ROW=4,ONLINE_ROW=5};
+enum {PARTY_ROW=0,INTEL_ROW=4,ONLINE_ROW=5};
 static atomic_flag init_lock=ATOMIC_FLAG_INIT;
 static atomic_uintptr_t storage;
 // Eight parent descriptors, the five Online children and up to three rows of ours, their copied captions and stand-in
@@ -35,18 +37,24 @@ enum {OURS=1+MOD_MENU_RUNTIME_ROWS};
 #define CHILDREN_SIZE ((5+OURS)*0x30)
 #define CAPTIONS (PARENTS_SIZE+CHILDREN_SIZE)
 #define WORDS (CAPTIONS+OURS*48)
-#define LAYOUT (WORDS+OURS*8)   // u32: the child index of each row of ours or -1, then the pages' number and Feats'
-#define INTEL (LAYOUT+((OURS+2)*4+15)/16*16)
+#define LAYOUT (WORDS+OURS*8)   // u32: the child index of each row of ours or -1, then the pages' number, Feats' and Party's
+#define INTEL (LAYOUT+((OURS+3)*4+15)/16*16)
 enum {INTEL_OWN=6,INTEL_MORE=1+MOD_ROWS_INTEL};
 #define INTEL_CAPTION (INTEL+(INTEL_OWN+INTEL_MORE)*0x30)
 #define INTEL_WORD (INTEL_CAPTION+INTEL_MORE*64)
-#define BLOCK_SIZE (INTEL_WORD+INTEL_MORE*8)
+// Then Party's nine with a mod's page after Soul Voices, its caption and its word. Return to Skell, the last, is the tenth child then.
+#define PARTY (INTEL_WORD+INTEL_MORE*8)
+enum {PARTY_OWN=9,PARTY_AT=7};
+#define PARTY_CAPTION (PARTY+(PARTY_OWN+MOD_ROWS_PARTY)*0x30)
+#define PARTY_WORD (PARTY_CAPTION+64)
+#define BLOCK_SIZE (PARTY_WORD+16)   // the label setter's other hook reads the word after it (rt_load_menu_label)
+_Static_assert(MOD_ROWS_PARTY==1,"the block has room for one");
 // A page's row runs Intel's own plain parent handler (main+0x838fc0) with PAGE_TAG and its place among the pages as the
 // `this` adjustment, for the hook at that handler's entry (rt_mod_screen_row). The game's objects lie on 8 bytes.
-enum {PAGE_TAG=3};   // below it: the runtime's own rows, which go through the same handler (Feats: FEATS_ROW_TAG, rt_feats_row)
+enum {PAGE_TAG=3,PARTY_TAG=PAGE_TAG+MOD_ROWS_INTEL};   // below them: Feats, which goes through the same handler (FEATS_ROW_TAG, rt_feats_row)
 _Static_assert(!(WORDS&15)&&!(OURS*8&7)&&!((INTEL-LAYOUT)&7),"words and descriptors lie on 8 bytes");
 _Static_assert(5+OURS<=9,"a list shows nine rows");
-_Static_assert(PAGE_TAG+MOD_ROWS_INTEL<=8,"the tag is below the menu's alignment");
+_Static_assert(PARTY_TAG+MOD_ROWS_PARTY<=8,"the tag is below the menu's alignment");
 _Static_assert(INTEL_OWN+INTEL_MORE<=9,"a list shows nine rows");
 _Static_assert(FEATS_ROW_TAG<PAGE_TAG,"Feats has a tag of its own");
 // A row of the runtime's runs the game's plain parent handler (main+0x838fcc, which answers every op but 3) with a `this`
@@ -85,29 +93,38 @@ static int intel_matches(void){
  for(int j=0;j<6&&ok;++j)ok=LD64(INTEL_KIDS+j*0x30)==MAIN+cb[j]&&LD64(INTEL_KIDS+j*0x30+8)==0&&LD16(INTEL_KIDS+j*0x30+0x10)==ids[j];
  return ok;
 }
+// Party's nine: Ground Gear, Fashion Gear, the Skell gear page, Arts, Skills, Classes, Soul Voices, Status, Return to Skell. Known by where
+// Soul Voices and Status stand.
+static int party_matches(void){
+ uint64_t party=PARENTS+PARTY_ROW*0x30,kids=LD64(party+0x18);
+ return LD32(party+0x20)==PARTY_OWN&&readable(kids,PARTY_OWN*0x30)&&LD16(kids+(PARTY_AT-1)*0x30+0x10)==0x3b6&&LD64(kids+PARTY_AT*0x30)==MAIN+0x837a20&&LD64(kids+PARTY_AT*0x30+8)==0&&LD16(kids+PARTY_AT*0x30+0x10)==0x1071;
+}
 // How many pages Intel's list has in a block.
 static int pages_of(uint64_t b){return b?(int)LD32(b+LAYOUT+4*OURS):0;}
 // Whether it has the Feats row, ahead of them.
 static int feats_of(uint64_t b){return b?(int)LD32(b+LAYOUT+4*OURS+4):0;}
+// Whether Party's list has its page.
+static int party_of(uint64_t b){return b?(int)LD32(b+LAYOUT+4*OURS+8):0;}
 // UTF-8 text cut to fit n bytes with its terminator, never inside a character.
 static void caption(uint64_t to,const char *s,size_t n){size_t k=strlen(s);if(k>n-1){k=n-1;while(k&&((unsigned char)s[k]&0xc0)==0x80)--k;}memcpy((void*)(uintptr_t)to,s,k);ST8(to+k,0);}
 static const char *row_text(const ModMenuRow *r){return r->label?r->label:ui_text(r->text);}
 void rt_mod_menu_install(uint64_t c){
  mod_menu_invalidate();for(int k=0;k<MOD_MENU_RUNTIME_ROWS;++k)atomic_store_explicit(&row_drawn[k],-1,memory_order_release);ModMenuEntry e;if(!rt_mod_menu_capable()||!readable(c,0x1568))return;
  mod_screen_rows_update();
- int mod=mod_menu_snapshot(&e),pages=mod_screen_rows(MOD_LIST_INTEL),feats=!!feats_on(),own=0;
+ int mod=mod_menu_snapshot(&e),pages=mod_screen_rows(MOD_LIST_INTEL),party=mod_screen_rows(MOD_LIST_PARTY),feats=!!feats_on(),own=0;
  const ModMenuRow *rows[MOD_MENU_RUNTIME_ROWS];for(int k=0;k<MOD_MENU_RUNTIME_ROWS;++k)own+=(rows[k]=mod_menu_runtime_row_get(k))!=NULL;
- if(!mod&&!own&&!pages&&!feats)return;
+ if(!mod&&!own&&!pages&&!party&&!feats)return;
  if(atomic_flag_test_and_set_explicit(&init_lock,memory_order_acquire))return;
  uint64_t b=atomic_load_explicit(&storage,memory_order_acquire);
  // The game's own table, held by the menu now or replaced by an earlier block of ours; anything else (a changed table)
- // installs nothing. The Online and the Intel rows are checked apart, so one can be installed without the other.
+ // installs nothing. The Online, the Intel and the Party rows are checked apart, so each can be installed without the others.
  uint64_t held=LD64(c+0x10c0);
  if(LD32(c+0x10c8)!=8||(held!=PARENTS&&(!b||held!=b))||!readable(PARENTS,PARENTS_SIZE))goto done;
  if((mod||own)&&!online_matches()){mod=own=0;memset(rows,0,sizeof rows);}
  if((pages||feats)&&!intel_matches()){pages=feats=0;static int said;if(!said)said=1,rt_log("mods menu: Intel's rows are not the checked 2.0.0 table; no Feats row and no row for a mod's page");}
- if(!mod&&!own&&!pages&&!feats)goto done;
- int same=b&&(row_at(b,0)>=0)==mod&&pages_of(b)==pages&&feats_of(b)==feats;
+ if(party&&!party_matches()){party=0;static int said;if(!said)said=1,rt_log("mod screen: Party's rows are not the checked 2.0.0 table; no row for a mod's page");}
+ if(!mod&&!own&&!pages&&!party&&!feats)goto done;
+ int same=b&&(row_at(b,0)>=0)==mod&&pages_of(b)==pages&&feats_of(b)==feats&&party_of(b)==party;
  for(int k=0;k<MOD_MENU_RUNTIME_ROWS;++k)same=same&&(row_at(b,1+k)>=0)==(rows[k]!=NULL);
  if(!same)b=0;   // another set of rows: another block
  if(!b){
@@ -134,17 +151,27 @@ void rt_mod_menu_install(uint64_t c){
    ST64(b+INTEL_ROW*0x30+0x18,b+INTEL);ST32(b+INTEL_ROW*0x30+0x20,(uint32_t)(INTEL_OWN+feats+pages));
    rt_log("mods menu: owned Intel child descriptors ready (%d rows)",INTEL_OWN+feats+pages);
   }
-  ST32(b+LAYOUT+4*OURS,(uint32_t)pages);ST32(b+LAYOUT+4*OURS+4,(uint32_t)feats);
+  if(party){
+   const uint64_t kids=LD64(PARENTS+PARTY_ROW*0x30+0x18),row=b+PARTY+PARTY_AT*0x30;
+   memcpy((void*)(uintptr_t)(b+PARTY),(void*)(uintptr_t)kids,PARTY_AT*0x30);
+   memcpy((void*)(uintptr_t)(row+0x30),(void*)(uintptr_t)(kids+PARTY_AT*0x30),(PARTY_OWN-PARTY_AT)*0x30);
+   ST64(row,MAIN+0x838fc0);ST64(row+8,(uint64_t)PARTY_TAG<<1);ST16(row+0x10,0x3a7);ST64(b+PARTY_WORD,1);
+   ST64(b+PARTY_ROW*0x30+0x18,b+PARTY);ST32(b+PARTY_ROW*0x30+0x20,PARTY_OWN+1);
+   rt_log("mods menu: owned Party child descriptors ready (%d rows)",PARTY_OWN+1);
+  }
+  ST32(b+LAYOUT+4*OURS,(uint32_t)pages);ST32(b+LAYOUT+4*OURS+4,(uint32_t)feats);ST32(b+LAYOUT+4*OURS+8,(uint32_t)party);
   atomic_store_explicit(&storage,(uintptr_t)b,memory_order_release);
  }
  // each build: the game's language can have changed
  for(int k=0;k<MOD_MENU_RUNTIME_ROWS;++k)if(rows[k])caption(b+CAPTIONS+48*(1+k),row_text(rows[k]),48);
  if(feats)caption(b+INTEL_CAPTION,folder_text(&feats_row_text,0),64);
  for(int k=0;k<pages;++k)caption(b+INTEL_CAPTION+64*(feats+k),mod_screen_label(MOD_LIST_INTEL,k),64);
+ if(party)caption(b+PARTY_CAPTION,mod_screen_label(MOD_LIST_PARTY,0),64);
  ST64(c+0x10c0,b);
  if(mod||own)rt_log("mods menu: installed %d extra Online row%s",mod+own,mod+own>1?"s":"");
  if(feats)rt_log("feats: installed its Intel row");
  if(pages)rt_log("mod screen: %d Intel row%s",pages,pages>1?"s":"");
+ if(party)rt_log("mod screen: a Party row");
 done:
  atomic_flag_clear_explicit(&init_lock,memory_order_release);
 }
@@ -153,19 +180,20 @@ uint64_t rt_mod_menu_message(uint64_t view,uint64_t level,uint64_t span,uint64_t
  if(level!=1||!installed(c,b))return original;
  unsigned row=LD32(c+0x1108);
  if(row==INTEL_ROW&&span==b+INTEL_ROW*0x30+0x18&&offset>=INTEL_OWN*0x30&&offset<(uint64_t)(INTEL_OWN+feats_of(b)+pages_of(b))*0x30&&offset%0x30==0)return b+INTEL_WORD+8*(offset/0x30-INTEL_OWN);
+ if(row==PARTY_ROW&&party_of(b)&&span==b+PARTY_ROW*0x30+0x18&&offset==PARTY_AT*0x30)return b+PARTY_WORD;
  if(row!=ONLINE_ROW||span!=b+ONLINE_ROW*0x30+0x18)return original;
  for(int which=0;which<OURS;++which)if(row_at(b,which)>=0&&offset==(uint64_t)row_at(b,which)*0x30)return b+WORDS+8*which;
  return original;
 }
 uint64_t rt_mod_menu_label(uint64_t view,uint64_t level,uint64_t visible,uint64_t message){
  uint64_t b=atomic_load_explicit(&storage,memory_order_acquire),c=view-0x98;
- if(level!=1||visible>=9||!installed(c,b))return 0;
+ if(level!=1||visible>=10||!installed(c,b))return 0;
  unsigned row=LD32(c+0x1108);
- const int intel=row==INTEL_ROW,n=intel?feats_of(b)+pages_of(b):row==ONLINE_ROW?OURS:0;
+ const int intel=row==INTEL_ROW,party=row==PARTY_ROW,n=intel?feats_of(b)+pages_of(b):party?party_of(b):row==ONLINE_ROW?OURS:0;
  for(int which=0;which<n;++which){
-  const int at=intel?INTEL_OWN+which:row_at(b,which);
+  const int at=intel?INTEL_OWN+which:party?PARTY_AT:row_at(b,which);
   if(at<0)continue;
-  uint64_t word=intel?b+INTEL_WORD+8*which:b+WORDS+8*which,cap=intel?b+INTEL_CAPTION+64*which:b+CAPTIONS+48*which;
+  uint64_t word=intel?b+INTEL_WORD+8*which:party?b+PARTY_WORD:b+WORDS+8*which,cap=intel?b+INTEL_CAPTION+64*which:party?b+PARTY_CAPTION:b+CAPTIONS+48*which;
   if(message!=word&&(visible>=LD32(c+0x1188)||(int)LD32(c+0x1160+visible*4)!=at))continue;
   // The game menu reader (test hook) logs what the row shows; the label setter has just recorded the placeholder.
   if(TEST_HOOKS_ON())game_menu_label_text((uint32_t)level,(uint32_t)visible,(const char*)(uintptr_t)cap);
@@ -209,11 +237,27 @@ int rt_mod_menu_row(Cpu *c){
  }
  c->x[0]=(uint64_t)yes;return 1;
 }
+// Whether Party's list has a place for the page: always with the tenth row (party_row10.c), else while one of the game's nine is not shown.
+static int party_fits(Cpu *c,uint64_t menu){
+ uint64_t b=atomic_load_explicit(&storage,memory_order_acquire);
+ if(!installed(menu,b)||!party_of(b))return 0;
+ if(party_row10_ready(menu+0x98))return 1;
+ int shown=0;uint64_t saved[19],lr=c->x[30];memcpy(saved,c->x,sizeof saved);
+ for(int i=0;i<=PARTY_OWN;++i){
+  const uint64_t row=b+PARTY+i*0x30,adj=LD64(row+8);
+  if(i!=PARTY_AT)shown+=adj&1?1:(int)(rt_call(c,LD64(row),2,menu+(adj>>1),0ull)&1);   // no row of this list has a virtual handler
+ }
+ memcpy(c->x,saved,sizeof saved);c->x[30]=lr;
+ if(shown<9)return 1;
+ static int said;if(!said)said=1,rt_log("mod screen: the Party list has no place left (nine rows shown); the mod's row is hidden%s",party_layout_next_start()?" until the game starts again":"");
+ return 0;
+}
 // Intel's plain parent handler main+0x838fc0 (hook at its entry): a page's row, known by its tag, is answered here, its
 // press too; every other row by the handler. 1 when answered, in x0.
 int rt_mod_screen_row(Cpu *c){
- const int i=(int)(c->x[0]&7)-PAGE_TAG;
+ const int i=(int)(c->x[0]&7)-PAGE_TAG;const uint32_t op=(uint32_t)c->x[1];
+ if(i==PARTY_TAG-PAGE_TAG){c->x[0]=(uint64_t)(op==0&&!party_fits(c,c->x[0]-PARTY_TAG)?0:mod_screen_answer(MOD_LIST_PARTY,0,op));return 1;}
  if(i<0||i>=MOD_ROWS_INTEL)return 0;
- c->x[0]=(uint64_t)mod_screen_answer(MOD_LIST_INTEL,i,(uint32_t)c->x[1]);return 1;
+ c->x[0]=(uint64_t)mod_screen_answer(MOD_LIST_INTEL,i,op);return 1;
 }
 void rt_mod_menu_invalidate(void){mod_menu_invalidate();}

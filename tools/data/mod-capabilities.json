@@ -16,6 +16,7 @@
   {"name": "mod-choices", "kind": "capability", "since": null, "what": "`decide`: your mod makes a choice for the game, such as a squad member's next move.", "docs": "docs/mod-choices.md"},
   {"name": "mod-tutorials", "kind": "capability", "since": "0.3.0", "what": "A tutorial of your own in the game's tip window, and what opens it.", "docs": "docs/tutorials.md#from-any-mod"},
   {"name": "mod-screens", "kind": "capability", "since": "0.3.0", "what": "`menu`: a page of your mod in the game's own menu.", "docs": "docs/mod-screens.md"},
+  {"name": "party-list", "kind": "capability", "since": null, "what": "`\"list\": \"party\"` in `menu`: the row of your page is in the Party list, not in Intel.", "docs": "docs/mod-screens.md"},
   {"name": "page-closed", "kind": "capability", "since": null, "what": "`on_page_closed`: your script hears that your page in the game's menu has closed.", "docs": "docs/mod-screens.md#when-the-page-closes"},
   {"name": "game-facts", "kind": "capability", "since": null, "what": "`fact`, `picture` and names such as `{art.12}`: the party, its arts and classes, with the game's own names and pictures.", "docs": "docs/mod-screens.md#the-party-arts-and-classes"},
   {"name": "wasm-mods", "kind": "capability", "since": "0.3.0", "what": "A script in WebAssembly (`\"script\": \"main.wasm\"`).", "docs": "docs/wasm-mods.md"},

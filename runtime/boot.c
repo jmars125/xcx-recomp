@@ -38,6 +38,8 @@
 #include "mod_events.h"
 #include "mod_rules.h"
 #include "mod_menu.h"
+#include "mod_screen.h"
+#include "party_layout.h"
 #include "mod_state.h"
 #include "nvn_api.h"
 #include "test_hooks.h"
@@ -607,6 +609,7 @@ void rt_boot(void) {
     // "menu": a mod's page in the game's menu, in a build with the menu's hooks (docs/mod-screens.md)
     mod_capability_set("mod-screens", rt_mod_menu_capable());
     mod_capability_set("game-facts", rt_mod_menu_capable());   // fact, picture and the game's names in texts, newer than pages
+    mod_capability_set("party-list", rt_mod_menu_capable());   // a page's row in the Party list, newer than the Intel list's
     mod_capability_set("page-closed", rt_mod_menu_capable());   // on_page_closed, newer than the pages
     // the runtime's feature for every hairstyle in the character creator, in a build with its hooks (docs/character-creator.md)
     mod_capability_set(AVATAR_HAIR_FEATURE, avatar_beard_hooks_built());
@@ -614,6 +617,8 @@ void rt_boot(void) {
     mod_capability_set(AVATAR_BEARD_FEATURE, avatar_beard_hooks_built());
     // the capabilities registered so far (mod_capability_set), for XCX Setup's Mods window (mods/capabilities.txt)
     mod_capabilities_publish();
+    // after them: until they are known, a mod that requires one counts as left out
+    if (mod_screen_wanted(MOD_LIST_PARTY)) party_layout_init();   // room for its row in a Party list with the Skell rows
     if (TEST_HOOKS_ON()) { void cat_dump_start(void); cat_dump_start(); }   // XCX_CATALOG_DUMP, after the capabilities: mods need them
     dev_state_start();
     state_log_start();

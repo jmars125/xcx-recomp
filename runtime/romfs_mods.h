@@ -11,7 +11,8 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path);
 // Another part of the runtime's claims on those lookups: claims(key) (the path as the lookup has it: lowercase, no
 // mount) returns 1 for a path the game should open through rom:/ although no mod has it, because that part serves it
 // (runtime/region_layout.c, set by runtime/regions.c when the first mod region appears; runtime/minimap_tiles.c, set
-// at boot; runtime/creator_layout.c, set by creator_layout_want; runtime/collect_sheets.c, set at boot). Any number of
+// at boot; runtime/creator_layout.c, set by creator_layout_want; runtime/party_layout.c, set at boot;
+// runtime/collect_sheets.c, set at boot). Any number of
 // parts; adding one already there does nothing.
 void romfs_mods_claim_also(int (*claims)(const char *key));
 // 1 in a build that has the character creator hooks: defined by gen.py in main_table.c (recomp/avatar_beard.py
