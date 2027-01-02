@@ -5,10 +5,12 @@
 // brightens what is bright more than in proportion. How much of a thin bright bar it catches depends on the row the bar
 // falls on, so the glow of distant lamps flickered with the offset. Two steps hold it still, on frames drawn with an
 // offset only:
-// - vk_exec_draw.c bright_copy moves the four samples by the frame's offset, so they read the same places of the scene.
+// - vk_exec_draw.c draws the bright pass four times (bright_copy, bright_again), its samples moved by the frame's
+//   offset, so they read the same places of the scene, and by another few pixels each time, so that no thin bar lies
+//   between them.
 // - Here the bright picture is averaged over the offset's cycle (shaders/bloom_steady.comp) as the next pass begins,
-//   before the game's blurs read it: the pixels a bar covers still change with the offset. While the camera moves the
-//   average only follows the frame, which the game's blurs then read as it is.
+//   before the game's blurs read it: the pixels a bar covers still change with the offset, and as the camera moves. The
+//   average follows the camera: each texel takes it from where its place in the scene was last frame.
 // Without an upscaler nothing here runs and the game's bloom is untouched. All of it runs on the render thread.
 #include <string.h>
 
@@ -21,10 +23,11 @@
 
 static struct {
     VkExecTarget bright;   // the bright pass's target, from its draw to the next pass
-    int pending, still;    // still: the camera stands, so the frames before show the same places
+    int pending;
+    float j[2];            // the frame's offset, scene pixels
     float share;           // this frame's share of the average
     uint64_t serial, last; // presents so far; the one the average was last updated in
-    uint64_t frames, starts, moving;   // frames here, those that started over, those with the camera moving
+    uint64_t frames, starts;   // frames here, those that started over
     int tried;
     PFN_vkCmdPushDescriptorSetKHR push;
     VkDescriptorSetLayout dsl;
@@ -37,6 +40,12 @@ static struct {
     int cur;               // which one holds it
     uint32_t w, h, failed_w, failed_h;
 } S;
+
+typedef struct {
+    float m[16];    // this frame's clip space to last frame's, rows
+    float j[2];     // the frame's offset, scene pixels
+    float share;
+} Push;
 
 static void full_barrier(VkCommandBuffer cb) {
     VkMemoryBarrier2 mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
@@ -56,21 +65,21 @@ static int init(void) {
     VkFormatProperties fp;
     vkGetPhysicalDeviceFormatProperties(c->phys, VK_FORMAT_B10G11R11_UFLOAT_PACK32, &fp);
     if (!S.push || !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT)) goto fail;
-    VkDescriptorSetLayoutBinding b[3];
-    for (uint32_t i = 0; i < 3; i++)
+    VkDescriptorSetLayoutBinding b[4];
+    for (uint32_t i = 0; i < 4; i++)
         b[i] = (VkDescriptorSetLayoutBinding){i, i == 2 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
                                                         : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                                               1, VK_SHADER_STAGE_COMPUTE_BIT, NULL};
     VkDescriptorSetLayoutCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
                                            .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR,
-                                           .bindingCount = 3, .pBindings = b};
+                                           .bindingCount = 4, .pBindings = b};
     if (vkCreateDescriptorSetLayout(c->device, &dci, NULL, &S.dsl) != VK_SUCCESS) goto fail;
-    VkPushConstantRange pr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(float)};
+    VkPushConstantRange pr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(Push)};
     VkPipelineLayoutCreateInfo li = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
                                      .pSetLayouts = &S.dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pr};
     if (vkCreatePipelineLayout(c->device, &li, NULL, &S.layout) != VK_SUCCESS) goto fail;
-    VkSamplerCreateInfo si = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_NEAREST,
-                              .minFilter = VK_FILTER_NEAREST, .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+    VkSamplerCreateInfo si = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_LINEAR,
+                              .minFilter = VK_FILTER_LINEAR, .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
                               .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
                               .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};
     if (vkCreateSampler(c->device, &si, NULL, &S.samp) != VK_SUCCESS) goto fail;
@@ -158,6 +167,7 @@ int vk_bloom_offset(float j[2]) {
     uint32_t phases;
     if (off || !vk_upscale_jitter(j, &phases)) return 0;
     S.share = 2.0f / (float)phases;
+    S.j[0] = j[0], S.j[1] = j[1];
     return 1;
 }
 
@@ -165,7 +175,7 @@ int vk_bloom_offset(float j[2]) {
 void vk_bloom_drawn(VkExec *ex) {
     const VkExecTarget *t = &ex->color[0];
     if (!t->image || t->is3d || t->samples > 1 || t->format != VK_FORMAT_B10G11R11_UFLOAT_PACK32) return;
-    S.bright = *t, S.pending = 1, S.still = vk_upscale_camera_still();
+    S.bright = *t, S.pending = 1;
 }
 
 // Each pass begin, before any of the pass is recorded (vk_exec.c vk_exec_pass_begin).
@@ -181,21 +191,25 @@ void vk_bloom_pass(VkExec *ex) {
                                          t->base_layer, 1, 0);
     if (!tv) return;
     int to = !S.cur;
-    int go = S.last && S.serial - S.last <= 1;   // not after a frame without it
-    float share = go && S.still ? S.share : 1.0f;
-    VkDescriptorImageInfo ii[3] = {{S.samp, tv, VK_IMAGE_LAYOUT_GENERAL},
+    Push pc = {.j = {S.j[0], S.j[1]}, .share = S.share};
+    VkImageView zv = VK_NULL_HANDLE;
+    // not after a frame without it, nor without both frames' cameras
+    int go = S.last && S.serial - S.last <= 1 && vk_upscale_reproject(pc.m, &zv);
+    if (!go) pc.share = 1.0f, zv = tv;   // the shader reads no depth then
+    VkDescriptorImageInfo ii[4] = {{S.samp, tv, VK_IMAGE_LAYOUT_GENERAL},
                                    {S.samp, S.view[S.cur], VK_IMAGE_LAYOUT_GENERAL},
-                                   {VK_NULL_HANDLE, S.view[to], VK_IMAGE_LAYOUT_GENERAL}};
-    VkWriteDescriptorSet wr[3];
-    for (uint32_t i = 0; i < 3; i++)
+                                   {VK_NULL_HANDLE, S.view[to], VK_IMAGE_LAYOUT_GENERAL},
+                                   {S.samp, zv, VK_IMAGE_LAYOUT_GENERAL}};
+    VkWriteDescriptorSet wr[4];
+    for (uint32_t i = 0; i < 4; i++)
         wr[i] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = i,
                                        .descriptorCount = 1,
                                        .descriptorType = i == 2 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
                                                                 : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                                        .pImageInfo = &ii[i]};
     vkCmdBindPipeline(ex->cb, VK_PIPELINE_BIND_POINT_COMPUTE, S.pipe);
-    rec_push(S.push, ex->cb, VK_PIPELINE_BIND_POINT_COMPUTE, S.layout, 0, 3, wr);
-    vkCmdPushConstants(ex->cb, S.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof share, &share);
+    rec_push(S.push, ex->cb, VK_PIPELINE_BIND_POINT_COMPUTE, S.layout, 0, 4, wr);
+    vkCmdPushConstants(ex->cb, S.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
     vkCmdDispatch(ex->cb, (S.w + 7) / 8, (S.h + 7) / 8, 1);
     full_barrier(ex->cb);
     VkImageBlit r = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
@@ -208,10 +222,10 @@ void vk_bloom_pass(VkExec *ex) {
     ex->recorded += 6;
     vk_exec_draw_new_cb();   // our compute pipeline and descriptors: the next draw binds everything again
     S.cur = to, S.last = S.serial;
-    S.starts += !go, S.moving += !S.still;
+    S.starts += !go;
     if (++S.frames == 300 || S.frames % 3600 == 0)
-        rt_log("bloom: %llu frames held steady, %llu of them starting over, %llu with the camera moving",
-               (unsigned long long)S.frames, (unsigned long long)S.starts, (unsigned long long)S.moving);
+        rt_log("bloom: %llu frames held steady, %llu of them starting over", (unsigned long long)S.frames,
+               (unsigned long long)S.starts);
 }
 
 void vk_bloom_frame(void) {   // every present, in replay order

@@ -416,26 +416,25 @@ static int inv4(const double m[16], double o[16]) {
     return 1;
 }
 
-int vk_upscale_camera_still(void) {
+// The rows of last frame's view-projection times the inverse of this frame's. In double precision: see dlss_mv.comp.
+static int reprojection(float m[16]) {
     double ci[16];
-    if (!D.cam_ok || !D.prev_ok || D.znear <= 0 || D.zfar <= D.znear || !inv4(D.cam, ci)) return 0;
-    const double n = D.znear, f = D.zfar, limit = 0.25;
-    for (int i = 0; i < 10; i++) {   // the middle and the corners of the picture, at each distance
-        double d = i < 5 ? 10.0 : f < 1e5 ? f : 1e5;
-        int c = i % 5;
-        double p[4] = {c ? (c & 1 ? 1 : -1) : 0, c ? (c & 2 ? 1 : -1) : 0,
-                       (f + n) / (f - n) - 2 * n * (f / (f - n)) / d, 1};
-        double w[4] = {0}, q[4] = {0};
-        for (int r = 0; r < 4; r++)
-            for (int k = 0; k < 4; k++) w[r] += ci[r * 4 + k] * p[k];
-        for (int r = 0; r < 4; r++)
-            for (int k = 0; k < 4; k++) q[r] += D.cam_prev[r * 4 + k] * w[k];
-        if (q[3] / w[3] <= 0) return 0;
-        if (fabs(q[0] / q[3] - p[0]) * 0.5 * D.color.width > limit ||
-            fabs(q[1] / q[3] - p[1]) * 0.5 * D.color.height > limit)
-            return 0;
-    }
+    if (!D.cam_ok || !D.prev_ok || !inv4(D.cam, ci)) return 0;
+    for (int r = 0; r < 4; r++)
+        for (int k = 0; k < 4; k++) {
+            double v = 0;
+            for (int j = 0; j < 4; j++) v += D.cam_prev[r * 4 + j] * ci[j * 4 + k];
+            m[r * 4 + k] = (float)v;
+        }
     return 1;
+}
+
+int vk_upscale_reproject(float m[16], VkImageView *depth) {
+    const VkExecTarget *z = &D.depth;
+    if (!D.gbuf || D.done || !z->image || !reprojection(m)) return 0;
+    *depth = vk_exec_target_view(z->img, z->format, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_DEPTH_BIT, z->level,
+                                 z->base_layer, 1, 0);
+    return *depth != VK_NULL_HANDLE;
 }
 
 // 0: no motion this frame (no camera, or none last frame; when wants_r32_depth is set, mv_pass still runs to zero
@@ -445,18 +444,9 @@ static int mv_pass(VkExec *ex, struct Size *e, VkImageView zv, float jx, float j
     *wrote_r32 = 0;
     camera_history(ex->cb);
     D.mask_frame = 0;
-    int had_prev = D.prev_ok;
+    float m[16] = {0};
+    int have = !no_mv && reprojection(m);
     D.prev_ok = D.cam_ok;
-    double ci[16], m[16];
-    memset(m, 0, sizeof m);
-    int have = !no_mv && D.cam_ok && had_prev && inv4(D.cam, ci);
-    if (have)
-        for (int r = 0; r < 4; r++)
-            for (int k = 0; k < 4; k++) {
-                double v = 0;
-                for (int j = 0; j < 4; j++) v += D.cam_prev[r * 4 + j] * ci[j * 4 + k];
-                m[r * 4 + k] = v;
-            }
     if (D.cam_ok) memcpy(D.cam_prev, D.cam, sizeof D.cam);
     else D.no_cam++;
     int want_z = B->wants_r32_depth != 0;
@@ -475,7 +465,7 @@ static int mv_pass(VkExec *ex, struct Size *e, VkImageView zv, float jx, float j
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, D.mv_pipe);
     rec_push(vk_pipeline_push_fn(), cb, VK_PIPELINE_BIND_POINT_COMPUTE, D.mv_layout, 0, 3, wr);
     struct { float m[16], w, h, jx, jy; uint32_t flags; } pc;
-    for (int i = 0; i < 16; i++) pc.m[i] = (float)m[i];
+    memcpy(pc.m, m, sizeof pc.m);
     pc.w = (float)e->w, pc.h = (float)e->h, pc.jx = jx, pc.jy = jy;
     pc.flags = (have ? 1u : 0u) | (want_z ? 2u : 0u);
     vkCmdPushConstants(cb, D.mv_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
@@ -573,7 +563,7 @@ static int depth32(VkFormat f) { return f == VK_FORMAT_D32_SFLOAT || f == VK_FOR
 // The near and far planes and the vertical field of view of the camera block's OpenGL projection (rows 3-6, p its first
 // float): row 4 is (0, 1 / tan(fovy / 2), cy, 0), row 5 (0, 0, a, b) with a = -(f + n) / (f - n), b = -2fn / (f - n),
 // so n = b / (a - 1) and f = b / (a + 1), infinite (FLT_MAX) when a is -1. For a backend
-// (VkUpscaleEval) and vk_upscale_camera_still.
+// (VkUpscaleEval).
 static void cam_planes(const float *p) {
     float sy = p[4 + 1], a = p[8 + 2], b = p[8 + 3];
     D.fovy = sy > 0 ? 2.0f * atanf(1.0f / sy) : 0.0f;

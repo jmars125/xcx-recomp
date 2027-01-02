@@ -34,9 +34,9 @@ int vk_upscale_skip_draw(VkExec *ex);
 // The offset this frame's scene was drawn with (render pixels, x right and y down) and how many frames its cycle takes;
 // 0 when the scene had none. For the game's post passes, which read the moved picture (vk_bloom.c).
 int vk_upscale_jitter(float j[2], uint32_t *phases);
-// 1 when the scene camera stands where it stood last frame: the picture at ten meters and far off moved by less than a
-// quarter of a render pixel. From the scene's draws to the upscaler only, where both frames' cameras are at hand.
-int vk_upscale_camera_still(void);
+// The rows of the matrix that takes this frame's clip space to last frame's, and a view of the scene's depth; 0 when
+// either is not at hand. From the scene's draws to the upscaler only: after it, last frame's camera is this one's.
+int vk_upscale_reproject(float m[16], VkImageView *depth);
 void vk_upscale_frame(void);   // each present (vk_backend.c present_image)
 int vk_upscale_on(void);       // the upscaler runs (backend up, setting unchanged since start), as of the last present
 const char *vk_upscale_mode(void);   // "DLAA", "Quality", ... as the upscaler last ran; NULL while off (overlay)
