@@ -42,7 +42,7 @@ A script's functions have no arguments and no result, and it has at least one:
 | `on_started` | once, when every mod has started; not when this one starts anew later, so set up in `init` |
 | `on_settings_changed` | when a setting of the mod's page ([mod-settings.md](mod-settings.md)) has another value |
 | `on_page_closed` | when the mod's own [page](mod-screens.md#when-the-page-closes) in the game's menu has closed; needs `"page-closed"` in `"requires"` |
-| `on_enemy_defeated`, `on_save_loaded`, `on_zone_entered`, `on_fast_traveled`, `on_party_wiped`, `on_zone_moved`, `on_city_entered`, `on_chest_dropped` | for that [game event](mod-logic.md#events); a mod with `on_chest_dropped` names `chest-events` in `"requires"` |
+| `on_enemy_defeated`, `on_save_loaded`, `on_zone_entered`, `on_fast_traveled`, `on_party_wiped`, `on_zone_moved`, `on_city_entered`, `on_chest_dropped` | for that [game event](mod-logic.md#events); a mod with `on_chest_dropped`, or one that reads `EVENT_OWN`, names `chest-events` in `"requires"` |
 
 They run on the mod thread, never on the game's. `event_get` reads the event's fields. Actions, flags, values and settings are those of Lua's
 api 2 with the same checks and limits ([lua-mods.md](lua-mods.md)). What differs:
@@ -83,6 +83,12 @@ shared("chain", &chain, sizeof chain);     // in draw: how many bytes came
 - **Limits:** 2,048 keys and 8 blocks of 4,096 bytes a mod; a name has 1 to 48 bytes of a-z, 0-9, `.`, `_`, `-` and `/`. Past them a set or a share gives 0, and the log
   says why, once. A key can't be taken out again, so don't make keys from numbers without an end. A call takes 32 steps, one for each byte of the name and one for every
   64 bytes shared or of the room to read into.
+
+## What the game knows
+
+`fact(what, row, i)` reads the party, arts and classes in a script or a page, such as `fact(PC_LEVEL, 0, 0)` for the level of the player's own character. The
+[list of facts](mod-screens.md#the-party-arts-and-classes) is with the pages, which can also show the game's names and pictures of them. `draw` can't ask, nor can a mod [that decides](mod-choices.md): let the script `share`
+what a box needs. A call takes 96 steps. Name `"game-facts"` in `"requires"`, so an older build leaves the mod out and says why.
 
 ## Drawing
 

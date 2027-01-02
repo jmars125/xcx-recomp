@@ -202,7 +202,7 @@ static std::string bad_picture;   // the loader could not read it
 const char *catalog_picture_note(const char *p) { return !bad_picture.empty() && bad_picture == p ? "not a PNG or JPEG" : ""; }
 bool spoils_panel_icons(void) { return sheets_asked++, true; }
 int game_icons_count(int) { return 0; }   // no picture of a button: its name on a cap, which the check reads
-int game_icon_draw(ImDrawList *, int, int, ImVec2, ImVec2, ImU32) { return 0; }
+int game_icon_draw(ImDrawList *, int, int, ImVec2, ImVec2, ImU32, float, float) { return 0; }
 int game_glyph_draw(ImDrawList *, int, ImVec2, ImVec2, ImU32) { return 0; }
 // ---- the library
 static CatJob job;                      // what the library does with rows[0], or how the last one ended

@@ -81,6 +81,7 @@ int mod_check_run(const char *folder) {
     mod_capability_set("mod-tutorials", 1);
     mod_capability_set("mod-rules", 1);
     mod_capability_set("mod-screens", rt_mod_menu_capable());
+    mod_capability_set("game-facts", rt_mod_menu_capable());
     mod_capability_set("page-closed", rt_mod_menu_capable());
     mod_rules_capabilities(1);
     mod_capability_set("mod-choices", 1);

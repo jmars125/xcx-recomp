@@ -4,6 +4,7 @@
 #include "mod_box.h"
 #include "button_tiles.h"
 #include "game_font.h"
+#include "game_pics.h"
 #include "spoils_panel.h"
 #include <float.h>
 #include <math.h>
@@ -299,6 +300,7 @@ void screen_page_draw(ImDrawList *dl, ImFont *font, const WasmPage *page, float 
             if (v[2] > 0) dl->PushClipRect(a, b, true), clips = 1;
             break;
         case WASM_PAGE_PIECE: piece(p, s.style, a, b, str); break;
+        case WASM_PAGE_PICTURE: game_pic_draw(dl, font, str, a, b, p.of(s.color)); break;   // none by that name: its place stays empty
         case WASM_SHAPE_TEXT: case WASM_PAGE_FIT: {
             const float sz = v[2] * u;
             if (s.what == WASM_SHAPE_TEXT && v[3] != 0) { mod_box_turned(dl, s.style, sz, v[3], p.of(s.color), str, a, font); break; }

@@ -97,6 +97,9 @@ class and rank, the accepted missions and how many missions are taken or done.
   store's 0x7800 bytes.
 - A log with only other line or payload versions gets a message naming them.
 
+`tools/savegen/describe.py` reads the same files and writes a recipe for a test save at that point
+([save-generator.md](save-generator.md#a-recipe-from-a-save-or-a-log)).
+
 ## Cost
 
 On the `state_log` thread, every 250 ms: four memory reads (three pointers and the 30 KiB store) and a compare, about
@@ -118,4 +121,10 @@ game's threads; the save commit only sets a flag.
 - The values a look past 48 changes leaves out are only in the full snapshot that follows it.
 - Changes still waiting for their line (up to 10 s) are not in the log a bug report packs when its snapshot did not
   come in time; they are in a crash report's block.
+- In the `state:` line a party member can show as a large number (1246733 for member 13): it is the member's
+  id with the save's own bytes above it. `tools/state_log.py` gives the id alone.
+- `tools/state_log.py` refuses what the game does not write, since a file can come from a stranger: a zip packed in
+  another way than stored or deflated (bzip2, LZMA or Zstandard, which some programs can use), a file of over 512 MB in
+  a zip, lines about the state that take more than 128 MB of memory, and more than 200,000 changes after a snapshot. A
+  snapshot that unpacks to over 1 MB counts as damaged.
 - Nothing is written before the first save loads.

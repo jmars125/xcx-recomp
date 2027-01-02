@@ -90,6 +90,7 @@ All numbers are pixels of a 1280 x 720 page, which the game puts in the middle o
 | Call | |
 |---|---|
 | `piece(PIECE_..., title, x, y, w, h)` | a part of the game's look: `WINDOW`, `POPUP`, `CURSOR`, `GRAB` (the cursor while something is moved), `BOX`, `CHECKED`, `TICK`, `PADLOCK`, `BUTTON` (the title names it: `"{button.l}"`) |
+| `picture(name, x, y, w, h, tint)` | one of the game's own pictures: `art.12` an art's icon, `class.7` a class's emblem, `pc.0` a character's portrait (the player's with their hair). As large as fits in the middle; a wide place cuts a portrait. A tint of `0xffffffff` leaves it as it is, a darker one dims it. One the game does not have leaves its place empty, as does each for the frame it is first asked for |
 | `text(s, x, y, size, angle, color, flags)` | one line; `CENTER`, `RIGHT` and `MIDDLE` say what `x` and `y` are. `NUMERALS` is for a box alone: a page leaves such a text out |
 | `text_fit(s, x, y, size, w, color, flags)` | one line, cut with dots where it is wider than `w`; gives the width it took |
 | `para(s, x, y, size, w, line, color)` | lines broken at `w`, `line` pixels apart; gives the height |
@@ -100,8 +101,8 @@ All numbers are pixels of a 1280 x 720 page, which the game puts in the middle o
 | `hint(BUTTON_..., word)` | a button and what it does in the bar at the foot, from the right; `BUTTON_MINUS` on the left, `BUTTON_SIDES` is left and right |
 | `note(s)` | a band across the middle: a word to the player over the whole page |
 
-`value`, `setting` and `now` read the mod's [rule values](mod-logic.md) and [settings](mod-settings.md). Actions and the other calls marked "script" in
-`mod_api.h` stop the page.
+`value`, `setting` and `now` read the mod's [rule values](mod-logic.md) and [settings](mod-settings.md). Actions and the other calls marked "script" or
+"draw" alone in `mod_api.h` stop the page.
 
 ## Texts
 
@@ -111,12 +112,46 @@ handles a player's language: the game fills the text in, measures it and picks t
 - `{name}` is the text of that name, in the language of the game. One without a translation is in English.
 - `{name|20|{hero}}` gives it parts: they stand for the `%d` and `%s` of the text in their order, and a part may be a name itself, four deep.
   A percent sign in a text with parts is written `%%`.
+- The game has names of its own, by row, in its language and with the changes of the mods it started with: `{pc.0}` is a character (0 the
+  player's own, by the name they chose), `{class.7}` a class, `{art.12}` an art, `{art.12.about}` and `{art.12.range}` its two lines, empty
+  for an art without them. [`fact`](#the-party-arts-and-classes) gives the rows. They come before the folder's texts, and a row the game has not stays as it was written.
 - `{button.a}` (`b`, `x`, `y`, `l`, `r`, `plus`, `minus`) is that button as the player's controller shows it.
 - Keep every word a player reads in these files. In Japanese, Korean and Chinese the game's font has the characters of the files, and may lack one that is only in the module.
 - Changed files are read again when a mod is turned on or off or updated, and at the next start.
 - A name nobody has stays as it is written, braces and all, so a slip of the pen shows.
 
 [examples/mods/field-goals](../examples/mods/field-goals) is a whole page in one file with the script that counts for it: a list with bars, a popup, and texts in English and German.
+[examples/mods/art-book](../examples/mods/art-book) shows what the game knows: every learned art of a member with its icon, name and numbers, in a list that scrolls, sorts and filters.
+
+## The party, arts and classes
+
+A page and the mod's script read a fixed list of facts with `fact(what, row, i)`. Characters, arts and classes are the rows of the game's own tables; the player's own
+character is row 0. An art's row is 1 to 255, also one a mod added. The answer is 0 when there is none. Without a save in play nobody is there.
+Facts, the game's names and its pictures are newer than pages: a mod that uses them names `"game-facts"` in `"requires"` too, so an older build leaves the mod out and says why.
+
+| `what` | `row` | `i` | |
+|---|---|---|---|
+| `PARTY`, `ROSTER` | a place | | the character there, in the active party or among all who joined; `NOBODY` past the last. Hired avatars are left out |
+| `PC_LEVEL`, `PC_HEARTS`, `PC_CLASS`, `PC_RANK` | a character | | hearts of affinity 0 to 5, none for the player's own |
+| `PC_WEAPON` | a character | 0 ranged, 1 melee | the type of the weapon worn |
+| `PC_ART` | a character | a place, from 0 | the learned art there; 0 past the last |
+| `PC_ART_LEVEL` | a character | an art | 0 when it is not learned |
+| `PC_PALETTE` | a character | a slot, 0 to 7 | its art, 0 for an empty slot |
+| `ART_KIND` | an art | | 1 melee, 2 ranged, 3 debuff, 4 heal, 5 buff, 6 aura |
+| `ART_BUFF`, `ART_ELEMENT`, `ART_TP_COST` | an art | | the status it puts on, its element, the TP it costs |
+| `ART_WEAPON` | an art | | the weapon type it needs: 1 to 6 and 13 are ranged, 7 to 12 melee, others a class's own; 0 for an art the game does not have |
+| `ART_POWER`, `ART_RECHARGE` | an art | a level, 1 to 5 | percent, and thirtieths of a second |
+| `CLASS_TOP_RANK` | a class | | the highest rank |
+| `CLASS_WEAPON` | a class | 0 ranged, 1 melee | the weapon type it wears |
+
+```c
+for (uint32_t i = 0, who; (who = fact(PARTY, i, 0)) != (uint32_t)NOBODY; i++) { ... }
+```
+
+- The same rows give names and pictures: `text("{art.52}", ...)` is the art's name in the player's language, `picture("art.52", ...)` its icon with the ring of its weapon.
+- Everything comes from the player's own game while it runs. Facts and names have the changes of the mods that were on when it started; pictures are the game's own, without a mod's replaced sheet. A mod ships none of it, and can't change it here. (Files of a mod replaced while the game runs may show before the game uses them.)
+- Arts, classes and names are there once the game has read its tables: ask in `on_save_loaded` or later, not in `init`.
+- A fact costs 96 steps, and a frame has 100,000. A long list is best read once when it changes, before the frame is drawn, as Art Book does, not at every press.
 
 ## Limits
 
@@ -142,6 +177,8 @@ A mod without a page costs nothing, and one with a page nothing while it is clos
 - `runtime/mod_screen.c`: the rows, the page that is up. The game's thread reads the controller and queues presses, the overlay's thread runs the module. The
   menu's update never waits for a mod. `mod_game_page_closed` (`runtime/mod_game.c`) hands a closed page to its mod's script.
 - `runtime/mod_menu_adapter.c` puts the rows into the game's list ([menu-rows.md](menu-rows.md)).
+- `runtime/game_facts.c`: the facts and names. `runtime/game_party.c` reads the save in play, `runtime/game_tables.c` the game's tables, once, when a mod first asks.
+  `runtime/ui/game_pics.cpp`: the pictures; a sheet of the game is loaded when a page first asks for one of its pictures.
 - `runtime/wasm_page.c`: what a page may hold, and the names in its texts. `runtime/mod_texts.c`: a folder's texts by name.
 - `runtime/ui/screen_page.cpp` draws it.
-- Tests: `tests/wasm_page_test.py`, `tests/mod_screen_test.py`, `tests/screen_page_test.py`, `tests/mod_check_test.py` (the notes on `"menu"`), `tests/folder_text_test.py` (with `mod_texts.c`), `tests/menu`, `tests/wasm_mod_build_test.py`, and for a page that closed `tests/mod_events_test.py` and `tests/mod_wasm_test.py`.
+- Tests: `tests/wasm_page_test.py`, `tests/mod_screen_test.py`, `tests/screen_page_test.py`, `tests/game_facts_test.py`, `tests/game_party_test.py`, `tests/game_tables_test.py`, `tests/mod_check_test.py` (the notes on `"menu"`), `tests/folder_text_test.py` (with `mod_texts.c`), `tests/menu`, `tests/wasm_mod_build_test.py`, and for a page that closed `tests/mod_events_test.py` and `tests/mod_wasm_test.py`.

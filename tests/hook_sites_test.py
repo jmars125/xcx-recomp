@@ -296,6 +296,9 @@ class HookSites(unittest.TestCase):
         for off, taker in coop_hooks.VOICE_TAKEN.items():
             self.assertEqual(coop_hooks.call(mod, mod.base + off, mod.base + taker),
                              f'rt_coop_voice_taken(c); f_{mod.base + taker:x}(c);')
+        answer = mod.base + coop_hooks.ANSWER_TARGET
+        self.assertEqual(coop_hooks.call(mod, mod.base + coop_hooks.ANSWER_CALL, answer),
+                         f'rt_coop_order_answer(c); f_{answer:x}(c);')
         clear = mod.base + coop_hooks.CLEAR_TARGET
         self.assertEqual(coop_hooks.call(mod, mod.base + coop_hooks.CLEAR_CALL, clear),
                          f'rt_coop_spoils_closing(c); f_{clear:x}(c);')

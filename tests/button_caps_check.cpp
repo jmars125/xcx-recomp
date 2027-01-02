@@ -31,7 +31,7 @@ int game_glyph_draw(ImDrawList *dl, int art, ImVec2, ImVec2, ImU32) {
     if (dl) g_drawn[g_n++] = art;
     return 1;
 }
-int game_icon_draw(ImDrawList *dl, int, int id, ImVec2, ImVec2, ImU32) {
+int game_icon_draw(ImDrawList *dl, int, int id, ImVec2, ImVec2, ImU32, float, float) {
     if (id >= g_sheet) return 0;
     if (dl) g_drawn[g_n++] = 1000 + id;
     return 1;

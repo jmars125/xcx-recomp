@@ -133,7 +133,7 @@ const char *wasm_page_shape(WasmPageFrame *f, const WasmPageShape *s, const char
     static const struct { uint8_t n, from, to; } form[WASM_PAGE_KINDS] = {
         [WASM_SHAPE_PANEL] = {5, 2, 4}, [WASM_SHAPE_QUAD] = {9, 9, 9}, [WASM_SHAPE_TEXT] = {4, 4, 4}, [WASM_SHAPE_BAR] = {5, 2, 4},
         [WASM_PAGE_RECT] = {5, 2, 4}, [WASM_PAGE_LINE] = {5, 5, 5}, [WASM_PAGE_CIRCLE] = {4, 2, 3}, [WASM_PAGE_CLIP] = {4, 2, 4},
-        [WASM_PAGE_PIECE] = {4, 2, 4}, [WASM_PAGE_FIT] = {4, 3, 4}, [WASM_PAGE_PARA] = {5, 3, 5}};
+        [WASM_PAGE_PIECE] = {4, 2, 4}, [WASM_PAGE_PICTURE] = {4, 2, 4}, [WASM_PAGE_FIT] = {4, 3, 4}, [WASM_PAGE_PARA] = {5, 3, 5}};
     static const uint8_t line_at[WASM_PAGE_KINDS] = {[WASM_SHAPE_QUAD] = 8, [WASM_PAGE_RECT] = 4, [WASM_PAGE_LINE] = 4, [WASM_PAGE_CIRCLE] = 3};
     const float *v = s->v;
     out[0] = 0;

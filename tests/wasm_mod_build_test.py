@@ -40,7 +40,7 @@ OK, OUT_OF_STEPS, BAD_POINTER, NO_STACK, NOT_LIVE, REFUSED, NO_MEMORY, WRONG_PLA
 LOG, HAS_, LIMIT, FLAG, VALUE, SETTING, SET_FLAG, GIVE, TOAST, SHOW = range(1, 11)
 U, ptr = ctypes.c_uint32, ctypes.POINTER
 SCRIPT, DRAWS, SCREEN, DECIDES = 0, 1, 2, 3
-STORE_GET, STORE_SET, SHARE, SHARED = range(16, 20)
+STORE_GET, STORE_SET, SHARE, SHARED, FACT = range(16, 21)
 
 
 def own_key(cls):
@@ -544,7 +544,7 @@ class Build(unittest.TestCase):
             out[0] = answer
             return says
         self.host = ANSWER(host)   # kept: the library has only its address
-        self.assertEqual((api.abi, api.size), (8, ctypes.sizeof(Api)))
+        self.assertEqual((api.abi, api.size), (9, ctypes.sizeof(Api)))
         api.host(self.host, 77)
         return api
 
@@ -806,6 +806,28 @@ class Build(unittest.TestCase):
         self.assertEqual((api.start(1000), api.call(0, None, 1000)), (OK, OK))
         self.assertTrue(97 <= api.steps_used() <= 100, api.steps_used())
 
+    def test_facts(self):
+        """fact from the script and a page: its three numbers arrive as they are, 0 when nobody answers, never from draw, and each costs 64 steps more."""
+        asked = []
+
+        def keep(mod, ask, out):
+            k = ask.contents
+            asked.append((mod, k.what, k.side, k.value, k.len, k.n))
+            out[0] = 0xffffffff
+        host, act = KEEP(keep), self.CALLS['action_give']
+        ask = self.shape_calls
+        api = self.load(module(give(ask(('fact', 7, 70000, 65537)), act), imports=self.EVERY))
+        self.assertEqual((api.start(1000), api.call(0, None, 1000), self.given()), (OK, OK, [0]))   # nobody answers
+        api.keep_host(SCRIPT, host, 7)
+        self.assertEqual((api.call(0, None, 1000), self.given()), (OK, [0xffffffff]))
+        self.assertEqual(asked, [(7, FACT, SCRIPT, 7, 70000, 65537)])
+        self.assertGreaterEqual(api.steps_used(), 64)
+        self.assertEqual(api.call(0, None, 70), OUT_OF_STEPS)
+        asked.clear()
+        api = self.load(module(imports=self.EVERY, draw=ask(('fact', 0, 0, 0))))
+        api.keep_host(DRAWS, host, 8)
+        self.assertEqual((api.start_side(DRAWS, 1000), self.one(api)[0], asked), (OK, WRONG_PLACE, []))
+
     def test_what_only_a_decision_may_ask(self):
         own = ('ask_key', 'ask_block', 'answer_block', 'pass')
         others = [c for c in TABLE['calls'] if c['name'] not in own]
@@ -854,7 +876,7 @@ class Build(unittest.TestCase):
             return 50.0
 
         draw = self.shape_calls(('rect', 1.0, 2.0, 3.0, 4.0, 5, 6, 1.5), ('line', 1.0, 2.0, 3.0, 4.0, 5, 2.0), ('circle', 1.0, 2.0, 3.0, 5, 6, 1.0),
-                                ('clip', 1.0, 2.0, 3.0, 4.0), ('piece', 2, 0, 5, 1.0, 2.0, 3.0, 4.0),  ('crumb', 0, 5), ('hint', 1, 5, 3), ('note', 8, 3), ('quad', *map(float, range(8)), 0x11, 0x22, 1.5, 1), ('bar', 1.0, 2.0, 3.0, 4.0, 0.25, 7))
+                                ('clip', 1.0, 2.0, 3.0, 4.0), ('piece', 2, 0, 5, 1.0, 2.0, 3.0, 4.0), ('picture', 0, 5, 1.0, 2.0, 3.0, 4.0, 0x99), ('crumb', 0, 5), ('hint', 1, 5, 3), ('note', 8, 3), ('quad', *map(float, range(8)), 0x11, 0x22, 1.5, 1), ('bar', 1.0, 2.0, 3.0, 4.0, 0.25, 7))
         # what each measuring call answers is the place of a line
         for call in (('text_fit', 5, 3, 1.0, 2.0, 20.0, 40.0, 255, 1), ('text_fit', 5, 3, 1.0, 2.0, 20.0, 90.0, 255, 1), ('para', 0, 8, 1.0, 2.0, 20.0, 90.0, 24.0, 255),
                      ('para', 0, 8, 1.0, 2.0, 20.0, 90.0, 24.0, 0), ('text_width', 8, 3, 13.0)):
@@ -870,12 +892,13 @@ class Build(unittest.TestCase):
         self.assertEqual((code, close), (OK, 0))
         zeros = [0.0] * 9
         v = lambda *x: [*x, *zeros[len(x):]]
-        self.assertEqual(shapes[:10], [
+        self.assertEqual(shapes[:11], [
             (4, 0, 5, 6, v(1, 2, 3, 4, 1.5), b''), (5, 0, 5, 0, v(1, 2, 3, 4, 2), b''), (6, 0, 5, 6, v(1, 2, 3, 1), b''), (7, 0, 0, 0, v(1, 2, 3, 4), b''),
-            (8, 2, 0, 0, v(1, 2, 3, 4), b'chain'), (11, 0, 0, 0, zeros, b'chain'), (12, 1, 0, 0, zeros, b'{a}'), (13, 0, 0, 0, zeros, b'big'),
+            (8, 2, 0, 0, v(1, 2, 3, 4), b'chain'), (9, 0, 0x99, 0, v(1, 2, 3, 4), b'chain'),
+            (12, 0, 0, 0, zeros, b'chain'), (13, 1, 0, 0, zeros, b'{a}'), (14, 0, 0, 0, zeros, b'big'),
             (1, 1, 0x11, 0x22, [*range(8), 1.5], b''), (3, 0, 7, 0, v(1, 2, 3, 4, 0.25), b'')])
-        self.assertEqual([s[4][0] for s in shapes[10:] if s[0] == 5], [40, 50, 50, 50, 50, 0])
-        self.assertEqual([(s[0], s[5]) for s in shapes[10:] if s[0] != 5], [(9, b'{a}'), (9, b'{a}'), (10, b'chain{a}')])   # one that only measures draws nothing
+        self.assertEqual([s[4][0] for s in shapes[11:] if s[0] == 5], [40, 50, 50, 50, 50, 0])
+        self.assertEqual([(s[0], s[5]) for s in shapes[11:] if s[0] != 5], [(10, b'{a}'), (10, b'{a}'), (11, b'chain{a}')])   # one that only measures draws nothing
         self.assertEqual(measured, [(77, 0, b'{a}', 20, 0, 0)] * 2 + [(77, 1, b'chain{a}', 20, 90, 24)] * 2 + [(77, 0, b'big', 13, 0, 0)])
         self.assertEqual(self.page(api, 1, 1, 1), (OK, 1, []))         # asked to close
         self.assertEqual(self.page(api, 2)[:2], (OK, 0))
@@ -952,6 +975,103 @@ class Build(unittest.TestCase):
             for key, words in t.items():
                 self.assertEqual(re.findall('%.', words), re.findall('%.', texts['en'][key]), (lang, key))
         self.assertTrue({m[1] for w in said for m in re.finditer(r'\{([a-z][a-z.-]*)', w)} <= used)
+
+    def test_the_art_book(self):
+        """examples/mods/art-book, built and used with a made-up party: what it lists after each button, its popup, its steps, and its texts in every language."""
+        from mod_wasm_test import to_wasm
+        folder = Path(__file__).resolve().parents[1] / 'examples' / 'mods' / 'art-book'
+        wasm = self.dir / 'art-book.wasm'
+        to_wasm(folder / 'main.c', wasm, dict(os.environ, PATH=str(Path(CC).parent) + os.pathsep + os.environ['PATH']))
+        F = {name: n for g in TABLE['constants'] for name, n in g[1].items()}
+        fact_name = {n: f for f, n in F.items() if f.split('_')[0] in ('PARTY', 'ROSTER', 'PC', 'ART', 'CLASS')}
+        roster, asked = [0, 11, 12], set()
+        # art: (kind, power, recharge, TP); who knows it at which level
+        art = {5: (1, 100, 450, 0), 9: (2, 300, 900, 0), 20: (2, 500, 600, 1000), 31: (5, 0, 300, 0), **{i: (3, i // 2, 1200, 0) for i in range(40, 52)}}
+        knows = {0: {i: 1 for i in art}, 11: {9: 5, 5: 2}, 12: {}}
+
+        def fact(what, row, i):
+            f = fact_name[what]
+            asked.add(f)
+            if f == 'ROSTER':
+                return roster[row] if row < len(roster) else 0xffffffff
+            if f == 'PC_ART':
+                return (sorted(knows[row]) + [0] * 300)[i]
+            if f == 'PC_ART_LEVEL':
+                return knows[row].get(i, 0)
+            if f == 'PC_PALETTE':
+                return 9 if (row, i) == (11, 0) else 0
+            if f.startswith('ART_'):
+                kind, power, recharge, tp = art[row]
+                return {'ART_KIND': kind, 'ART_TP_COST': tp, 'ART_POWER': power * (1 <= i <= 5), 'ART_RECHARGE': recharge}[f]
+            return {'PC_CLASS': 3, 'PC_RANK': 7, 'PC_LEVEL': 29}[f]
+
+        def keep(mod, ask, out):   # 20: a fact (WASM_ASK_FACT in runtime/wasm_mod.h)
+            k = ask.contents
+            self.assertEqual(k.what, 20)
+            out[0] = fact(k.value, k.len, k.n)
+
+        @MEASURE
+        def measure(user, what, words, n, size, w, line):
+            return 48.0
+        host, api = KEEP(keep), self.load(wasm.read_bytes())
+        api.keep_host(SCREEN, host, 7)
+        api.screen_host(measure, 77)
+        self.assertEqual(api.start_side(SCREEN, 100000), OK)
+        said = set()
+
+        def press(*pads):
+            """Each button, then a frame: did it ask to close, its texts, the arts in its list."""
+            for pad in pads:
+                code, close, _ = self.page(api, 1, F['PAD_' + pad])
+                self.assertEqual(code, OK)
+            code, _, shapes = self.page(api, 2, 16)
+            self.assertEqual(code, OK)
+            words = [s[5].decode() for s in shapes]
+            said.update(words)
+            listed = [int(m[1]) for s in shapes if s[0] == 9 and s[4][2] == 39 and (m := re.fullmatch(r'art\.(\d+)', s[5].decode()))]   # WASM_PAGE_PICTURE
+            return close if pads else 0, words, listed
+        self.assertEqual(self.page(api, 0)[0], OK)
+        everything = sorted(art)
+        self.assertEqual(press()[2], everything[:11])
+        self.assertEqual(press('UP')[2], everything[-11:])                                 # round to the last, and the list goes with it
+        self.assertEqual(press('DOWN')[2], everything[:11])
+        self.assertEqual(press('Y')[2], sorted(art, key=lambda i: (-art[i][1], i))[:11])   # by power; alike ones in the game's order
+        self.assertEqual(press('Y')[2], sorted(art, key=lambda i: (art[i][2], i))[:11])    # by recharge
+        self.assertEqual([press('X')[2] for _ in range(4)], [[5], [20, 9], sorted(range(40, 51)), []])   # melee, ranged, debuff, healing: none
+        self.assertIn('{none}', press()[1])
+        self.assertEqual(press('A')[0:3:2], (0, []))                                       # nothing to open a popup for
+        press('X', 'X', 'X', 'Y')
+        self.assertEqual(press('R')[2], [5, 9])
+        words = press('DOWN', 'A')[1]
+        self.assertTrue({'{who|{art.9}}', '{pc.0}', '{pc.11}'} <= set(words), words)
+        self.assertEqual((press('B')[0], press('R')[2], press('L', 'L')[2], press('B')[0]), (0, [], everything[:11], 1))   # B closes the popup, then the page
+        self.assertEqual({f for f in fact_name.values() if f not in asked},
+                         {'PARTY', 'PC_HEARTS', 'PC_WEAPON', 'ART_BUFF', 'ART_ELEMENT', 'ART_WEAPON', 'CLASS_TOP_RANK', 'CLASS_WEAPON'})
+        # more than the game has, 255 arts in the worst order and 23 members who know them: every press of a slow frame and the frame stay in its steps
+        art.update({i: (1, i, 9000 - i, 100) for i in range(1, 256)})
+        roster[:] = range(23)
+        knows.update({who: {i: 5 for i in art} for who in roster})
+        used = 0
+
+        def spent(*what):
+            nonlocal used
+            self.assertEqual(self.page(api, *what)[0], OK)
+            used += api.steps_of(SCREEN)
+            return api.steps_of(SCREEN)
+        for pad in ['X'] + ['Y'] * 4 + ['L', 'R'] * 13:   # to the melee arts, which all are, by power
+            spent(1, F['PAD_' + pad])
+        spent(2, 16)
+        self.assertLess(used, 100000)
+        press('A')
+        self.assertLess(spent(2, 32), 50000)
+        in_use = set(re.findall(r'\{([a-z][a-z-]*)(?:\||\})', (folder / 'main.c').read_text(encoding='utf-8'))) | {'title'}
+        texts = {f.stem: json.loads(f.read_text(encoding='utf-8'))['texts'] for f in (folder / 'text').iterdir()}
+        self.assertGreater(len(texts), 1)
+        for lang, t in texts.items():
+            self.assertEqual(set(t), in_use, lang)
+            for key, words in t.items():
+                self.assertEqual(re.findall('%.', words), re.findall('%.', texts['en'][key]), (lang, key))
+        self.assertTrue({m[1] for w in said for m in re.finditer(r'\{([a-z][a-z-]*)[|}]', w)} <= in_use)
 
     def test_what_stops_a_page(self):
         line, long = ('line', 0.0, 0.0, 0.0, 0.0, 5, 1.0), ('crumb', 0, 65535)

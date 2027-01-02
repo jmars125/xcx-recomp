@@ -8,6 +8,7 @@ tools/data/mod-check/README.md has the format.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,7 @@ DATA = ROOT / 'tools' / 'data' / 'mod-check'
 TEMPLATE = ROOT / 'examples' / 'mods' / 'template'
 sys.path[:0] = [str(ROOT), str(ROOT / 'tools')]
 import gen_mod_rules   # noqa: E402
+import mod_capabilities   # noqa: E402
 from installer import mods   # noqa: E402
 
 SOURCES = ['mod_notes', 'mod_catalog_notes', 'mod_catalog_card', 'mod_catalog_paths', 'mod_catalog_version', 'mod_catalog_category', 'mod_page', 'ui_text', 'mod_state',
@@ -155,6 +157,28 @@ class GameTest(Laid, unittest.TestCase):
                 self.assertEqual((code, len(lines)), (1, 2), lines)
                 self.assertTrue(lines[0].startswith(typed.rstrip('/') + '/mod.json:'), lines)
         self.assertEqual(self.check_mod('nowhere/..', cwd=folder)[0], 1 if os.name == 'nt' else 2)   # Windows never looks for "nowhere"
+
+    def test_what_a_mod_can_ask_for_is_in_the_list(self):
+        """tools/data/mod-capabilities.json against what the game registers and knows, not what its code looks like. --check-mod registers
+        what a start does (mod_rules_table_test.py holds it to boot.c)."""
+        listed = mod_capabilities.parse(mod_capabilities.SOURCE.read_text(encoding='utf-8'))['names']
+        has = {kind: {e['name'] for e in listed if e['kind'] == kind and 'removed' not in e} for kind in mod_capabilities.KINDS}
+        gone = {kind: {e['name'] for e in listed if e['kind'] == kind and 'removed' in e} for kind in mod_capabilities.KINDS}
+        folder = self.made('names', {})
+        words = gen_mod_rules.read()['types']['build']['words']
+        r = subprocess.run([str(self.exe), '--names', str(folder), *sorted({*words, *has['build'], *gone['build']}), 'no-such-builder'],
+                           capture_output=True, encoding='utf-8', env=self.env, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        lines = (folder.parent / mods.CAPABILITIES).read_text(encoding='utf-8').splitlines()
+        registers = {line.split()[0] for line in lines if line and line[0] != '#'}
+        features, builds = ({line.split()[1] for line in r.stdout.splitlines() if line.startswith(kind)} for kind in ('feature ', 'build '))
+        most = int(re.search(r'#define CAPS_MAX (\d+)', (RT / 'mod_state.c').read_text(encoding='utf-8'))[1])
+        self.assertLessEqual(len(has['capability']), most, 'more capabilities than a build can register (CAPS_MAX, runtime/mod_state.c): those past it are left out')
+        add = 'docs/mod-capabilities.md says how a name is added and removed'
+        for kind, names in (('capability', registers), ('feature', features), ('build', builds)):
+            self.assertEqual(names & gone[kind], set(), f'{kind}: a removed name never comes back. {add}')
+            self.assertEqual(names, has[kind], f'{kind}: the game on the left, tools/data/mod-capabilities.json on the right. {add}')
+        self.assertEqual(set(words), builds, 'the words of "build" in tools/data/mod-check/mod-rules.json')
 
     def test_the_mod_to_start_from(self):
         """examples/mods/template, as it is and under a name of the author's own: no notes, and nothing left out."""

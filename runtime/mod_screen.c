@@ -12,6 +12,7 @@
 #include "mod_state.h"
 #include "mod_status.h"
 #include "mod_store.h"
+#include "game_facts.h"
 #include "mod_texts.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
@@ -404,5 +405,6 @@ void mod_screen_left_out(const char *why) {
 
 const char *mod_screen_text(const char *name, void *user) {
     (void)user;
-    return mod_texts_get(mod.row.folder, name);
+    const char *t = game_fact_name(name);   // the game's own words first, so no folder can stand in for them
+    return t ? t : mod_texts_get(mod.row.folder, name);
 }

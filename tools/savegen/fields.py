@@ -31,6 +31,7 @@ FUNDS, MIRANIUM, TICKETS = 0x1B5CC, 0x1B5D0, 0x1B5D4
 # 8-byte slots {u16 slot id, u16 the game's own, u32 5 (Cross) / 10 (member)}
 PARTY, PARTY_SLOTS = 0x1B5DC, 4
 DIVISION = 0x79ACC                            # u8 1..8
+AMOUNT_MAX, TICKETS_MAX, DIVISIONS = 99999999, 9999, 8      # the most an option takes
 # Cross's class table: one 0x24-byte row per class (CHR_ClassInfo row 1..16), u16 rank then u16 class EXP; rank >= 1
 # means learned. On the chapter 3 save: Drifter 10, its three promotions 1, the rest 0.
 CROSS_CLASSES, CROSS_CLASS_ROW = 0x1B38C, 0x24
@@ -159,7 +160,8 @@ def apply(st, opts, names, tables):
         if 1 <= pc <= 22:
             u(entry(pc) + ROSTER_STATE, 'u8', 6)
 
-    for key, off, cap in (('funds', FUNDS, 99999999), ('miranium', MIRANIUM, 99999999), ('tickets', TICKETS, 9999)):
+    for key, off, cap in (('funds', FUNDS, AMOUNT_MAX), ('miranium', MIRANIUM, AMOUNT_MAX),
+                          ('tickets', TICKETS, TICKETS_MAX)):
         v = opts.get(key)
         if v not in (None, ''):
             n = number(key, v, 0, cap)
@@ -170,7 +172,7 @@ def apply(st, opts, names, tables):
                                 'probes raise it) shows red in the menu')
     v = opts.get('division')
     if v not in (None, ''):
-        n = number('division', v, 1, 8)
+        n = number('division', v, 1, DIVISIONS)
         u(DIVISION, 'u8', n)
         st.notes.append('division %d' % n)
     v = opts.get('affinity')

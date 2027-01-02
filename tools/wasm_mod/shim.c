@@ -238,6 +238,9 @@ void w2c_host_clip(H, f32 x, f32 y, f32 w, f32 height) { add_page(S, (WasmPageSh
 void w2c_host_piece(H, u32 which, u32 p, u32 n, f32 x, f32 y, f32 w, f32 height) {
     add_page(S, (WasmPageShape){.what = WASM_PAGE_PIECE, .style = which, .v = {x, y, w, height}}, p, n);
 }
+void w2c_host_picture(H, u32 p, u32 n, f32 x, f32 y, f32 w, f32 height, u32 tint) {
+    add_page(S, (WasmPageShape){.what = WASM_PAGE_PICTURE, .color = tint, .v = {x, y, w, height}}, p, n);
+}
 f32 w2c_host_text_fit(H, u32 p, u32 n, f32 x, f32 y, f32 size, f32 w, u32 color, u32 flags) {
     const char *text = add_page(S, (WasmPageShape){.what = WASM_PAGE_FIT, .style = flags, .color = color, .v = {x, y, size, w}}, p, n);
     const f32 took = measured(S, WASM_MEASURE_WIDTH, text, n, size, 0, 0);
@@ -272,6 +275,13 @@ u32 w2c_host_share(H, u32 p, u32 n, u32 from, u32 size) {
 u32 w2c_host_shared(H, u32 p, u32 n, u32 to, u32 cap) {   // the bytes written: never more than cap
     const u32 room = cap < WASM_KEEP_BYTES ? cap : WASM_KEEP_BYTES;
     return keep(S, (WasmKeepAsk){.what = WASM_ASK_SHARED, .to = bytes(S, to, room), .n = room}, p, n, room);
+}
+u32 w2c_host_fact(H, u32 what, u32 row, u32 i) {
+    not_in_draw(S), not_deciding(S), cost(S, 64);   // some look through a list
+    const WasmKeepAsk k = {.what = WASM_ASK_FACT, .side = (uint32_t)S->side, .value = what, .len = row, .n = i};
+    uint32_t out = 0;
+    if (S->keep) S->keep(S->keeper, &k, &out);
+    return out;
 }
 // The questions' own
 #ifdef MOD_QUESTIONS

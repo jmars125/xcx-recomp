@@ -62,6 +62,8 @@ character's party entry (main+0x45eb50, the call at main+0x820ec); it gets the s
 so does a soul voice's cue (the call at main+0x6a240). That cue and the request for a soul voice (sent at main+0x6a274
 and main+0x95b48) name the character by party entry, which is another one on each game: the data are given a name that
 every game knows, and the calls that take them (main+0x441c84, main+0x441bb8) get the entry the character has there.
+A character's spoken answer to a battle order is played by the order's code on its own game alone (main+0x4d948); the hook
+in front of that call also sends it to the other games.
 Another build gets no hook.
 """
 
@@ -81,10 +83,12 @@ TO_CALL, TO_TARGET = 0x820ec, 0x45eb50   # the station a record about a characte
 CUE_TO_CALL = 0x6a240                    # the same lookup for a soul voice's cue
 VOICE_SENDS, SEND_TARGET = (0x95b48, 0x6a274), 0x456b78   # a soul voice's request and its cue leave
 VOICE_TAKEN = {0x441bb8: 0x95a88, 0x441c84: 0x6a178}      # and arrive
+ANSWER_CALL, ANSWER_TARGET = 0x4d948, 0x201d40        # a character's spoken answer to a battle order
 CALLS = {UPDATE_CALL: UPDATE_TARGET, **LEFT_CALLS, OVER_CALL: OVER_TARGET, DEFEAT_CALL: DEFEAT_TARGET,
          EVENT_CALL: EVENT_TARGET, SPOILS_HOLD: SPOILS_TARGET, SPOILS_RELEASE: SPOILS_TARGET,
          ASKED_CALL: ASKED_TARGET, END_CALL: END_TARGET, CLEAR_CALL: CLEAR_TARGET,
-         TO_CALL: TO_TARGET, CUE_TO_CALL: TO_TARGET, **dict.fromkeys(VOICE_SENDS, SEND_TARGET), **VOICE_TAKEN}
+         TO_CALL: TO_TARGET, CUE_TO_CALL: TO_TARGET, **dict.fromkeys(VOICE_SENDS, SEND_TARGET), **VOICE_TAKEN,
+         ANSWER_CALL: ANSWER_TARGET}
 HOOKS = {
     0x3bb5f0: 'if (rt_coop_start_host(c)) return;',
     0x3bbe90: 'if (rt_coop_start_join(c)) return;',
@@ -140,6 +144,7 @@ WORDS = {
     0x441bb8: 0x97f14fb4,     # bl main+0x95a88: a request that has come, w1: the character
     0x441c84: 0x97f0a13d,     # bl main+0x6a178: a cue that has come, w1: the character
     TO_CALL: 0x940f7299,      # bl main+0x45eb50: a hit, heal, reaction or buff for another game's character
+    ANSWER_CALL: 0x9406d0fe,  # bl main+0x201d40 (a voice part, a line, 1)
     END_CALL: 0x9402260e,     # bl main+0xf30e0 (groups 0x38000, 0)
     0x40a58c: 0xa9bf7bfd,     # stp x29, x30, [sp, #-0x10]!
     CLEAR_CALL: 0x97e3931a,   # bl main+0x83ea0 (the list of spoils, 0: all of it)
@@ -228,6 +233,8 @@ def call(mod, address, target):
         return f'rt_coop_voice_taken(c); f_{target:x}(c);'
     if site == EVENT_CALL:
         return f'f_{target:x}(c); rt_coop_skell_event(c);'
+    if site == ANSWER_CALL:
+        return f'rt_coop_order_answer(c); f_{target:x}(c);'
     if site == ASKED_CALL:
         return f'f_{target:x}(c); rt_coop_spoils_asked(c);'
     if site == CLEAR_CALL:

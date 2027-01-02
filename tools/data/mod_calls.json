@@ -25,11 +25,13 @@
   {"name": "store_set", "in": ["text key", "i32 value"], "out": "i32", "say": "script, screen: keeps a number with the save: 1 done, 0 refused (the log says why). A key is 1 to 48 bytes of a-z 0-9 . _ - / and a mod has at most 2,048"},
   {"name": "share", "in": ["text name", "bytes from"], "out": "i32", "say": "gives every part of the mod these bytes under a name, until other bytes, none (len 0) or a save load: 1 done, 0 refused. At most 8 names, as a key's, and 4,096 bytes each"},
   {"name": "shared", "in": ["text name", "room to"], "out": "i32", "say": "the bytes a part of the mod shared under that name, into your memory: how many, never more than len; 0 when there are none"},
+  {"name": "fact", "in": ["i32 what", "i32 row", "i32 i"], "out": "i32", "say": "script, screen: a fact about the party, an art or a class (PARTY and the others below) of that row; i is 0 where none is named. 0 when there is none. 96 steps"},
   {"name": "rect", "in": ["f32 x", "f32 y", "f32 w", "f32 h", "i32 fill", "i32 line", "f32 width"], "say": "screen: a rectangle, filled and outlined"},
   {"name": "line", "in": ["f32 x0", "f32 y0", "f32 x1", "f32 y1", "i32 color", "f32 width"], "say": "screen: a line, at most 40 wide, as every line of a page"},
   {"name": "circle", "in": ["f32 x", "f32 y", "f32 radius", "i32 fill", "i32 line", "f32 width"], "say": "screen: a circle about x y, filled and outlined"},
   {"name": "clip", "in": ["f32 x", "f32 y", "f32 w", "f32 h"], "say": "screen: what follows is cut to this rectangle; a width of 0 ends that"},
   {"name": "piece", "in": ["i32 which", "text title", "f32 x", "f32 y", "f32 w", "f32 h"], "say": "screen: a part of the game's look: PIECE_WINDOW and the others below"},
+  {"name": "picture", "in": ["text name", "f32 x", "f32 y", "f32 w", "f32 h", "i32 tint"], "say": "screen: one of the game's own pictures by name, as large as fits in the middle: art.12, class.7, pc.0 (a wide place cuts a portrait); one the game does not have leaves its place empty. A tint of 0xffffffff leaves it as it is"},
   {"name": "text_fit", "in": ["text s", "f32 x", "f32 y", "f32 size", "f32 w", "i32 color", "i32 flags"], "out": "f32", "say": "screen: a text cut with ... to the width w: the width it took. Its flags are text's"},
   {"name": "para", "in": ["text s", "f32 x", "f32 y", "f32 size", "f32 w", "f32 line", "i32 color"], "out": "f32", "say": "screen: a text in lines at most w wide, line apart: the height it took. A color of 0 only measures"},
   {"name": "text_width", "in": ["text s", "f32 size"], "out": "f32", "say": "screen: how wide a text is, its names filled in"},
@@ -52,6 +54,10 @@
   ["text's flags: x is the middle or the right end, y the middle; NUMERALS, in a box alone: the font of the game's own numbers", {"CENTER": 1, "RIGHT": 2, "MIDDLE": 4, "NUMERALS": 8}],
   ["piece's parts: a window and a popup with their title, the cursor, the cursor while something is moved, a check box, a checked one, a tick, a padlock, the button its title names (\"{button.l}\")", {"PIECE_WINDOW": 0, "PIECE_POPUP": 1, "PIECE_CURSOR": 2, "PIECE_GRAB": 3, "PIECE_BOX": 4, "PIECE_CHECKED": 5, "PIECE_TICK": 6, "PIECE_PADLOCK": 7, "PIECE_BUTTON": 8}],
   ["hint's buttons; the last is left and right", {"BUTTON_A": 0, "BUTTON_B": 1, "BUTTON_X": 2, "BUTTON_Y": 3, "BUTTON_L": 4, "BUTTON_R": 5, "BUTTON_PLUS": 6, "BUTTON_MINUS": 7, "BUTTON_SIDES": 8}],
-  ["screen_input's bits; the left stick counts as the directions", {"PAD_A": 1, "PAD_B": 2, "PAD_X": 4, "PAD_Y": 8, "PAD_L": 64, "PAD_R": 128, "PAD_PLUS": 1024, "PAD_MINUS": 2048, "PAD_LEFT": 4096, "PAD_UP": 8192, "PAD_RIGHT": 16384, "PAD_DOWN": 32768}]
+  ["screen_input's bits; the left stick counts as the directions", {"PAD_A": 1, "PAD_B": 2, "PAD_X": 4, "PAD_Y": 8, "PAD_L": 64, "PAD_R": 128, "PAD_PLUS": 1024, "PAD_MINUS": 2048, "PAD_LEFT": 4096, "PAD_UP": 8192, "PAD_RIGHT": 16384, "PAD_DOWN": 32768}],
+  ["fact's what. The character in place row of the party, or of all who joined, hired avatars left out (NOBODY past the last)", {"PARTY": 0, "ROSTER": 1, "NOBODY": -1}],
+  ["of the character row, 0 the player's own; WEAPON is the type worn, i 0 ranged or 1 melee; ART the learned art in place i, 0 past the last; ART_LEVEL of the art i, 0 not learned; PALETTE the art in slot i, 0 to 7", {"PC_LEVEL": 2, "PC_HEARTS": 3, "PC_CLASS": 4, "PC_RANK": 5, "PC_WEAPON": 6, "PC_ART": 7, "PC_ART_LEVEL": 8, "PC_PALETTE": 9}],
+  ["of the art row; KIND 1 melee, 2 ranged, 3 debuff, 4 heal, 5 buff, 6 aura; BUFF the status it puts on; WEAPON the type it needs, 0 when the game has no such art; POWER in percent and RECHARGE in 1/30 s at level i, 1 to 5", {"ART_KIND": 10, "ART_BUFF": 11, "ART_ELEMENT": 12, "ART_WEAPON": 13, "ART_TP_COST": 14, "ART_POWER": 15, "ART_RECHARGE": 16}],
+  ["of the class row; WEAPON the type it wears, i 0 ranged or 1 melee", {"CLASS_TOP_RANK": 17, "CLASS_WEAPON": 18}]
  ]
 }

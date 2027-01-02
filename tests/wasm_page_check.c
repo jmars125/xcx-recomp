@@ -77,9 +77,9 @@ int main(void) {
     const float bad[] = {NAN, -NAN, INFINITY, -INFINITY, 1e30f, -1e30f, 4001, -4001, 3.4e38f};
     static const WasmPageShape good[WASM_PAGE_KINDS] = {
         {.v = {1, 2, 112, 40, 10}}, {.v = {0, 40, 10, 0, 112, 0, 112, 40, 2}}, {.v = {1, 2, 13, 0}, .len = 3}, {.v = {0, 43, 102, 3, 0.5f}}, {.v = {1, 2, 3, 4, 1}}, {.v = {1, 2, 3, 4, 1}},
-        {.v = {1, 2, 3, 1}}, {.v = {1, 2, 3, 4}}, {.v = {1, 2, 3, 4}, .len = 3}, {.v = {1, 2, 13, 40}, .len = 3}, {.v = {1, 2, 13, 40, 18}, .len = 3},
+        {.v = {1, 2, 3, 1}}, {.v = {1, 2, 3, 4}}, {.v = {1, 2, 3, 4}, .len = 3}, {.v = {1, 2, 3, 4}, .len = 3}, {.v = {1, 2, 13, 40}, .len = 3}, {.v = {1, 2, 13, 40, 18}, .len = 3},
         {.len = 3}, {.len = 3}, {.len = 3}};
-    static const int numbers[WASM_PAGE_KINDS] = {5, 9, 4, 5, 5, 5, 4, 4, 4, 4, 5, 0, 0, 0};
+    static const int numbers[WASM_PAGE_KINDS] = {5, 9, 4, 5, 5, 5, 4, 4, 4, 4, 4, 5, 0, 0, 0};
     for (uint32_t k = 0; k < WASM_PAGE_KINDS; k++) {
         WasmPageShape s = good[k];
         s.what = k;

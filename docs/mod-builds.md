@@ -61,4 +61,5 @@ at the next start if the game was killed. The game's log has the time it took, o
 
 A row in `builders[]` in `runtime/mod_make.c`: the scripts, how to see that a part is done, every file that is kept, and the time and memory it may take. The
 first script is run with `--romfs <the game's romfs folder> --out <folder>`, needs nothing but Python and numpy, and ends with 0 only when all files are
-there. Add its name to `"build"` in `tools/data/mod-check/mod-rules.json` and run `python tools/gen_mod_rules.py`. `tests/mod_make_test.py` has the rest.
+there. Add its name to `"build"` in `tools/data/mod-check/mod-rules.json` and run `python tools/gen_mod_rules.py`. Add it to the
+list of what mods can ask for as well, with a capability of the same name ([mod-capabilities.md](mod-capabilities.md#add-a-name)). `tests/mod_make_test.py` has the rest.

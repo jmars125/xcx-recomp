@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-enum { WASM_MOD_ABI = 8, WASM_MOD_TEXT = 64, WASM_MOD_STATE = 256, WASM_MOD_SHAPES = 64,
+enum { WASM_MOD_ABI = 9, WASM_MOD_TEXT = 64, WASM_MOD_STATE = 256, WASM_MOD_SHAPES = 64,
        WASM_PAGE_SHAPES = 1024, WASM_PAGE_TEXT = 32 << 10 /* of a frame */, WASM_PAGE_ONE = 512 /* of one text */ };
 
 // Why a call did not return on its own. Below 100: wasm2c's own traps (out of bounds, deep recursion, division...).
@@ -38,7 +38,8 @@ typedef struct WasmShape {
 
 // A page's shapes: places are pixels of the 1280 x 720 page. PANEL, QUAD, TEXT and BAR as in a box; these after them. The text is in the
 // frame's text, len bytes from at. wasm_page.h checks each.
-enum { WASM_PAGE_RECT = WASM_SHAPE_KINDS, WASM_PAGE_LINE, WASM_PAGE_CIRCLE, WASM_PAGE_CLIP, WASM_PAGE_PIECE, WASM_PAGE_FIT, WASM_PAGE_PARA,
+enum { WASM_PAGE_RECT = WASM_SHAPE_KINDS, WASM_PAGE_LINE, WASM_PAGE_CIRCLE, WASM_PAGE_CLIP, WASM_PAGE_PIECE, WASM_PAGE_PICTURE /* its text is the name */,
+       WASM_PAGE_FIT, WASM_PAGE_PARA,
        WASM_PAGE_CRUMB, WASM_PAGE_HINT, WASM_PAGE_NOTE, WASM_PAGE_KINDS };
 // A piece of the game's look, by its place in this list (style); its text is the title or the button's word.
 enum { WASM_PIECE_WINDOW, WASM_PIECE_POPUP, WASM_PIECE_CURSOR, WASM_PIECE_GRAB, WASM_PIECE_BOX, WASM_PIECE_CHECKED, WASM_PIECE_TICK, WASM_PIECE_PADLOCK,
@@ -46,7 +47,7 @@ enum { WASM_PIECE_WINDOW, WASM_PIECE_POPUP, WASM_PIECE_CURSOR, WASM_PIECE_GRAB, 
 enum { WASM_BUTTON_A, WASM_BUTTON_B, WASM_BUTTON_X, WASM_BUTTON_Y, WASM_BUTTON_L, WASM_BUTTON_R, WASM_BUTTON_PLUS, WASM_BUTTON_MINUS, WASM_BUTTON_SIDES /* left and right */, WASM_BUTTONS };
 typedef struct WasmPageShape {
     uint32_t what, style, color, line;
-    float v[9];             // rect: x y w h line's width; line: x y x y width; circle: x y radius line's width; clip, piece: x y w h;
+    float v[9];             // rect: x y w h line's width; line: x y x y width; circle: x y radius line's width; clip, piece, picture: x y w h;
                             // fit: x y size width; para: x y size width line's height
     uint32_t at, len;
 } WasmPageShape;
@@ -80,8 +81,9 @@ typedef struct WasmModAsk {
 } WasmModAsk;
 typedef int (*WasmModAnswer)(void *mod, const WasmModAsk *ask, uint32_t *out);   // 0: the mod is stopped (WASM_MOD_REFUSED)
 
-// What any side of the mod asks for about what it keeps and shares (mod_store.h), answered at once on the side's own thread.
-enum { WASM_ASK_STORE_GET = 16, WASM_ASK_STORE_SET, WASM_ASK_SHARE, WASM_ASK_SHARED };
+// What any side of the mod asks for about what it keeps and shares, and the facts of the game (mod_store.h), answered at once on the side's
+// own thread. A fact has no name: value is which one (game_facts.h), len its row and n its i.
+enum { WASM_ASK_STORE_GET = 16, WASM_ASK_STORE_SET, WASM_ASK_SHARE, WASM_ASK_SHARED, WASM_ASK_FACT };
 enum { WASM_KEEP_BYTES = 4096 };   // of a block
 typedef struct WasmKeepAsk {
     uint32_t what, side, len, value;   // len: the name's, not ended by a 0. value: what a set gives

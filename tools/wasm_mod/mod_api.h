@@ -92,6 +92,8 @@ static inline uint32_t share(const char *name, const void *from, uint32_t len) {
 // the bytes a part of the mod shared under that name, into your memory: how many, never more than len; 0 when there are none
 MOD_IMPORT(shared) uint32_t shared_n(const char *name, uint32_t name_len, void *to, uint32_t len);
 static inline uint32_t shared(const char *name, void *to, uint32_t len) { return shared_n(name, mod_length(name), to, len); }
+// script, screen: a fact about the party, an art or a class (PARTY and the others below) of that row; i is 0 where none is named. 0 when there is none. 96 steps
+MOD_IMPORT(fact) uint32_t fact(uint32_t what, uint32_t row, uint32_t i);
 // screen: a rectangle, filled and outlined
 MOD_IMPORT(rect) void rect(float x, float y, float w, float h, uint32_t fill, uint32_t line, float width);
 // screen: a line, at most 40 wide, as every line of a page
@@ -103,6 +105,9 @@ MOD_IMPORT(clip) void clip(float x, float y, float w, float h);
 // screen: a part of the game's look: PIECE_WINDOW and the others below
 MOD_IMPORT(piece) void piece_n(uint32_t which, const char *title, uint32_t len, float x, float y, float w, float h);
 static inline void piece(uint32_t which, const char *title, float x, float y, float w, float h) { piece_n(which, title, mod_length(title), x, y, w, h); }
+// screen: one of the game's own pictures by name, as large as fits in the middle: art.12, class.7, pc.0 (a wide place cuts a portrait); one the game does not have leaves its place empty. A tint of 0xffffffff leaves it as it is
+MOD_IMPORT(picture) void picture_n(const char *name, uint32_t len, float x, float y, float w, float h, uint32_t tint);
+static inline void picture(const char *name, float x, float y, float w, float h, uint32_t tint) { picture_n(name, mod_length(name), x, y, w, h, tint); }
 // screen: a text cut with ... to the width w: the width it took. Its flags are text's
 MOD_IMPORT(text_fit) float text_fit_n(const char *s, uint32_t len, float x, float y, float size, float w, uint32_t color, uint32_t flags);
 static inline float text_fit(const char *s, float x, float y, float size, float w, uint32_t color, uint32_t flags) { return text_fit_n(s, mod_length(s), x, y, size, w, color, flags); }
@@ -147,3 +152,11 @@ enum { PIECE_WINDOW = 0, PIECE_POPUP = 1, PIECE_CURSOR = 2, PIECE_GRAB = 3, PIEC
 enum { BUTTON_A = 0, BUTTON_B = 1, BUTTON_X = 2, BUTTON_Y = 3, BUTTON_L = 4, BUTTON_R = 5, BUTTON_PLUS = 6, BUTTON_MINUS = 7, BUTTON_SIDES = 8 };
 // screen_input's bits; the left stick counts as the directions
 enum { PAD_A = 1, PAD_B = 2, PAD_X = 4, PAD_Y = 8, PAD_L = 64, PAD_R = 128, PAD_PLUS = 1024, PAD_MINUS = 2048, PAD_LEFT = 4096, PAD_UP = 8192, PAD_RIGHT = 16384, PAD_DOWN = 32768 };
+// fact's what. The character in place row of the party, or of all who joined, hired avatars left out (NOBODY past the last)
+enum { PARTY = 0, ROSTER = 1, NOBODY = -1 };
+// of the character row, 0 the player's own; WEAPON is the type worn, i 0 ranged or 1 melee; ART the learned art in place i, 0 past the last; ART_LEVEL of the art i, 0 not learned; PALETTE the art in slot i, 0 to 7
+enum { PC_LEVEL = 2, PC_HEARTS = 3, PC_CLASS = 4, PC_RANK = 5, PC_WEAPON = 6, PC_ART = 7, PC_ART_LEVEL = 8, PC_PALETTE = 9 };
+// of the art row; KIND 1 melee, 2 ranged, 3 debuff, 4 heal, 5 buff, 6 aura; BUFF the status it puts on; WEAPON the type it needs, 0 when the game has no such art; POWER in percent and RECHARGE in 1/30 s at level i, 1 to 5
+enum { ART_KIND = 10, ART_BUFF = 11, ART_ELEMENT = 12, ART_WEAPON = 13, ART_TP_COST = 14, ART_POWER = 15, ART_RECHARGE = 16 };
+// of the class row; WEAPON the type it wears, i 0 ranged or 1 melee
+enum { CLASS_TOP_RANK = 17, CLASS_WEAPON = 18 };

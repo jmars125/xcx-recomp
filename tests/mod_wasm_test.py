@@ -289,7 +289,7 @@ class ModWasm(unittest.TestCase):
         lua = set(re.findall(r'"host\.([\w.]+)"', (ROOT / 'runtime' / 'mod_runtime.c').read_text(encoding='utf-8')))
         alone = {'started', 'answer.set', 'feats.add', 'feats.raise', 'feats.register', 'api', 'id', 'limits', 'settings.register', 'settings.get', 'provider.status', 'provider.submit', 'ui.status', 'ui.enable', 'menu.register',
                  'native_ui.report', 'native_ui.details_status', 'native_ui.toast', 'online.register_addon'}
-        self.assertEqual({x.replace('.', '_') for x in lua - alone}, {c['name'] for c in listed['calls'] if not c['say'].startswith(('draw', 'screen:', 'decide:'))} - {'show', 'limit', 'setting', 'event_get', 'store_get', 'store_set', 'share', 'shared'})
+        self.assertEqual({x.replace('.', '_') for x in lua - alone}, {c['name'] for c in listed['calls'] if not c['say'].startswith(('draw', 'screen:', 'decide:'))} - {'show', 'limit', 'setting', 'event_get', 'store_get', 'store_set', 'share', 'shared', 'fact'})
 
     def test_author_mode(self):
         self.three()

@@ -51,6 +51,7 @@ void coop_players_reports(unsigned known, unsigned rides);
 // the game's own step after the read, which the next read then does.
 int rt_coop_player_read(Cpu *c);
 int rt_coop_skell_read(Cpu *c);         // after a Skell's object was read (main+0x438580): its party entry here
+void rt_coop_order_answer(Cpu *c);      // a character's spoken answer to a battle order (the call at main+0x4d948)
 void rt_coop_skell_event(Cpu *c);       // after the game looked up an event record's actor (the call at main+0x4413fc)
 void rt_coop_skell_ai_event(Cpu *c);    // an event into an actor's local queue (main+0x1fdbfc)
 int rt_coop_skell_copy_target(Cpu *c);  // a set-target call (main+0x1ef3fc): 1 to leave it out

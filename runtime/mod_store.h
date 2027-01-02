@@ -1,4 +1,5 @@
-// What a WebAssembly mod keeps and what its parts hand each other: the calls store_get, store_set, share and shared of tools/data/mod_calls.json.
+// What a WebAssembly mod keeps and what its parts hand each other: the calls store_get, store_set, share and shared of tools/data/mod_calls.json
+// (and fact, which it hands on to game_facts.h).
 //
 // The store: whole numbers by key, kept with the save in the mod's own section of the mod state (mod_state.h) as "store/<key>". A mod that is
 // off or gone keeps its section as it is. The script may ask, draw may not.

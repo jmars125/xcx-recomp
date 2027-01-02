@@ -1,5 +1,6 @@
 // A mod's own numbers and the blocks its parts share (mod_store.h).
 #include "mod_store.h"
+#include "game_facts.h"
 #include "host.h"
 #include "mod_state.h"
 #include "platform/platform.h"
@@ -132,6 +133,10 @@ static unsigned share(ModStore *s, const char *name, const WasmKeepAsk *k) {
 void mod_store_answer(void *store, const WasmKeepAsk *k, uint32_t *out) {
     ModStore *s = store;
     char name[6 + MOD_STORE_KEY + 1] = "store/", *own = name + 6;
+    if (k->what == WASM_ASK_FACT) {
+        *out = game_fact(k->value, k->len, k->n);
+        return;
+    }
     if (!s) return;
     if (!named(k, own)) {
         say(s, SAID_KEY, "a key or a block's name is 1 to 48 bytes of a-z, 0-9, '.', '_', '-' and '/': another one is refused");

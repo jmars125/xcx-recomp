@@ -6,6 +6,7 @@
 #include "mod_runtime.c"
 #include "mod_store.h"
 #include "platform/platform.h"
+uint32_t game_fact(uint32_t what, uint32_t row, uint32_t i) { return (void)what, (void)row, (void)i, 0; }   // its test: tests/game_facts_test.py
 #include "romfs_mods.h"
 #include "wasm_kit.h"
 #include "wasm_lib.h"

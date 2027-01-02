@@ -111,6 +111,7 @@ its `after` and `mission`, as they replace its `at`; `--no-flight` and `--no-all
 | `--gear` | `gear` | `<who>:<kind>:<id>`; `keep` leaves the recruits' gear as the base save has it; `shop` gives the party shop gear |
 | `--fuel` | `fuel` | `full` or a number; no more than the smallest maximum of the Skells granted |
 | `--landmarks` | `landmarks` | places found ([The map](#the-map)) |
+| `--map` | `map` | `typical`: the map an ordinary player has by then |
 | `--fn-sites` | `fn_sites` | FrontierNav probes |
 | `--tyrants` | `tyrants` | tyrants beaten, for the survey |
 | `--survey` | `survey` | survey rate per zone in percent |
@@ -294,6 +295,7 @@ takes a comma list.
 
 | option | what the list holds |
 |---|---|
+| `--map` | `typical`: [what an ordinary player has by then](#a-typical-map) |
 | `--landmarks` | `all`, zones, or kinds: `landmark`, `unexplored`, `viewpoint`, `area`. With both, those kinds in those zones |
 | `--fn-sites` | `all`, `<zone>` (every site), `<zone>=<count>` (its first sites), a site number, `<site>=<probe id>`, `<site>=0` (stays empty), `only`, or a whole layout: `balanced`, `mining`, `revenue` |
 | `--tyrants` | `all`, continents, or enemy rows (`CHR_EnList`, counted from 0) of tyrants with a segment on the map |
@@ -334,6 +336,37 @@ Sites have the numbers the FrontierNav screen shows (101 to 516), and a site wit
   New LA's districts. After the last chapter it is up to 24% there.
 - **Rewards** of the survey and the Collectopedia are marked claimed but not granted, and neither are the contents of
   the boxes. The report lists them under `bypassed`.
+
+### A typical map
+
+`--map typical` fills the continents the way an ordinary player has them at that point of the story, at the level of the
+party: the easy things first. `--after 7 --map typical` is a state like that. It needs `--game`.
+
+- **How a player gets around** decides how much of what is in reach they have done, at most. The shares are our own
+  choice:
+
+  | | probe sites | treasure boxes | tyrants |
+  |---|---|---|---|
+  | on foot, until chapter 6 is over | 50% | 15% | 10% |
+  | with a Skell | 75% | 50% | 25% |
+  | with a Skell that flies, once chapter 9 is over | all | 50% | 50% |
+
+  A state that has the Skell license or flight earlier counts as such from then on. A box or tyrant whose segment no
+  probe shows is left alone. On foot at the recommended levels so few tyrants are in reach that 10% of them is none.
+- **In reach** are tyrants up to the party's level, and sites and boxes up to ten levels above it, rated as
+  [below](#the-easiest-sites). Boxes have a skill level too, and those at level 5 stay closed. Sites 110 and 320 wait
+  until the state's Skells can fly: no save we compared has a probe there without that. `--level` moves all of this.
+- **A continent is empty** until the chapter that leads there is over (Primordia 2, Noctilum 4, Oblivia 5) or the player
+  has a Skell, which opens all five.
+- **What [the story asks for](#what-the-story-asks-of-the-map) is the least**: where the map has less, the easiest
+  sites left are added. A state that needs such a top-up can have more than a later one.
+- **Places** around a site with a probe are found, unless `--learned off` is given. The Collectopedia stays as it is.
+- **The other options win**: a continent that `--fn-sites`, `--tyrants` or `--survey` names is exactly as they say. The
+  typical ones are written whole, like those: boxes opened and survey rewards claimed are not granted, and a probe the
+  base save has elsewhere goes.
+
+With the recommended levels that makes 18% of Primordia after chapter 6 and 44% after chapter 12. Players who do a lot
+beside the story have more; `--level` or `--survey` gives a fuller map.
 
 ### The easiest sites
 
@@ -404,6 +437,68 @@ A recipe is a JSON object in `tools/savegen/recipes` or anywhere else. Its keys 
 {"name": "flight-ch10", "after": "10", "skells": ["license"], "flight": true, "party": ["Elma", "Lin", "Irina"]}
 ```
 
+## A recipe from a save or a log
+
+`tools/savegen/describe.py` goes the other way: it reads how far a save is and writes the recipe whose state comes
+closest to it. A bug that needs a certain point of the game becomes a save anyone can make again.
+
+    python tools/savegen/describe.py --game <game folder> gamedata-world-<time>-<n>.bin --out bug.json
+    python tools/savegen/describe.py --game <game folder> bug-report.zip --out bug.json
+    python tools/savegen/savegen.py --game <game folder> state --recipe bug.json --out bug.txt
+
+[From a state to a save](#from-a-state-to-a-save) goes on from there. For a point inside a chapter, `state` also makes a
+`bug.txt.rewind.txt`, for the boot before. What a recipe doesn't name stays as the base save has it, and so does the
+place the party stands at. Without `--out` the recipe is printed, and `--name` names it.
+
+It takes:
+
+- **A dump of a save**, which the game writes with `XCX_SAVE_META=1` ([above](#checking-a-made-save)). It has everything
+  below.
+- **An `xcx.log`, a bug report zip or a `crash.txt`**, as far as it has the lines of [state-log.md](state-log.md). Those
+  have no items, gear or Skells, and don't say which probe is at a FrontierNav site, so each gets a basic one. `--when`
+  picks the moment: `last` (the default), `crash`, or `t=<seconds>`.
+
+What goes into the recipe:
+
+- **Story**: the chapters finished, and a cleared game. Inside a chapter, it is the last
+  [point](#points-inside-a-chapter) the save has passed. A save in the prologue gets the earliest state, and nothing
+  else.
+- **Missions**: every finished one with the branches it took. Of those in progress a recipe has room for one, at its
+  step and with its kills: the one taken last, `--mission <id or name>`, or `--mission none`. At a point inside a chapter
+  there is none, unless `--mission` asks for it; the recipe then stands at the end of the chapter before.
+- **Characters**: who has joined, the party, Cross's level for everyone, hearts, and classes with their ranks.
+- **Money and the map**: funds, Miranium, tickets, division, probes, tyrants, the Collectopedia, and links of the
+  Affinity Chart.
+- **Things**: items, key items, the gear worn and in the box, and a preset for each Skell. What the state brings by
+  itself is not named again.
+
+The recipe is made into a state before it is written, so `savegen.py` takes it. That state is then held against the save:
+
+    the state gives 67% of the save's flag values (4137 of 6123), and 95% of the 4751 it writes are the save's
+    save: story 6015, made at -1649.8,6,7552, at 12:37
+    recipe: after chapter 6, 201 missions finished, mission 1194 in progress at step row 1195
+    left out: 189 of the 340 places found, which no mission leads to
+    left out: mission 280 in progress at step row 283: a recipe has room for one, and --mission 280 asks for this one
+    the state has otherwise: flag:1:6922 0, not 1, flag:2:3959 0, not 3, [...] and 199 more
+    --report lists every value that differs
+
+- **The first line** says how near the state is. Up to 150 of the values missing in it are in a new game already. The
+  others are mostly from play no option names: places, treasure boxes and parts of the map away from any mission,
+  scenes and talks, and counters.
+- **The second line** has the place and the time of day the save was made at, and from a log also the map. The party
+  has to be taken there ([testing.md](testing.md)).
+- **The `left out` lines** name what is known to differ, in either direction: what the save has and a recipe has no key
+  for, such as augments, upgrades, Skell parts and further missions in progress, and what the state has on top. Look
+  there first when a bug does not come back.
+- **`--report`** writes all of it as JSON, with every flag and field the state has otherwise (`different`) and every flag
+  only the save has (`only_in_save`), by id and value. From a log, the fields are those the log has.
+
+A save with nearly everything done can need more settings than the game takes from a state. The links and the
+Collectopedia are then left out, and of the grants the gear nobody wears. If that is not enough, there is no recipe.
+
+The file's name and path, and the names of Cross and the Skells, are never copied into the recipe or the report. Money,
+missions and items stay as they are in the save.
+
 ## What a state holds
 
 - **Story**: the story value at the chapter's end or the point, and every chapter up to it done with the steps on each
@@ -457,9 +552,11 @@ or `--missions` there.
   doesn't name, and people met only by talking to them (three aside, [above](#what-the-story-leaves)) are the base
   save's.
 - Miranium and the inner wear that the story's scripts hand out are not granted. The report says so in `notes`. The
-  money a scene gives isn't either: `--funds` sets it.
+  money a scene gives isn't either: `--funds` sets it. The game can add money, tickets and a few items when it
+  first loads a state, so a made save can have more than was asked for.
 - Cross and Elma wear the base save's gear unless `--gear` says otherwise. Gear comes as new pieces, without augments or
-  upgrades, and Skells with their preset's parts and name.
+  upgrades, also where the base save has the same piece. Skells come with their preset's parts and name, and the game
+  puts a copy of each part into the item box.
 - `--gear shop` dresses Cross and the state's members in the strongest pieces that shops sell for the state's level: of
   the two arms makers open in a new game, and without suits that cover several places. That is what class and level
   allow, not what a player could pay for. Cross gets weapons only when `--class` names a class. Named pieces win in
@@ -497,11 +594,12 @@ All are in `tools/savegen/`.
 - `shopgear.py`: the shop gear of `--gear shop`.
 - `fnlayouts.py`: the FrontierNav layouts of `--fn-sites`.
 - `boxitems.py`: the gear recruits join with, in the item box.
-- `difficulty.py`: how hard a FrontierNav site is to get to.
+- `difficulty.py`: how hard a FrontierNav site or a treasure box is to get to.
 - `visited.py`: the places, treasure boxes and segments the finished missions led to.
 - `world.py`: places found, probes, tyrants, the survey rate and the Collectopedia.
 - `enemies.py`: enemies by name, with their levels, hours and spawn points.
 - `grants.py`: the grant lines for items, gear, Skells and fuel.
 - `didyoumean.py`: errors that suggest the closest name.
 - `compare.py`: checks a made save against what was asked.
+- `describe.py`: writes the recipe that comes closest to a save or a log.
 - `readback.py`: reads the flags, missions, items, gear and Skells out of a game data dump.

@@ -3,6 +3,7 @@
 #include "mod_catalog_ask.h"
 #include "mod_check.h"
 #include "mod_auto_update.h"
+#include "mod_library.h"
 #include "mods.h"
 #include "mod_wasm.h"
 #include "wasm_lib.h"
@@ -1452,6 +1453,7 @@ int main(int argc, char **argv) {
         if (cfg_bool("XCX_MOD_AUTHOR_MODE")) rt_mods_author((unsigned)plat_now_ns() | 1u);   // its seed: in the log
         mod_wasm_init();   // mods whose script is a .wasm
         if (!cfg.shot && !cfg.seconds) rt_mods_start();
+        modlib_withdrawn_start();   // from what the last read of the library left: no network
         mod_auto_update_start(cfg.seconds > 0 || cfg.shot);
         rt_start_at(START_BOOT);
         coop_couch_init();

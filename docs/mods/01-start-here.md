@@ -12,7 +12,8 @@ You need a working executable built with Lua mod support, a plain-text editor an
 | React to the game, give items or show a notice (0.3.0 or newer) | [Game events and actions](../lua-mods.md#game-events-and-actions-api2) |
 | Request a native Online shortcut | [03 · Menu registration](03-menu-registration.md) |
 | Reuse the native Online screens | [05 · Native Online screens](05-native-ui-hooks.md) |
-| Check available capabilities or diagnose a rejected package | [04 · Compatibility](04-compatibility.md) |
+| See what my mod can ask of the game, and since which release | [04 · Compatibility](04-compatibility.md#name-what-your-mod-needs) |
+| Diagnose a rejected package | [04 · Compatibility](04-compatibility.md#troubleshoot) |
 | Find the mistakes in my mod's files | [06 · Test your mod](06-test-your-mod.md) |
 | Share my mod with players | [07 · Publish your mod](07-publish-your-mod.md) |
 | Add an optional native library | [Native providers](../native-providers.md) |

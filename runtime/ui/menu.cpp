@@ -94,6 +94,8 @@ extern "C" {
 #include "shader_prepare.h"
 #include "mod_events.h"
 #include "game_field.h"
+#include "game_party.h"
+#include "game_tables.h"
 #include "mod_choice.h"
 #include "mod_draw.h"
 #include "mod_screen.h"
@@ -358,6 +360,8 @@ static float g_font_scale;        // the scale of the uploaded font atlas; 0 whe
 static const char *g_font_lang;   // the menu language the font atlas was built for
 static const char *g_font_game_lang;   // keyboard labels follow game text independently
 static uint32_t g_font_mod_texts;       // and the pages of mods: which state of their texts it has
+static uint32_t g_font_tables;          // the game's own words they can show (game_facts.h): whether it has them
+static char g_font_own_name[64];        // and the name the player chose, which is in no table
 static float g_style_scale;       // the scale the two styles below were last sized for
 static ImGuiStyle g_base_style;   // the menu's style at 1080 lines: Menu style Classic, and every other window
 static ImGuiStyle g_game_style;   // the same for Menu style Game: the menu and its quit prompt only
@@ -478,8 +482,8 @@ static int vk_up(const MenuTarget *t) {
     ii.Device = t->device;
     ii.QueueFamily = t->queue_family;
     ii.Queue = t->queue;
-    // the panel's frame pieces take a set each, and so does a cover of the mod catalog when its card first shows; 32: the font,
-    // the icon sheets and others, with room; and game_font.cpp's button tiles
+    // the panel's frame pieces take a set each, and so does a cover of the mod catalog when its card first shows; the game's icon sheets are
+    // in the panel's count; 16: the font and others, with room; and game_font.cpp's button tiles
     ii.DescriptorPoolSize = 16 + GAME_GLYPH_TILES + spoils_panel_pool_need() + catalog_covers_pool_need();
     ii.MinImageCount = 2;
     ii.ImageCount = 4;   // vertex buffers rotate per recorded frame: more than gfx_present.c's 2 frames in flight
@@ -505,9 +509,23 @@ static const struct { const char *lang; UiTextId name; } kCjk[] = {
     {"zh-Hant", UI_MENU_LANGNAME_ZH_HANT},
 };
 
-// A page is up and its folder's texts were read after the font was made: only the languages whose characters are picked need them.
+// The player's own name where it needs a glyph of these fonts; "" for one the menu font has, and with no save in play. It may be in another
+// language than the game's: a save keeps the name as it was typed.
+static void own_name(char out[64]) {
+    if (!game_pc_own_name(0, out, 64)) out[0] = 0;
+    for (const char *c = out; *c; c++)
+        if ((uint8_t)*c >= 0xE2) return;   // the first byte of U+2000 and up
+    out[0] = 0;
+}
+
+// A page is up and the font lacks a text it can show: its folder's, the game's own words, first read when a page asks for one, or the
+// player's name in another save. Only the languages whose characters are picked need the first two.
 static bool mod_screen_font_old(const char *game_lang) {
-    if (!mod_screen_live() || g_font_mod_texts == mod_texts_version()) return false;
+    if (!mod_screen_live()) return false;
+    char own[64] = "";
+    own_name(own);
+    if (strcmp(g_font_own_name, own)) return true;
+    if (g_font_mod_texts == mod_texts_version() && g_font_tables == game_tables_version()) return false;
     for (const auto &c : kCjk)
         if (!strcmp(c.lang, game_lang)) return true;
     return false;
@@ -517,7 +535,9 @@ static int fonts_up(float scale) {
     enum { N = sizeof kCjk / sizeof *kCjk };
     const char *lang = menu_lang();
     const char *game_lang = ui_text_lang(ov_language());
-    const uint32_t mod_texts = mod_texts_version();
+    const uint32_t mod_texts = mod_texts_version(), tables = game_tables_version();
+    char own[64] = "";
+    own_name(own);
     ImFontAtlas *fa = ImGui::GetIO().Fonts;
     fa->Clear();
     ImFontConfig fc;
@@ -573,7 +593,9 @@ static int fonts_up(float scale) {
             for (UiTextId id : entry) b.AddText(ui_text_in(code, id));
             const char *of_mod;   // the texts of the mods with a page
             for (int k = 0; (of_mod = mod_texts_each(k)); k++) b.AddText(of_mod);
+            for (int k = 0; tables && (of_mod = game_tables_text(k)); k++) b.AddText(of_mod);   // and what they show of the game
         }
+        b.AddText(own);   // in any of them: the first font that has a character gives it
         if (!strcmp(code, "zh-Hans"))
             for (int j = 0, n = cheats_count(); j < n; j++) b.AddText(cheats_row(j).name);
         b.BuildRanges(&ranges[i]);
@@ -594,6 +616,8 @@ static int fonts_up(float scale) {
     g_font_lang = lang;
     g_font_game_lang = game_lang;
     g_font_mod_texts = mod_texts;
+    g_font_tables = tables;
+    memcpy(g_font_own_name, own, sizeof own);
     g_font_scale = ok ? scale : 0;
     return ok;
 }

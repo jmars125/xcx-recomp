@@ -9,11 +9,13 @@
 // far outside, rises through about 128 at the outline and peaks inside the strokes; the game draws its outline and
 // shadow from the lower values.
 //
-// The icon sheets, font_icon.wilay (button glyphs) and icon_item.wilay (item categories) ('LAHD'): the layout header of collect_sheets.c with a cell table
+// The icon sheets, such as font_icon.wilay (button glyphs) and icon_item.wilay (item categories) ('LAHD'): the layout header of collect_sheets.c with a cell table
 // at 0x1e8 (count, 0, columns, rows, 1/columns, 1/rows, 0x2c) and a 0x1c-byte record per cell from 0x214 (1, 1, uv
-// width, uv height, u0, v0, u16 width, height). Its texture section (header word 0x24) gives at +0x1c the distance
-// to the texture data and at +0x20 the data's size, which here takes in the footer's page (the BC7 mips end before it).
+// width, uv height, u0, v0, u16 width, height). Its texture section (header word 0x24) has at +4 how many pictures there are and from
+// +0x18 an entry of 12 bytes for each: a number, the distance to its data and the data's size, which here takes in the footer's page (the
+// BC7 mips end before it).
 #include "ui/game_font.h"
+#include "bc7_dec.h"
 #include <chrono>
 #include <math.h>
 #include <stdlib.h>
@@ -236,7 +238,7 @@ float game_font_lead(ImFont *font, const char *s) {
     return c < 0x80 && font->FindGlyphNoFallback((ImWchar)(LARGE_AT + c)) ? large_lead[c] : 0;
 }
 
-// ---- the icon sheet
+// ---- the icon sheets
 
 struct Sheet {
     VkImage img;
@@ -248,7 +250,9 @@ struct Sheet {
     float uv[256][4];   // u0, v0, u1, v1 per cell
 };
 static Sheet sheets[GAME_SHEETS];
-static const char *const sheet_path[GAME_SHEETS] = {"ui/image/font_icon.wilay", "ui/image/icon_item.wilay"};
+static const char *const sheet_path[GAME_SHEETS] = {"ui/image/font_icon.wilay", "ui/image/icon_item.wilay", "ui/image/icon_arts_inner.wilay",
+                                                    "ui/image/icon_arts_base.wilay", "ui/image/icon_face_pc_diagonal_atlas.wilay",
+                                                    "ui/image/icon_face_avatar.wilay", "ui/image/icon_class.wilay"};
 
 static int mem_type(VkPhysicalDevice phys, uint32_t bits, VkMemoryPropertyFlags want) {
     VkPhysicalDeviceMemoryProperties mp;
@@ -267,49 +271,14 @@ static void sheet_down(VkDevice dev, Sheet &I) {
     memset(&I, 0, sizeof I);
 }
 
-static int sheet_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t queue_family, Sheet &I, const char *path) {
-    if (I.set) return 1;
-    const auto t0 = std::chrono::steady_clock::now();
-    size_t n = 0;
-    uint8_t *d = rom_archive_file(path, &n);
-    if (!d) {
-        rt_log("game icons: %s not readable", path);
-        return 0;
-    }
+// The image of a sheet: its levels stand one after another in texels, level m from off[m].
+static int image_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t queue_family, Sheet &I, VkFormat format, uint32_t w, uint32_t h,
+                    uint32_t mips, const uint8_t *texels, const size_t *off, size_t total) {
     int ok = 0;
     VkBuffer sb = VK_NULL_HANDLE;
     VkDeviceMemory sm = VK_NULL_HANDLE;
     VkCommandPool pool = VK_NULL_HANDLE;
     do {
-        // the layout header, as collect_sheets.c reads it, but looser: collect_sheet_parse refuses this sheet (its checks
-        // are for the grid sheets it grows)
-        if (n < 0x3000 || memcmp(d, "LAHD", 4) || memcmp(d + n - 4, "LBIM", 4)) break;
-        const uint8_t *ft = d + n - 40;
-        uint32_t w = rd32(ft + 8), h = rd32(ft + 12), fmt = rd32(ft + 24), mips = rd32(ft + 28);
-        uint32_t sec = rd32(d + 0x24);
-        if (fmt != 77 || !w || !h || w > 4096 || h > 4096 || !mips || mips > 13 || (uint64_t)sec + 0x28 > n) break;
-        uint32_t base = sec + rd32(d + sec + 0x1c), dsize = rd32(d + sec + 0x20);
-        const uint32_t rec = 0x1c;   // the record size (the table's last word, 0x2c, is something else)
-        uint32_t count = rd32(d + 0x1e8);
-        if (count > 256 || (uint64_t)base + dsize > n || 0x214ull + (uint64_t)count * rec > sec) break;
-        nvn_texdesc td;
-        memset(&td, 0, sizeof td);
-        td.target = 1, td.format = 77, td.width = w, td.height = h, td.depth = 1, td.levels = mips;
-        nvn_texlayout L;
-        nvn_tex_layout(&td, &L);
-        if (L.size > dsize) break;
-        for (uint32_t k = 0; k < count; k++) {
-            const uint8_t *r = d + 0x214 + (size_t)k * rec;
-            float uw = rdf(r + 8), vh = rdf(r + 12), u0 = rdf(r + 16), v0 = rdf(r + 20);
-            I.uv[k][0] = u0, I.uv[k][1] = v0, I.uv[k][2] = u0 + uw, I.uv[k][3] = v0 + vh;
-        }
-        // the mips, linear (one block row per row), one after another in a staging buffer
-        size_t off[16], total = 0;
-        for (uint32_t m = 0; m < mips; m++) {
-            uint32_t mw = w >> m ? w >> m : 1, mh = h >> m ? h >> m : 1;
-            off[m] = total;
-            total += (size_t)((mw + 3) / 4) * 16 * ((mh + 3) / 4);
-        }
         VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bi.size = total;
         bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
@@ -326,17 +295,12 @@ static int sheet_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t que
             break;
         uint8_t *map = NULL;
         if (vkMapMemory(dev, sm, 0, VK_WHOLE_SIZE, 0, (void **)&map) != VK_SUCCESS) break;
-        int bad = 0;
-        for (uint32_t m = 0; m < mips && !bad; m++) {
-            uint32_t mw = w >> m ? w >> m : 1;
-            bad = nvn_deswizzle(&td, m, 0, d + base, map + off[m], (size_t)((mw + 3) / 4) * 16);
-        }
+        memcpy(map, texels, total);
         vkUnmapMemory(dev, sm);
-        if (bad) break;
 
         VkImageCreateInfo ii = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ii.imageType = VK_IMAGE_TYPE_2D;
-        ii.format = VK_FORMAT_BC7_UNORM_BLOCK;
+        ii.format = format;
         ii.extent = {w, h, 1};
         ii.mipLevels = mips;
         ii.arrayLayers = 1;
@@ -393,7 +357,7 @@ static int sheet_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t que
         VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
         si.commandBufferCount = 1;
         si.pCommandBuffers = &cb;
-        // its own fence: waiting for the whole queue under its lock would wait for the game's frames too
+        // its own fence, waited for without the queue's lock: the game's frames go on being submitted meanwhile
         VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         VkFence done = VK_NULL_HANDLE;
         if (vkCreateFence(dev, &fi, NULL, &done) != VK_SUCCESS) break;
@@ -418,13 +382,73 @@ static int sheet_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t que
         if (vkCreateSampler(dev, &smi, NULL, &I.smp) != VK_SUCCESS) break;
         I.set = ImGui_ImplVulkan_AddTexture(I.smp, I.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         if (!I.set) break;
-        I.count = (int)count;
-        rt_log("game icons: %u cells from %s (%ux%u BC7, %u mips) in %.1f ms", count, path, w, h, mips, ms_since(t0));
         ok = 1;
     } while (0);
     if (pool) vkDestroyCommandPool(dev, pool, NULL);
     if (sb) vkDestroyBuffer(dev, sb, NULL);
     if (sm) vkFreeMemory(dev, sm, NULL);
+    if (!ok) sheet_down(dev, I);
+    return ok;
+}
+
+// A picture of a sheet's file: its BC7 texels, still block-linear.
+struct Texture { const uint8_t *at; nvn_texdesc td; };
+static int texture_of(const uint8_t *d, size_t n, uint32_t which, Texture *t) {
+    // the layout header, as collect_sheets.c reads it, but looser: collect_sheet_parse refuses these sheets (its checks are for the grid
+    // sheets it grows)
+    if (n < 0x1200 || memcmp(d, "LAHD", 4)) return 0;
+    const uint64_t sec = rd32(d + 0x24), entry = sec + 0x18 + 12ull * which;
+    if (entry + 12 > n || which >= rd32(d + sec + 4)) return 0;
+    const uint64_t base = sec + rd32(d + entry + 4), size = rd32(d + entry + 8);
+    if (size < 40 || base + size > n || memcmp(d + base + size - 4, "LBIM", 4)) return 0;
+    const uint8_t *ft = d + base + size - 40;
+    const uint32_t w = rd32(ft + 8), h = rd32(ft + 12), mips = rd32(ft + 28);
+    if (rd32(ft + 24) != 77 || !w || !h || w > 4096 || h > 4096 || !mips || mips > 13) return 0;
+    memset(t, 0, sizeof *t);
+    t->at = d + base;
+    t->td.target = 1, t->td.format = 77, t->td.width = w, t->td.height = h, t->td.depth = 1, t->td.levels = mips;
+    nvn_texlayout L;
+    nvn_tex_layout(&t->td, &L);
+    return L.size <= size;
+}
+
+static int sheet_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t queue_family, Sheet &I, const char *path) {
+    if (I.set) return 1;
+    const auto t0 = std::chrono::steady_clock::now();
+    size_t n = 0;
+    uint8_t *d = rom_archive_file(path, &n), *texels = NULL;
+    if (!d) {
+        rt_log("game icons: %s not readable", path);
+        return 0;
+    }
+    int ok = 0;
+    do {
+        Texture t;
+        const uint32_t rec = 0x1c;   // the record size (the table's last word, 0x2c, is something else)
+        if (!texture_of(d, n, 0, &t)) break;
+        const uint32_t count = rd32(d + 0x1e8), w = (uint32_t)t.td.width, h = (uint32_t)t.td.height, mips = (uint32_t)t.td.levels;
+        if (count > 256 || 0x214ull + (uint64_t)count * rec > rd32(d + 0x24)) break;
+        for (uint32_t k = 0; k < count; k++) {
+            const uint8_t *r = d + 0x214 + (size_t)k * rec;
+            float uw = rdf(r + 8), vh = rdf(r + 12), u0 = rdf(r + 16), v0 = rdf(r + 20);
+            I.uv[k][0] = u0, I.uv[k][1] = v0, I.uv[k][2] = u0 + uw, I.uv[k][3] = v0 + vh;
+        }
+        // the mips, linear (one block row per row), one after another
+        size_t off[16], total = 0;
+        for (uint32_t m = 0; m < mips; m++) {
+            uint32_t mw = w >> m ? w >> m : 1, mh = h >> m ? h >> m : 1;
+            off[m] = total;
+            total += (size_t)((mw + 3) / 4) * 16 * ((mh + 3) / 4);
+        }
+        int bad = !(texels = (uint8_t *)malloc(total));
+        for (uint32_t m = 0; m < mips && !bad; m++)
+            bad = nvn_deswizzle(&t.td, m, 0, t.at, texels + off[m], (size_t)(((w >> m ? w >> m : 1) + 3) / 4) * 16);
+        if (bad || !image_up(phys, dev, q, queue_family, I, VK_FORMAT_BC7_UNORM_BLOCK, w, h, mips, texels, off, total)) break;
+        I.count = (int)count;
+        rt_log("game icons: %u cells from %s (%ux%u BC7, %u mips) in %.1f ms", count, path, w, h, mips, ms_since(t0));
+        ok = 1;
+    } while (0);
+    free(texels);
     free(d);
     if (!ok) {
         rt_log("game icons: %s not in the expected format", path);
@@ -432,6 +456,69 @@ static int sheet_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t que
     }
     return ok;
 }
+
+// ---- the hair of the player's portrait. The game paints it in the player's color; the sheet has it gray, and in a second picture where hair is.
+// Here it is a small picture of its own to lay over the head, for the one hairstyle that is worn.
+
+enum { FACE = 112, FACE_MIPS = 5 };   // a cell's texels, a multiple of a block's 4, and down to 7
+struct Hair { Sheet s; int cell; };
+static Hair hairs[2];     // one is drawn; the other was last drawn before the hairstyle changed, so no frame uses it when it is made again
+static int hair_now, hair_wanted = -1, hair_none = -1;   // hair_none: a cell that can't be made
+
+// How much of a texel is hair (the mask's red: hair is about 215, skin about 120), and its gray about 4 times as bright, for a color to dye.
+static void hair_texel(const uint8_t *base, const uint8_t *mask, uint8_t *out) {
+    int hair = (mask[0] - 160) * 255 / 40;
+    hair = hair < 0 ? 0 : hair > 255 ? 255 : hair;
+    const int v = ((base[0] * 77 + base[1] * 151 + base[2] * 28) >> 8) * 4;
+    out[0] = out[1] = out[2] = (uint8_t)(v > 255 ? 255 : v);
+    out[3] = (uint8_t)(hair * mask[3] * base[3] / (255 * 255));
+}
+
+static int hair_texels(int cell, uint8_t *out) {   // FACE x FACE, RGBA8
+    size_t n = 0;
+    uint8_t *d = rom_archive_file(sheet_path[GAME_SHEET_AVATAR], &n);
+    Texture t[2];
+    uint8_t *layer[2] = {};
+    int ok = d && texture_of(d, n, 0, &t[0]) && texture_of(d, n, 1, &t[1]) && t[0].td.width == t[1].td.width && t[0].td.height == t[1].td.height;
+    const uint32_t w = ok ? (uint32_t)t[0].td.width : 0, h = ok ? (uint32_t)t[0].td.height : 0, columns = w / FACE, wide = (w + 3) / 4;
+    ok = ok && columns && (uint32_t)cell < columns * (h / FACE);
+    for (int k = 0; k < 2 && ok; k++)
+        ok = (layer[k] = (uint8_t *)malloc((size_t)wide * 16 * ((h + 3) / 4))) && !nvn_deswizzle(&t[k].td, 0, 0, t[k].at, layer[k], (size_t)wide * 16);
+    for (uint32_t by = 0; ok && by < FACE / 4; by++)
+        for (uint32_t bx = 0; bx < FACE / 4; bx++) {
+            const size_t at = (((uint32_t)cell / columns * (FACE / 4) + by) * (size_t)wide + (uint32_t)cell % columns * (FACE / 4) + bx) * 16;
+            uint8_t base[64], mask[64];
+            bc7_block_rgba(layer[0] + at, base), bc7_block_rgba(layer[1] + at, mask);
+            for (uint32_t i = 0; i < 16; i++) hair_texel(base + 4 * i, mask + 4 * i, out + ((by * 4 + i / 4) * FACE + bx * 4 + i % 4) * 4);
+        }
+    free(layer[0]), free(layer[1]), free(d);
+    return ok;
+}
+
+static int hair_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t queue_family, int cell) {
+    const auto t0 = std::chrono::steady_clock::now();
+    static uint8_t texels[FACE * FACE * 4 * 2];   // each level is a quarter of the one before
+    if (!hair_texels(cell, texels)) return 0;
+    size_t off[FACE_MIPS] = {}, total = FACE * FACE * 4;
+    for (int m = 1; m < FACE_MIPS; m++) {
+        const int from = FACE >> (m - 1), to = FACE >> m;
+        const uint8_t *s = texels + off[m - 1];
+        off[m] = total;
+        for (int i = 0; i < to * to; i++)
+            for (int c = 0; c < 4; c++) {
+                const uint8_t *p = s + ((i / to * 2) * from + i % to * 2) * 4 + c;
+                texels[total++] = (uint8_t)((p[0] + p[4] + p[from * 4] + p[from * 4 + 4] + 2) / 4);
+            }
+    }
+    Hair &H = hairs[1 - hair_now];
+    sheet_down(dev, H.s);
+    if (!image_up(phys, dev, q, queue_family, H.s, VK_FORMAT_R8G8B8A8_UNORM, FACE, FACE, FACE_MIPS, texels, off, total)) return 0;
+    H.cell = cell, H.s.count = 1, hair_now = 1 - hair_now;
+    rt_log("game icons: the hair of the player's portrait in %.1f ms", ms_since(t0));
+    return 1;
+}
+
+static bool wanted[GAME_SHEETS], tried[GAME_SHEETS];
 
 static VkPhysicalDevice gl_phys;
 static VkDevice gl_dev;
@@ -441,7 +528,15 @@ static uint32_t gl_family;
 int game_icons_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t queue_family) {
     gl_phys = phys, gl_dev = dev, gl_queue = q, gl_family = queue_family;
     int ok = 0;
-    for (int k = 0; k < GAME_SHEETS; k++) ok += sheet_up(phys, dev, q, queue_family, sheets[k], sheet_path[k]);
+    for (int k = 0; k < GAME_SHEETS; k++) {
+        if (wanted[k] && !tried[k]) tried[k] = true, sheet_up(phys, dev, q, queue_family, sheets[k], sheet_path[k]);
+        ok += sheets[k].count > 0;
+    }
+    if (hair_wanted >= 0 && hair_wanted != hair_none && !hair_up(phys, dev, q, queue_family, hair_wanted)) {
+        hair_none = hair_wanted;
+        rt_log("game icons: no hair for the player's portrait");
+    }
+    hair_wanted = -1;
     return ok;
 }
 
@@ -580,16 +675,40 @@ int game_glyph_draw(ImDrawList *dl, int art, ImVec2 p0, ImVec2 p1, ImU32 col) {
 
 void game_icons_down(VkDevice dev) {
     for (Sheet &I : sheets) sheet_down(dev, I);
+    for (Hair &H : hairs) sheet_down(dev, H.s);
+    memset(wanted, 0, sizeof wanted), memset(tried, 0, sizeof tried);
+    hair_wanted = hair_none = -1;
     for (GlyphTex &g : glyph_tex) sheet_down(dev, g.s), g.art = -1;
     gl_dev = VK_NULL_HANDLE;
 }
 
+void game_icons_want(int sheet) { if (sheet >= 0 && sheet < GAME_SHEETS) wanted[sheet] = true; }
 int game_icons_count(int sheet) { return sheet >= 0 && sheet < GAME_SHEETS ? sheets[sheet].count : 0; }
 
-int game_icon_draw(ImDrawList *dl, int sheet, int id, ImVec2 p0, ImVec2 p1, ImU32 col) {
+static void image(ImDrawList *dl, const Sheet &I, const float uv[4], ImVec2 p0, ImVec2 p1, ImU32 col, float top, float bottom) {
+    const float high = uv[3] - uv[1];
+    if (dl) dl->AddImage((ImTextureID)I.set, p0, p1, ImVec2(uv[0], uv[1] + high * top), ImVec2(uv[2], uv[1] + high * bottom), col);
+}
+
+int game_icon_draw(ImDrawList *dl, int sheet, int id, ImVec2 p0, ImVec2 p1, ImU32 col, float top, float bottom) {
     if (sheet < 0 || sheet >= GAME_SHEETS) return 0;
     const Sheet &I = sheets[sheet];
     if (!I.set || id < 0 || id >= I.count) return 0;
-    if (dl) dl->AddImage((ImTextureID)I.set, p0, p1, ImVec2(I.uv[id][0], I.uv[id][1]), ImVec2(I.uv[id][2], I.uv[id][3]), col);
+    image(dl, I, I.uv[id], p0, p1, col, top, bottom);
+    return 1;
+}
+
+int game_hair_up(int id) {
+    const Hair &H = hairs[hair_now];
+    if (H.s.set && H.cell == id) return 1;
+    if (id == hair_none) return -1;
+    return hair_wanted = id, 0;
+}
+
+int game_hair_draw(ImDrawList *dl, int id, ImVec2 p0, ImVec2 p1, ImU32 col, float top, float bottom) {
+    const Hair &H = hairs[hair_now];
+    if (!H.s.set || H.cell != id) return 0;
+    static const float in = 0.5f / (float)FACE, uv[4] = {in, in, 1 - in, 1 - in};   // as the sheet's own cells: half a texel in
+    image(dl, H.s, uv, p0, p1, col, top, bottom);
     return 1;
 }

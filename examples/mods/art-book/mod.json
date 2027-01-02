@@ -1,0 +1,29 @@
+{
+  "id": "art-book",
+  "name": "Art Book",
+  "version": "1.0.0",
+  "coop": "local",
+  "requires": [
+    "wasm-mods",
+    "mod-screens",
+    "game-facts"
+  ],
+  "card": {
+    "author": "TechnoOerba",
+    "tagline": "Every art your party has learned, on one page.",
+    "points": [
+      "Sorts by power or cooldown and filters by kind.",
+      "Shows who else knows an art, and at which level."
+    ],
+    "category": "interface",
+    "tags": [
+      "example",
+      "arts"
+    ]
+  },
+  "menu": {
+    "list": "intel",
+    "label": "{title}",
+    "screen": "main.wasm"
+  }
+}

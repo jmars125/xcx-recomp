@@ -33,8 +33,9 @@ uint32_t mod_rules_version(void) { return rules_v; }
 int mod_rules_values(const char *owner, ModRulesValues *out) { (void)owner; memset(out, 0, sizeof *out), strcpy(out->name[0], "chain"), out->v[0] = 7; return 1; }
 uint32_t mod_data_pages_version(void) { return pages_v; }
 int mod_data_page(const char *folder, ModView *out) { (void)folder; out->field_count = 1, strcpy(out->fields[0].id, "big"), out->fields[0].value = 3, out->fields[0].next_start = 0; return 1; }
+const char *game_fact_name(const char *name) { return !strcmp(name, "art.9") ? "Nine" : !strcmp(name, "art.9.range") ? "" : NULL; }   // tests/game_facts_check.c
 int mod_texts_load(const char *folder) { (void)folder; return 1; }
-const char *mod_texts_get(const char *folder, const char *name) { return !strcmp(folder, "a") && !strcmp(name, "row") ? "A row" : NULL; }
+const char *mod_texts_get(const char *folder, const char *name) { return strcmp(folder, "a") ? NULL : !strcmp(name, "row") ? "A row" : !strncmp(name, "art.", 4) ? "the folder's" : NULL; }
 uint8_t *plat_file_read(const char *path, uint64_t *size) {
     FILE *f = fopen(path, "rb");
     reads++;
@@ -246,6 +247,8 @@ int main(int argc, char **argv) {
     stick[0] = 0, open_a();
     // names and what was left out
     WANT(!strcmp(mod_screen_text("row", NULL), "A row") && !mod_screen_text("no", NULL), "names");
+    WANT(!strcmp(mod_screen_text("art.9", NULL), "Nine") && !strcmp(mod_screen_text("art.9.range", NULL), ""), "the game's names come first, an empty one too");
+    WANT(!strcmp(mod_screen_text("art.8", NULL), "the folder's"), "a name the game has not is the folder's");
     static const char *const why = "a reason";
     said[0] = 0, mod_screen_left_out(why), mod_screen_left_out(why);
     WANT(strstr(said, why) && !strstr(strstr(said, why) + 1, why), "said twice");

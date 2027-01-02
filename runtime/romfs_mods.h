@@ -26,6 +26,10 @@ int avatar_beard_hooks_built(void);
 // 0 when none, or when the path doesn't fit in cap.
 int romfs_mod_file(const char *path, char *out, size_t cap);
 
+// The data table file the game has read this run whose key is tail or ends with it ("bdat/common.bdat"): its key, and in from the file it was
+// given, a mod's or a merged one, "" for the archive's own. Mods turned on or off later change nothing in it. 0: not read yet.
+int romfs_mods_table_read(const char *tail, char *key, size_t key_cap, char *from, size_t cap);
+
 // The scene, from the files the game loads (runtime/mod_state.c reads it): 1 when the title screen's files (ev/title/)
 // came after the world's last (gimmick/world_info.bin, map/mapcoli/; after the menu's Load the map's own gimmick files
 // too); and how many times the world loaded after the title.

@@ -719,6 +719,12 @@ static void ov_current_time(Cpu *c) {
     ret_x(c, 0);
 }
 
+// bool StandardNetworkSystemClock::IsAccuracySufficient(): true, as the clock above always has a time. The SDK's own
+// aborts without the time service, which only its Initialize sets up (ours replaces it). The game asks for each scouted
+// BLADE still hired when it loads a save, before it looks at the hours left, and again when it starts their countdown in
+// the field; on false it would drop the BLADE at load.
+static void ov_network_accurate(Cpu *c) { ret_x(c, 1); }
+
 // time_point StandardSteadyClock::now(): the int64 seconds in x0 only. The SDK caller (sdk+0x3d1d88) reads x0;
 // returning the 0x18-byte struct through x8 would write through a stale pointer (time_host.c).
 static void ov_steady_now(Cpu *c) { ret_x(c, (uint64_t)steady_now().value); }
@@ -1088,6 +1094,7 @@ HOST_OVERRIDE("_ZN2nn4time8FinalizeEv", ov_time_finalize);
 HOST_OVERRIDE("_ZN2nn4time13IsInitializedEv", ov_time_ready);
 HOST_OVERRIDE("_ZN2nn4time23StandardUserSystemClock14GetCurrentTimeEPNS0_9PosixTimeE", ov_current_time);
 HOST_OVERRIDE("_ZN2nn4time26StandardNetworkSystemClock14GetCurrentTimeEPNS0_9PosixTimeE", ov_current_time);
+HOST_OVERRIDE("_ZN2nn4time26StandardNetworkSystemClock20IsAccuracySufficientEv", ov_network_accurate);
 HOST_OVERRIDE("_ZN2nn4time19StandardSteadyClock3nowEv", ov_steady_now);
 HOST_OVERRIDE("_ZN2nn4time14ToCalendarTimeEPNS0_12CalendarTimeEPNS0_22CalendarAdditionalInfoERKNS0_9PosixTimeE",
               ov_to_calendar);

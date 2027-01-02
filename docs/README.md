@@ -145,6 +145,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Custom enemies](mod-enemies.md) | new kinds of enemies, where they spawn and their Enemy Index entries |
 | [Enemy Index stages](enemy-index-stages.md) | what a mod can set for Enemy Index entries that fill in as you defeat an enemy |
 | [mod.json, field by field](mod-json.md) | every key of every file a mod can have, with its limits |
+| [What a mod can ask of the game](mod-capability-list.md) | every name for `requires`, `features` and `build`, and the first release that has it |
 | [Mod catalog cards](mod-catalog-cards.md) | the optional `mod.json` keys that say what your mod is: pitch, pictures, what it needs and clashes with |
 | [A mod's page in the catalog](mod-page.md) | what a mod's README, changelog and credits show on its page, and the README's own blocks |
 | [Mod state](mod-state.md) | how a mod remembers events, discoveries and collectibles in your save |
@@ -154,7 +155,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Files the game makes for a mod](mod-builds.md) | `"build"` in `mod.json`: files made on the player's PC from their own game, such as the facial hair heads |
 | [WebAssembly mods](wasm-mods.md) | a mod's script, the box it draws on the field, or a choice it makes for the game, in C or another language that compiles to WebAssembly: its functions, calls and limits, and making it ready |
 | [Mods that decide](mod-choices.md) | a choice of the game's made by a mod: which art a squad member uses next in a fight, the question, the answer and the limits |
-| [Pages in the game's menu](mod-screens.md) | a full page of your mod that opens from the game's own menu: lists, windows and texts in the game's look, with the controller |
+| [Pages in the game's menu](mod-screens.md) | a full page of your mod that opens from the game's own menu: lists, windows and texts in the game's look, with the controller; the party, arts and classes with the game's own names and pictures |
 | [Mod logic](mod-logic.md) | game events and actions: a Lua mod that reacts to defeats, loads and areas without slowing the game |
 | [Collectopedia pictures](collectopedia-pictures.md) | giving each new collectible its own picture |
 | [Mod status lines](mod-status.md) | a short line on a mod's page about the save you have loaded |
@@ -187,6 +188,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Test hooks](testing.md) | automated runs that play the game without anyone at the controller |
 | [Save generator](save-generator.md) | a test save for the end of any chapter, worked out from your own game files |
 | [The Mod Catalog's code](mod-catalog-code.md) | how the catalog is built, and how to add to it |
+| [Capabilities](mod-capabilities.md) | when a change needs a name that mods can require, and how one is added, deprecated and removed |
 | [From an idea to a feature](ideas-and-designs.md) | where ideas and the designs of big features live, and how to move one forward |
 | [Releases and patches](releasing.md) | version numbers, release branches and how a fix reaches the last release |
 | [Credits](credits.md) | who builds XCX Recomp, and what each of them did |

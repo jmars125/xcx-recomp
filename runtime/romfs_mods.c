@@ -112,6 +112,7 @@ static int nmerged;
 // them otherwise needs a restart.
 static Merged started[STARTED_CAP];
 static int nstarted;
+static char *started_from[STARTED_CAP];   // the file the game was given for it, "" for the archive's own; NULL until it was given one
 static char start_mount[64];               // the mount the game read them from
 // The merges made ahead (romfs_mods_premerge): each data table of started and its mods then, as in started.
 static Merged ahead[STARTED_CAP];
@@ -1080,6 +1081,29 @@ static void note_table(const char *key, const char *mount) {
     plat_mutex_unlock(&lock);
 }
 
+// The game was given from for the table key (NULL: the archive's own). The first time counts: the game reads its tables once.
+static void table_given(const char *key, const char *from) {
+    int need = 0;   // most are known: no wait for the others who read the list
+    plat_mutex_lock_shared(&lock);
+    for (int i = 0; i < nstarted; i++) need |= !started_from[i] && !strcmp(started[i].key, key);
+    plat_mutex_unlock_shared(&lock);
+    if (!need) return;
+    plat_mutex_lock(&lock);
+    for (int i = 0; i < nstarted; i++)
+        if (!started_from[i] && !strcmp(started[i].key, key)) started_from[i] = strdup(from ? from : "");
+    plat_mutex_unlock(&lock);
+}
+
+int romfs_mods_table_read(const char *tail, char *key, size_t key_cap, char *from, size_t cap) {
+    int found = 0;
+    plat_mutex_lock_shared(&lock);
+    for (int i = 0; i < nstarted && !found; i++)
+        if (started_from[i] && (!strcmp(started[i].key, tail) || ends(started[i].key, tail)) && strlen(started[i].key) < key_cap && strlen(started_from[i]) < cap)
+            strcpy(key, started[i].key), strcpy(from, started_from[i]), found = 1;
+    plat_mutex_unlock_shared(&lock);
+    return found;
+}
+
 // A file merged from the enabled mods' files: a data table, or the raster.
 static int is_table(const char *key) { return (!strncmp(key, "bdat/", 5) && ends(key, ".bdat")) || is_raster(key); }
 
@@ -1525,8 +1549,10 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
 static uint64_t declines_key(char *one, uint64_t list) {
     // with no mod file at all, only the other parts' claims and our own text can take it (a mod of minimap tiles alone
     // has no RomFS file)
-    if (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED) && !sim_text_wanted(one))
+    if (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED) && !sim_text_wanted(one)) {
+        if (is_table(one)) table_given(one, NULL);
         return claimed_by_part(one) ? (uint64_t)(uintptr_t)one : list;
+    }
     if (is_table(one) || is_gimk(one)) {
         // A data table or placement file is claimed only once there is a file to serve for it: the merge (or the
         // reuse of one made before) runs here, before the game is told to open its rom:/ path. When nothing can be
@@ -1536,7 +1562,9 @@ static uint64_t declines_key(char *one, uint64_t list) {
         // there would be claimed and then not opened
         char host[ROMFS_MOD_PATH_CAP];
         const char *mount = romfs_mount_name();
-        if (!lookup(one, host, sizeof host, mount && *mount ? mount : NULL)) return list;
+        const int given = lookup(one, host, sizeof host, mount && *mount ? mount : NULL);
+        if (is_table(one)) table_given(one, given ? host : NULL);
+        if (!given) return list;
     } else if (!lookup(one, NULL, 0, NULL)) {
         return claimed_by_part(one) ? (uint64_t)(uintptr_t)one : list;
     }

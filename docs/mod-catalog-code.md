@@ -60,6 +60,7 @@ The catalog is a window of our own and not a screen of the game's, because the g
 | `mod_found.c`, `mod_catalog_found.c` | finds a mod's file in Downloads by size and SHA-256 |
 | `mod_name.c`, `mod_read.c` | a version in a file's name, and careful reading of files others can write |
 | `mod_library.c`, `mod_fetch.c` | the library's index, placing and removing mods, the `mods` folder |
+| `mod_withdrawn.h` | the library's withdrawn mods: the file they are kept in, and which installed mod each is about |
 | `mod_catalog_profiles.c` | profiles, and the short code of a setup |
 | `mod_catalog_restart.c` | what waits for a restart (switches, updates, the load order, settings read at the start), and the restart itself |
 | `mod_catalog_saves.c` | saves that need a mod: how many, the words, what turning mods on or off asks |
@@ -91,6 +92,27 @@ The catalog is a window of our own and not a screen of the game's, because the g
 
 The build compiles every file in the two folders, so a new one needs no list there. Tests name the files they compile,
 so a new file that `mod_catalog.c` or the source uses also goes into those lists.
+
+## Withdrawn mods
+
+The library's `index-4.json` names the mods it took out, in `"withdrawn"`: the id, the part of a mod in parts, a reason
+(`broken`, `saves`, `unsafe`, `author`, `rights`), a day, and when only some versions are meant, those. `mod_library.c`
+reads them with the list and `mod_withdrawn.h` keeps them in `mod-withdrawn.txt`, so an installed mod is matched at
+every start, without a network. Only a good read of the library's own `index-4.json` rewrites the file; a list without
+the key clears the records, as a reinstated mod must. The records of an `XCX_MOD_INDEX` list count for that run only.
+The file's `mod`, `version` and `note` lines and its first line are the game's; any other line with text stays.
+
+A record is about an installed copy whose `library.ini` says it came from the library or a web page: a folder put there
+by hand or an added archive with the same id is left alone, and so are the built-in mods. Versions are compared as text.
+A record of an entry covers its parts, and a part's own record counts before it. A record names one part, so a part that
+`includes` it is not matched by it. Nothing is removed or switched off. A match is in the row
+(`ModLibRow.withdrawn_reason`) and in the log; the window does not show it.
+
+256 records at most, each with up to 4 KB of versions and 4 KB of notes. A record past the 256, one with more versions
+than that, and one that can't be used is left out, as is a version that can't be read; the log says how many. A note
+that does not fit is left out alone.
+
+This is not `mod_catalog_withdrawn.h`, which names by hand the parts of a library mod that stay switched off.
 
 ## Updates by themselves
 
@@ -201,6 +223,7 @@ Beside `xcx.exe`:
 | Safe start: marks of the last start, or of the last switch in play, and a wish for the next | `mod-start.txt` |
 | Safe start: the setups now, the last good one, and the one before it was put back | `mod-start/now.txt`, `good.txt`, `undo.txt` |
 | Copies of the saves from before a start without mods first saved | `save-before-no-mods/` in the profile folder, the newest three |
+| Mods the library withdrew, as the last read of its list had them | `mod-withdrawn.txt` |
 | Mods that went back or were to stay as they are, with that version, so no update comes by itself | `mods/.versions/went-back.txt` |
 | Downloaded pictures, up to 256 MB: past that the ones fetched longest ago go | `catalog-cache/` |
 
@@ -284,6 +307,7 @@ Set `XCX_CLANG` to your `clang.exe` when it isn't on the path. **Without clang m
 | `mod_catalog_job_test.py`, `mod_library_keep_test.py` | installs, updates and removals; that no folder of the player's is lost |
 | `mod_catalog_queue_test.py`, `mod_catalog_news_test.py`, `mod_journal_test.py` | the line of installs, what is new in an update, going back. The last one ends the process at every step of a change |
 | `mod_auto_update_test.py` | updates by themselves: every reason to leave one to the player, every failure, and the player coming in between |
+| `mod_withdrawn_test.py` | the library's withdrawals: which installed mods a record is about, and what is remembered |
 | `mod_catalog_running_test.py` | what counts as running: cheats, mods that aren't for co-op |
 | `mods_folder_test.py`, `mods_replace_test.py`, `mods_priority_test.py` | the mods folder, the question before a folder is replaced, the Load order tab |
 | `mod_archive_test.py`, `mod_layout_c_test.py`, `mod_file_list_test.py`, `mod_files_test.py`, `mod_found_test.py`, `mod_read_test.py` | archives and downloaded files. They hold damaged and hostile ones |

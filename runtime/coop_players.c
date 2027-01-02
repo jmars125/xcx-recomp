@@ -605,6 +605,11 @@ int coop_players_elsewhere(uint64_t actor) {
     return 0;
 }
 
+static uint16_t u16_at(uint64_t base, unsigned offset) {
+    uint16_t v = 0;
+    return coop_read(base + offset, &v, sizeof v) ? v : 0;
+}
+
 // The AI's Skell events (11f). A Skell a person drives posts its events with main+0x1f0650, which puts each into the
 // Skell's own queue (main+0x1fdbfc) and publishes it as an event record (main+0x1f0700), so its copy on the other games
 // handles the same event. For a Skell its AI drives, the game posts four of them to the local queue alone: the flight
@@ -645,6 +650,32 @@ void rt_coop_skell_ai_event(Cpu *c) {
                    e, event, (unsigned long long)payload);
         return;
     }
+}
+
+// A character's spoken answer to a battle order. The order's code plays it on the game that runs the character
+// (main+0x4d948: main+0x201d40 with its voice part, the line and 1) and no record tells the others. The line also goes out
+// as an event record of the character, with a number the game has no event for: a character's handler ends at 0x79, a
+// Skell's at 0x89, and both skip what is past their end, so a build without this ignores it.
+enum { ANSWER_EVENT = 0x5601, ACTOR_VOICE = 0x238, VOICE_ACTOR = 0x10 };
+void rt_coop_order_answer(Cpu *c) {
+    if (!atomic_load_explicit(&on, memory_order_acquire) || thread != plat_thread_id()) return;
+    uint64_t actor = coop_u64(c->x[0], VOICE_ACTOR), line = (uint32_t)c->x[1];
+    if (!coop_pointer(actor) || coop_u64(actor, ACTOR_VOICE) != c->x[0] || !coop_u64(actor, 0x1d0) ||
+        (coop_u32(actor, ACTOR_FLAGS) & FLAG_REMOTE))
+        return;
+    uint32_t event = ANSWER_EVENT;
+    memset(scratch->published, 0, sizeof scratch->published);
+    memcpy(scratch->published, &event, 4), memcpy(scratch->published + 8, &line, 8);
+    coop_call(c, COOP_MAIN(0x1f0700), actor, coop_address(scratch->published), 0, 0, 0);
+}
+// It arrived: the character's copy says it, and the game is given no actor, so that it drops the record.
+static int answer_taken(Cpu *c, uint64_t record, uint64_t frame, uint32_t handle) {
+    if (u16_at(record, 8) != ANSWER_EVENT) return 0;
+    uint64_t actor = handle & 0x8007ffff ? coop_actor(handle) : 0, voice = actor ? coop_u64(actor, ACTOR_VOICE) : 0;
+    if (coop_pointer(voice) && (coop_u32(actor, ACTOR_FLAGS) & FLAG_REMOTE))
+        coop_call(c, COOP_MAIN(0x201d40), voice, coop_u32(record, 0x10), 1, 0, 0);
+    if (handle & 0x8007ffff) *(volatile uint32_t *)(uintptr_t)(frame - 4) = 0;
+    return 1;
 }
 
 // On a joined game, the owner's records carry its companions' behaviour requests (record 0x13). Their receiver
@@ -1511,11 +1542,6 @@ static void event_post(Cpu *c, uint64_t actor, uint16_t event, uint16_t movement
     coop_event_post(c, actor, scratch->event, event, movement, parameter);
 }
 
-static uint16_t u16_at(uint64_t base, unsigned offset) {
-    uint16_t v = 0;
-    return coop_read(base + offset, &v, sizeof v) ? v : 0;
-}
-
 // After the game's receiver looked up the actor of an event record (the call at main+0x4413fc to main+0x1f57d0). With no
 // actor it drops the record (main+0x441408); in a mission every Skell stands before anybody can board or fly. Here a
 // received Skell is built again after each world reset, and its first events after a fast travel (a jump, a take-off)
@@ -1531,7 +1557,7 @@ void rt_coop_skell_event(Cpu *c) {
     if (!atomic_load_explicit(&on, memory_order_acquire) || thread != plat_thread_id()) return;
     uint64_t record = c->x[19], frame = c->x[29];
     uint32_t handle = 0;
-    if (!coop_read(frame - 4, &handle, sizeof handle)) return;
+    if (!coop_read(frame - 4, &handle, sizeof handle) || answer_taken(c, record, frame, handle)) return;
     uint64_t id = coop_u64(record, 0);
     for (unsigned s = 1; s < BODIES; s++) {
         Received *r = &received[s];

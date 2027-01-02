@@ -155,6 +155,12 @@ into an actor record, 173 for a standing human):
 The mod also kept a companion's event 0x7a out of the queue (its V348). A run with that rule and this one (`r10b6`)
 looked like `r10b7`, and that rule alone (`r10b2`) changed nothing, so it is not here.
 
+**Answers to battle orders.** A character that is given a battle order answers it aloud. The order's code plays that
+line on its own game only (main+0x4d948) and no record names it. Here the line also goes out as an event record of the
+character (`rt_coop_order_answer`), with an event number of the add-on's own, 0x5601, and the line's id. The other games
+let the character's copy say it and keep the record from the game. The game's own event numbers end at 0x79 for a
+character and at 0x89 for a Skell, and their handlers skip what is past the end, so an older build ignores the record.
+
 ## The players' Skells
 
 Each game makes its player's Skell object (type 5) right after its player's, with the interface's own function for that

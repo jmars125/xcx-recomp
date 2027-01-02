@@ -637,7 +637,28 @@ int main(void) {
     nfiles = 0;
     verify(declines_key(k1, 77) == (uint64_t)(uintptr_t)k1, "with no mod file at all, a part's file is claimed");
     verify(declines_key(k2, 77) == 77, "with no mod file at all, a file no part serves is the game's");
+    char bare[1026] = "bdat/bare.bdat", tk[64], from[ROMFS_MOD_PATH_CAP] = "?", small[8];
+    note_table(bare, "rom");
+    verify(!romfs_mods_table_read("/bare.bdat", tk, sizeof tk, from, sizeof from), "a table asked for and not yet given is not read");
+    verify(declines_key(bare, 77) == 77 && romfs_mods_table_read("/bare.bdat", tk, sizeof tk, from, sizeof from) && !from[0], "with no mod file at all, a table is known to be the archive's own");
     nfiles = had;
+
+    // which file the game was given for a data table: a mod's, later the same one though the list changed, or the archive's own
+    verify(!romfs_mods_table_read("/x.bdat", tk, sizeof tk, from, sizeof from), "a table the archive was not asked for is not read yet");
+    put("romfs-enabled.txt", "a\nb\n");
+    plat_sleep_ms(CHECK_MS);
+    asks("bdat/x.bdat");
+    verify(romfs_mods_table_read("/x.bdat", tk, sizeof tk, from, sizeof from) && !strcmp(tk, "bdat/x.bdat") && strstr(from, "/a/"), "the game was given a's copy");
+    put("romfs-enabled.txt", "b\na\n");
+    plat_sleep_ms(CHECK_MS);
+    asks("bdat/x.bdat");
+    verify(romfs_mods_table_read("bdat/x.bdat", tk, sizeof tk, from, sizeof from) && strstr(from, "/a/"), "and what it read stays a's when b goes first");
+    asks("bdat/own.bdat");
+    verify(romfs_mods_table_read("/own.bdat", tk, sizeof tk, from, sizeof from) && !from[0], "a table no mod has is the archive's own");
+    verify(!romfs_mods_table_read("/x.bdat", tk, sizeof tk, small, sizeof small) && !romfs_mods_table_read("/other.bdat", tk, sizeof tk, from, sizeof from), "no room, or never read: none");
+    put("romfs-enabled.txt", "a\nb\n");
+    plat_sleep_ms(CHECK_MS);
+    game_reads();
 
     // the world raster (docs/region-paint.md): both mods' paint files of the same name are kept, each its own; a mod
     // with only paint files has the raster; the raster goes to the merge with each mod's whole copy and paint files

@@ -432,6 +432,7 @@ static void t_game_set(uint32_t type, uint32_t id, uint32_t v) { printf("heard g
 
 // ---- a mod's store and what its parts share (runtime/mod_store.c)
 #include "mod_store.h"
+uint32_t game_fact(uint32_t what, uint32_t row, uint32_t i) { return what * 10000 + row * 100 + i; }   // the game's side: tests/game_facts_check.c
 static ModStore *store_of(const char *id) {   // each open once, as by one part of the mod
     static struct { char id[65]; ModStore *s; } open[8];
     int i = 0;
@@ -607,6 +608,11 @@ int main(int argc, char **argv) {
             mod_state_owner(a);
         } else if (!strcmp(cmd, "vset") && sscanf(line, "%*s %127s %127s %lu", a, b, &u1) == 3) {
             mod_state_set_value(a, b, (uint32_t)u1);
+        } else if (!strcmp(cmd, "sfact") && sscanf(line, "%*s %lu %lu %lu", &u1, &u2, &u3) == 3) {   // with a store and without one
+            const WasmKeepAsk k = {.what = WASM_ASK_FACT, .side = WASM_MOD_SCREEN, .value = (uint32_t)u1, .len = (uint32_t)u2, .n = (uint32_t)u3};
+            uint32_t with = 0, without = 0;
+            mod_store_answer(store_of("isle"), &k, &with), mod_store_answer(NULL, &k, &without);
+            printf("sfact %u %u\n", with, without);
         } else if (!strcmp(cmd, "sget") && sscanf(line, "%*s %127s %127s %lu", a, b, &u1) == 3) {
             printf("sget %u\n", keep(a, WASM_ASK_STORE_GET, b, (uint32_t)u1, NULL, NULL, 0));
         } else if (!strcmp(cmd, "sset") && sscanf(line, "%*s %127s %127s %lu", a, b, &u1) == 3) {

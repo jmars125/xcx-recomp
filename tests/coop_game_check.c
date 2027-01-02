@@ -502,6 +502,8 @@ static struct {
     int looks;                          // records given to this game's Skell object by its setter
     uint64_t look_from;                 // the last one's source
     uint8_t saved[0x420];               // the Skell's record in the save, as main+0x34a830 fills it
+    int said;                       // lines played with main+0x201d40, and the last one
+    uint64_t said_voice, said_line;
     int published;                  // event records given to the publisher (main+0x1f0700), and the last one
     uint32_t published_event;
     uint16_t published_animation;
@@ -595,6 +597,10 @@ static int skell_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint6
         return 1;
     }
     case 0x1ab580: sk.boardings++; return 1;
+    case 0x201d40:
+        CHECK(a[2] == 1, "played, not stopped: %llu", (unsigned long long)a[2]);
+        sk.said++, sk.said_voice = a[0], sk.said_line = a[1];
+        return 1;
     case 0x1f0700:
         CHECK(get64(a[0] + 0x1d0) && get32(a[1] + 0x10) == 0, "a record for the publisher");
         sk.published++, sk.published_event = get32(a[1]), sk.published_animation = get16(a[1] + 4);
@@ -1951,15 +1957,16 @@ static void skell_looks(void) {
 
 // The game's receiver after it looked up an event record's actor (the call at main+0x4413fc): `handle` for that id, 0
 // for none. The handle the game then reads.
-static uint32_t event_to(uint64_t id, uint16_t event, uint32_t handle) {
+static uint32_t event_with(uint64_t id, uint16_t event, uint32_t handle, uint64_t payload) {
     uint64_t record = GAME(SKELL_MODELS_AT) + 0x30000, frame = record + 0x100;
-    put64(record, id), put16(record + 8, event), put16(record + 0xa, 6), put64(record + 0x10, 0);
+    put64(record, id), put16(record + 8, event), put16(record + 0xa, 6), put64(record + 0x10, payload);
     Cpu reader = {0};
     reader.x[19] = record, reader.x[29] = frame;
     put32(frame - 4, handle);
     rt_coop_skell_event(&reader);
     return get32(frame - 4);
 }
+static uint32_t event_to(uint64_t id, uint16_t event, uint32_t handle) { return event_with(id, event, handle, 0); }
 static void event_arrives(uint64_t id, uint16_t event) { event_to(id, event, 0); }
 static void riding_check(void) {
     int had = blocks;
@@ -1984,6 +1991,7 @@ static void riding_check(void) {
     event_arrives(0x1234567, 0x10), event_arrives(0x1234567, 0x29), event_arrives(0x7777, 0x10);
     // one more comes with an actor while those still wait: kept behind them, and the game is given none for it
     CHECK(!event_to(0x1234567, 0x2c, 0x10001), "a record behind kept ones goes to the game without an actor");
+    CHECK(!event_with(0x1234567, 0x5601, 0, 944) && !sk.said, "an answer is not kept with them: %d", sk.said);   // sk.posted below
     steps(2);
     CHECK(sk.built == 1 && coop_u64(skell_at(e), 0x1c8) == o, "its Skell stands: %d", sk.built);
     CHECK(sk.posted == 3 && sk.events[0] == 0x10 && sk.events[1] == 0x29 && sk.events[2] == 0x2c,
@@ -1997,6 +2005,22 @@ static void riding_check(void) {
           "riding at once, both actors ready: byte %u, Skell %#x, pilot %#x, %d pairs", get8(entry_at(e) + 0x16),
           get32(skell + 0xd0), get32(pilot + 0xd0), sk.pairs);
     CHECK(!sk.boardings && log_has("stands on foot here while its player rides"), "no boarding routine: %d", sk.boardings);
+
+    // the answer of a character to an order arrives: its copy says it, and the game gets no actor for the record
+    uint64_t voice = pilot + 0x3e0;
+    put64(pilot + 0x238, voice);
+    unsigned flags = get32(pilot + 0xd0);
+    put32(pilot + 0xd0, flags | 1u << 6);
+    CHECK(!event_with(0x55, 0x5601, in_entry(e), 944) && sk.said == 1 && sk.said_voice == voice && sk.said_line == 944,
+          "said by the copy: %d, line %llu", sk.said, (unsigned long long)sk.said_line);
+    CHECK(!event_with(0x55, 0x5601, 0, 944) && sk.said == 1, "a character that does not stand here: %d", sk.said);
+    put32(pilot + 0xd0, flags & ~(1u << 6));
+    CHECK(!event_with(0x55, 0x5601, in_entry(e), 944) && sk.said == 1, "not a copy: %d", sk.said);
+    put32(pilot + 0xd0, flags | 1u << 6), put64(pilot + 0x238, 0);
+    CHECK(!event_with(0x55, 0x5601, in_entry(e), 944) && sk.said == 1, "no voice part yet: %d", sk.said);
+    put32(pilot + 0xd0, flags);
+    CHECK(event_to(0x55, 0x5600, in_entry(e)) == in_entry(e) && sk.said == 1, "another event is the game's own");
+    CHECK(sk.posted == 3, "and none is kept for its Skell: %d", sk.posted);
 
     // it stays in the parked animation while ridden: woken after 120 updates, three times at most
     sk.animation = 0x2c;
@@ -2615,6 +2639,31 @@ static void owner_companion_skells(void) {
     rt_coop_skell_ai_event(&ai);
     put32(again + 0xd0, get32(again + 0xd0) & ~(1u << 6));
     CHECK(sk.published == 3, "published only from the AI's calls to a companion's own Skell: %d", sk.published);
+
+    // a companion's spoken answer to an order goes to the other games
+    uint64_t speaker = coop_actor(in_entry(1)), voice = speaker + 0x3e0, was = get64(speaker + 0x1d0);
+    put64(speaker + 0x238, voice), put64(voice + 0x10, speaker), put64(speaker + 0x1d0, k - 0x20);
+    Cpu order = {0};
+    order.x[0] = voice, order.x[1] = 944, order.x[2] = 1;
+    rt_coop_order_answer(&order);
+    CHECK(sk.published == 4 && sk.published_event == 0x5601 && sk.published_payload == 944 && !sk.said,
+          "the line published: %d %#x %llu", sk.published, sk.published_event, (unsigned long long)sk.published_payload);
+    CHECK(order.x[0] == voice && order.x[1] == 944 && order.x[2] == 1, "the game's own call has its arguments");
+    put32(speaker + 0xd0, get32(speaker + 0xd0) | 1u << 6);
+    rt_coop_order_answer(&order);           // a copy's answer
+    put32(speaker + 0xd0, get32(speaker + 0xd0) & ~(1u << 6)), put64(speaker + 0x1d0, 0);
+    rt_coop_order_answer(&order);           // no network part
+    put64(speaker + 0x1d0, k - 0x20), put64(voice + 0x10, 0);
+    rt_coop_order_answer(&order);           // a voice part without its actor
+    put64(voice + 0x10, speaker), put64(speaker + 0x238, voice + 0x10);
+    rt_coop_order_answer(&order);           // a voice part its actor does not have now
+    put64(speaker + 0x238, voice), thread_id = 8;
+    rt_coop_order_answer(&order);           // another thread
+    thread_id = 7;
+    CHECK(sk.published == 4, "only a character of this game's own: %d", sk.published);
+    rt_coop_order_answer(&order);
+    CHECK(sk.published == 5, "and it again: %d", sk.published);
+    put64(speaker + 0x238, 0), put64(speaker + 0x1d0, was);
     // the companion boards: the owner reports it once its entry is settled
     CHECK(!coop_players_companions_ride(), "the companion walks");
     put8(entry_at(1) + 0x15, 0), put8(entry_at(1) + 0x16, 0);     // a companion's entry: the settled byte stays 0

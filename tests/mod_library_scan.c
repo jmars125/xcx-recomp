@@ -24,6 +24,8 @@
 // "stuck:<start>[,<start>]" no folder whose name starts so can be renamed, "flush-stop:<n>" the player cancels as the n-th file is flushed; "flushes <n>" with a start: how many were tried.
 // "read-stop:<name>": the player cancels as the first block of a file of that name is read ("reads <n>": blocks of it), "unpack-stop:<name>" as it is written out of its archive.
 // "room on", "room off" and "room late" are the co-op room for the steps after them.
+// "withdrawn -" prints the rows a record of the library's withdrawals is about ("withdrawn <id> <reason> <date> <some>").
+// XCX_TEST_WITHDRAWN_START: only what the start of the game does with the records it remembers (modlib_withdrawn_start).
 // XCX_TEST_LISTED=<start>: when "stuck:" first refuses a folder, those whose names start so are gone, as XCX Setup's listing deletes them.
 //
 //   mod_library_scan.exe                      the mods folder is XCX_MOD_DIR
@@ -493,6 +495,7 @@ int main(int argc, char **argv) {
     const char *hold = getenv("XCX_TEST_HOLD");
     if (hold && !plat_file_open(hold)) printf("not held\n");   // never closed
     if (getenv("XCX_TEST_PUT_BACK")) modlib_put_back();   // the start of the game
+    if (getenv("XCX_TEST_WITHDRAWN_START")) return modlib_withdrawn_start(), 0;   // the start of the game, and nothing else
     if (getenv("XCX_TEST_CLEANUP")) cleanup(0);
     normalise();
     rescan();
@@ -565,6 +568,13 @@ int main(int argc, char **argv) {
                     if (r->installed) printf("waits %s %s %d%s %d%s %d on %d\n", r->id, r->have_version, r->waits, r->wait_version, r->kept, r->kept_version, r->update, r->enabled);
                 }
             }
+            else if (!strcmp(verb, "withdrawn")) {   // the rows a record is about
+                rescan();
+                for (int i = 0; i < view.count; i++) {
+                    const ModLibRow *r = &view.rows[i];
+                    if (r->withdrawn_reason[0]) printf("withdrawn %s %s %s %d\n", r->id, r->withdrawn_reason, r->withdrawn_date, r->withdrawn_some);
+                }
+            }
             else if (!strcmp(verb, "mark")) printf("mark %s %llx\n", id, (unsigned long long)mod_mark(root(), id));
             else if (!strcmp(verb, "part")) {   // what library.ini says of a part of an entry
                 rescan();
@@ -629,7 +639,7 @@ int main(int argc, char **argv) {
         uint64_t n = 0;
         char *text = (char *)plat_file_read(getenv("XCX_MOD_PARSE3"), &n);
         static Entry parsed[MODLIB_ROWS];
-        int over, m = text ? parse_index(text, (size_t)n, parsed, MODLIB_ROWS, 3, &over) : -1;
+        int over, m = text ? parse_index(text, (size_t)n, parsed, MODLIB_ROWS, 3, &over, NULL, NULL) : -1;
         printf("parsed %d\n", m);
         for (int i = 0; i < m; i++) {
             const ModLibRow *r = &parsed[i].row;

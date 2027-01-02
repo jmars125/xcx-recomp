@@ -126,6 +126,13 @@ int input_dump_key(void) { return focused && f12_held && (lctrl_held || rctrl_he
 static void cursor_apply(void) {
     __atomic_store_n(&cur_pending, 0, __ATOMIC_RELAXED);
     if (!win) return;
+    static int hidden;   // the free cursor, while the player is on a controller; relative mode hides it by itself
+    const int hide = focused && !cur_suspend && input_cursor_hidden();
+    if (hide != hidden && (hide ? SDL_HideCursor() : SDL_ShowCursor())) {
+        static int logged;
+        hidden = hide;
+        if (logged++ < 32) rt_log("input: cursor %s", hide ? "hidden: a controller is in use" : "shown");
+    }
     int want = focused && !(cur_rel & CUR_REL) && !cur_suspend && input_cursor_allowed() &&
                !(SDL_GetWindowFlags(win) & SDL_WINDOW_MINIMIZED);
     if (want == captured) return;
@@ -147,6 +154,8 @@ void ikb_cursor_update(void) {
         SDL_PushEvent(&e);
     }
 }
+
+void ikb_cursor_refresh(void) { ikb_cursor_update(); }
 
 void input_cursor_suspend(int on) {
     plat_xchg32(&cur_suspend, on != 0);
@@ -174,6 +183,14 @@ void input_sdl_idle(void) {
 }
 
 void input_sdl_event(const SDL_Event *e) {
+    // the keyboard or the mouse in use shows the cursor again; a touch has no cursor
+    if (e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_MOUSE_WHEEL ||
+        (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN && e->button.which != SDL_TOUCH_MOUSEID && e->button.which != SDL_PEN_MOUSEID))
+        input_cursor_used();
+    if (e->type == SDL_EVENT_MOUSE_MOTION && e->motion.which != SDL_TOUCH_MOUSEID && e->motion.which != SDL_PEN_MOUSEID) {
+        if (captured) input_cursor_used();   // relative: it has no place
+        else input_cursor_at((int)e->motion.x, (int)e->motion.y);
+    }
     switch (e->type) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP: {
