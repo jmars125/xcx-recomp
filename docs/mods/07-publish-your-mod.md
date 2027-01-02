@@ -16,7 +16,7 @@ pull request on GitHub.
 | Has a DLL or SO | The library doesn't take compiled code. [Share the folder](#without-the-library). |
 
 Publish only what you made, or what its author lets you share. Never put the game's own files in a mod: a change to a large
-game file can be shipped as a [patch](https://github.com/jmars125/xcx-recomp/blob/master/docs/file-patches.md) that holds
+game file can be shipped as a [patch](https://github.com/jmars125/xcx-recomp/blob/stable/docs/file-patches.md) that holds
 just your part.
 
 ## A hosted mod
@@ -104,11 +104,11 @@ becomes `"coop"`, and the author goes in `info.ini`. Two things change:
 
    A folder with a name the game doesn't know is left behind when a player installs the zip, so keep your pictures in `card`
    and `pictures`. In a zip without `romfs`, such a folder makes the game refuse the whole zip.
-   [Which files and folders are taken along](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-json.md#other-files-and-folders).
+   [Which files and folders are taken along](https://github.com/jmars125/xcx-recomp/blob/stable/docs/mod-json.md#other-files-and-folders).
    A linked mod can't bring a script, a drawing, a choice or a page in the game's menu. Leave them out of the zip: the library's check
    doesn't notice them.
 2. Upload the zip to your page. Then download it from there, install that file with
-   [Install from a file](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-catalog/installing.md#install-from-a-file) in
+   [Install from a file](https://github.com/jmars125/xcx-recomp/blob/stable/docs/mod-catalog/installing.md#install-from-a-file) in
    a copy of the game, and [go through the checks](06-test-your-mod.md#a-round-of-checks) once more. This tests the
    file players will get. The catalog's own download is stricter about one thing: the game's files have to be in a folder named
    `romfs`, as above. **Install from a file** also takes a zip without it.
@@ -165,7 +165,7 @@ that come in several parts, and sites such as Nexus Mods, where the download wor
 
 Anyone can install a zip, RAR or 7z file with **Install from a file** in the Mod Catalog, except when the mod runs code of its
 own. For a mod with a `.lua` or `.wasm` file, share the folder as a zip, and tell players to
-[copy it into `mods`](https://github.com/jmars125/xcx-recomp/blob/master/docs/installing-a-mod.md#a-mod-with-a-script). If it also has a
+[copy it into `mods`](https://github.com/jmars125/xcx-recomp/blob/stable/docs/installing-a-mod.md#a-mod-with-a-script). If it also has a
 `romfs` folder, or others such as `variants` or `minimap`, [name the script in `mod.json`](#a-modjson-instead-of-a-modini) and leave out
 `mod.ini`. With a `mod.ini`, the game uses either the script or those files, not both. A mod with compiled code needs [more than that](../native-providers.md).
 
@@ -187,7 +187,7 @@ the game can download also update by themselves: the game looks once a day while
 next start. Others wait until the player presses **Update**, for example when the update could matter to a save. That is
 so for many scripts that change something in the game. A mod that can only
 be downloaded from its own page waits for the player to fetch the new file.
-[What decides that](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-catalog/installing.md#updates).
+[What decides that](https://github.com/jmars125/xcx-recomp/blob/stable/docs/mod-catalog/installing.md#updates).
 Settings and saves are kept.
 
 ## When players see it

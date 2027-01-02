@@ -194,7 +194,7 @@ with a name of your own is lost.
 
 Opening a card shows the mod's page. Its Overview comes from your `README.md`, its Versions tab from `CHANGELOG.md` and its
 Credits from `"credits"` in `mod.json`:
-[A mod's page in the catalog](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-page.md) has the Markdown it
+[A mod's page in the catalog](mod-page.md) has the Markdown it
 reads, the blocks of its own and the credits.
 
 ## Translations
@@ -303,7 +303,7 @@ The limits:
 empties the flags about two seconds after its world loads. From the runtime, wait until `mod_state_save_loads()` has moved
 since the New Game; from a mod's rules, use an event of the new world. Set it again whenever that save is played if you can't tell, since
 setting it twice changes nothing. Then save, and look in `mods/state-<slot>.json` for your mod's id under `needs`.
-More on how it is kept: [mod-state.md](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-state.md), "Saves that need a mod".
+More on how it is kept: [mod-state.md](mod-state.md), "Saves that need a mod".
 
 ## Needing and clashing with other mods
 

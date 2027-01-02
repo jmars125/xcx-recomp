@@ -4,7 +4,7 @@ A mod can give players a settings page: switches, sliders and lists, each with a
 the menu's language. A game-file mod declares its page in its `mod.json`; a Lua mod registers the same
 page from Lua (`host.settings.register`, [lua-mods.md](lua-mods.md)). Both are checked by the same rules, the values
 are kept in the same file, and both show the same way: on the Settings tab of the mod's page in the
-[mod catalog](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-catalog.md) (F1 > Mods > Open the Mod Catalog, then the mod's card).
+[mod catalog](https://github.com/jmars125/xcx-recomp/blob/stable/docs/mod-catalog.md) (F1 > Mods > Open the Mod Catalog, then the mod's card).
 
 While the mod is off, its settings stay visible but greyed; their values are kept. A Lua mod's settings show once its
 script runs, which starts with the game.
@@ -293,7 +293,7 @@ A Lua package whose folder also has a `mod.json` page uses that page: `host.sett
 mod's settings come from its mod.json"), and `host.settings.get` reads the page's values. While the mod is on,
 the player can change the page's rows even when the script is stopped or waits for a restart. The line the script sets with
 `host.ui.status`, and the game's notes about the script (events it missed, a newer build it needs), show under them. In this version such a mod
-gets no `settings.changed` event; it reads the value when it needs it. A [WebAssembly mod](https://github.com/jmars125/xcx-recomp/blob/master/docs/wasm-mods.md) hears `on_settings_changed`.
+gets no `settings.changed` event; it reads the value when it needs it. A [WebAssembly mod](https://github.com/jmars125/xcx-recomp/blob/stable/docs/wasm-mods.md) hears `on_settings_changed`.
 
 The `settings-pages` capability can't keep a Lua mod off an older build: Lua packages don't read `mod.json`'s
 `requires`. On a build without version 2, `host.settings.register{version=2}` fails the mod's start with "unsupported

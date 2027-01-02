@@ -1,5 +1,8 @@
 # XCX Recomp documentation
 
+> On the `stable` branch these pages describe the newest release. On `master` they can already describe the next
+> version: if you play a release, read [the released docs](https://github.com/jmars125/xcx-recomp/blob/stable/docs/README.md).
+
 Everything about XCX Recomp: what it adds to *Xenoblade Chronicles X*, how to set it up, how to make mods for it and
 how it works. If you're new, start with the [headline](#headline-features) and [notable](#notable-features) features,
 then look through [Settings](#settings) to see what you can change in the F1 menu.

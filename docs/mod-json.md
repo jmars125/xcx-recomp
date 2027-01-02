@@ -91,7 +91,7 @@ More: [All or nothing](mod-all-or-nothing.md) and [Mod state](mod-state.md), "Mo
 | `settings` | a settings page | the page is turned off; the mod still loads | [Settings pages](mod-settings.md) |
 | `was` | old names of its settings and their options, and of what a save keeps for it, so that players keep both; the second needs `"saved-names"` in `requires` | that entry is left out | [Settings pages](mod-settings.md), "Renaming a setting"; [Mod state](mod-state.md), "Renaming a saved value" |
 | `logic` | `values`, `tables`, `texts`, `feats`, `answers` and `rules` | one mistake leaves out all of it; the rest of the mod loads | [Mod logic](mod-logic.md) |
-| `tutorial` | `tab`, `title`, up to 8 `pages`, and `"opens": "start"` if it opens by itself the first time the mod is on in a save; name `"mod-tutorials"` in `requires`, so an older build leaves the mod out and says why | there is no tutorial, with a line in the log; a page with a bad picture shows none, one without a text is left out; the rest of the mod loads | [Tutorials](https://github.com/jmars125/xcx-recomp/blob/master/docs/tutorials.md#from-any-mod) |
+| `tutorial` | `tab`, `title`, up to 8 `pages`, and `"opens": "start"` if it opens by itself the first time the mod is on in a save; name `"mod-tutorials"` in `requires`, so an older build leaves the mod out and says why | there is no tutorial, with a line in the log; a page with a bad picture shows none, one without a text is left out; the rest of the mod loads | [Tutorials](tutorials.md#from-any-mod) |
 | `script` | the script's file name: lower case letters, digits, `_` and `-`, ending in `.lua` or `.wasm`; a `.wasm` one needs `"wasm-mods"` in `requires` | the mod isn't started; with any other ending it has no script | [Lua mods](lua-mods.md), [WebAssembly mods](wasm-mods.md) |
 | `draw` | the name of a `.wasm` file that draws a box on the field, made as in `script`; needs `"wasm-draw"` in `requires` | with a wrong name or without `"wasm-draw"` nothing is drawn and the rest of the mod loads; with a file that is missing, larger than 1 MiB or refused, the whole mod is left out | [WebAssembly mods](wasm-mods.md), "Drawing" |
 | `decide` | the name of a `.wasm` file that makes a choice of the game's, such as what a squad member does next, made as in `script`; needs `"mod-choices"` in `requires` | with a wrong name or without `"mod-choices"` it decides nothing and the rest of the mod loads; with a file that is missing, larger than 1 MiB or refused, the whole mod is left out | [Mods that decide](mod-choices.md) |
@@ -179,7 +179,7 @@ other files. A folder that still matches it is replaced without a question; one 
 asked about first and kept. Leave it out of a file written by hand.
 
 XCX Setup and the Mod Catalog also write `kind` and `source`, and Setup writes `part` and `includes` for a mod that comes in
-parts. `builtin` and `default` belong to the mods that come with the game: see [Built-in mods](https://github.com/jmars125/xcx-recomp/blob/master/docs/builtin-mods.md).
+parts. `builtin` and `default` belong to the mods that come with the game: see [Built-in mods](builtin-mods.md).
 
 ## Collections
 
@@ -206,8 +206,8 @@ parts. `builtin` and `default` belong to the mods that come with the game: see [
 | `cheats/` | cheat files | yes |
 | `minimap/`, `mapscreen/` | map tiles | yes |
 | `collectopedia/` | pictures for the Collectopedia | yes |
-| `text/`, `tutorial/`, `art/` | words of a mod's [page](mod-screens.md), and the words and pictures of its [tutorial](https://github.com/jmars125/xcx-recomp/blob/master/docs/tutorials.md#from-any-mod); also the words and artwork of the mods that come with XCX Recomp ([their format](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-folders.md)) | yes |
-| `README.md`, `README.<language>.md` | the Overview tab of the mod's [page](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-page.md); the first 256 KiB are read | yes |
+| `text/`, `tutorial/`, `art/` | words of a mod's [page](mod-screens.md), and the words and pictures of its [tutorial](tutorials.md#from-any-mod); also the words and artwork of the mods that come with XCX Recomp ([their format](mod-folders.md)) | yes |
+| `README.md`, `README.<language>.md` | the Overview tab of the mod's [page](mod-page.md); the first 256 KiB are read | yes |
 | `CHANGELOG.md`, `CHANGELOG.<language>.md` | the Versions tab | yes |
 | `card/`, `pictures/` | pictures | yes |
 | `collections/` | [collections](#collections) | yes |

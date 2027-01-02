@@ -33,7 +33,7 @@ shows the card and the cover, and its page the README and the changelog. It need
    `mod.json` counts from the next start.
 
 Keys that start with `x-` are notes to yourself, and the game skips them, except inside `"logic"`. `info.ini` is only for the
-[community library](https://github.com/jmars125/xcx-recomp-mods). [mod.json, field by field](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-json.md)
+[community library](https://github.com/jmars125/xcx-recomp-mods). [mod.json, field by field](https://github.com/jmars125/xcx-recomp/blob/stable/docs/mod-json.md)
 has every key.
 
 ## Lua mods

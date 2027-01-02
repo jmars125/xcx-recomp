@@ -105,7 +105,7 @@ return {
   and may still be dropped there (a save load first; the log says so). `false` means it was refused at once (not
   declared, a bad value, queue full, a game build other than 2.0.0); the log says why.
 - `host.action.tutorial()` asks for the package's tutorial (`"tutorial"` in its `mod.json`,
-  [tutorials.md](https://github.com/jmars125/xcx-recomp/blob/master/docs/tutorials.md#from-any-mod)). It opens once in a save, when the field is free; asking again does nothing.
+  [tutorials.md](https://github.com/jmars125/xcx-recomp/blob/stable/docs/tutorials.md#from-any-mod)). It opens once in a save, when the field is free; asking again does nothing.
   `false` means no save is loaded or the package was refused.
 - `host.answer.set(question, number)` answers a question the game asks mods, such as `chest-bonus` (the list is in
   [mod-logic.md](mod-logic.md), "Answers"). The answer stands until the next `set`, also across a save load, so set it
@@ -196,7 +196,7 @@ data and script:
 ```
 
 The folder has no `mod.ini`. `script` names the Lua file (lower-case letters, digits, `_` and `-`, ending in `.lua`), or a WebAssembly module ending in `.wasm`
-([wasm-mods.md](https://github.com/jmars125/xcx-recomp/blob/master/docs/wasm-mods.md)).
+([wasm-mods.md](https://github.com/jmars125/xcx-recomp/blob/stable/docs/wasm-mods.md)).
 `id`, when given, must be the folder's ID; `version` is three numbers, or one (`"2"` reads as `2.0.0`); `name` is
 the display label; `api` is `1` or `2` and defaults to `2`; `coop` is `"shared"` (the default), `"local"` or `"never"`. Only these
 top-level members are read; strings with escapes are refused. The package is still enabled through `enabled.txt`; the Mod Catalog and XCX Setup list it as a Lua
@@ -230,12 +230,12 @@ The script waits for the next start when a part of the mod can only be set up th
 
 Started in play, those two answer `nil, "unavailable"` and the script stays off until then.
 Turned off, such a mod keeps running until the next start, hearing no game event, and its actions are refused. The
-mod's page in the [Mod Catalog](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-catalog.md) says which of the two it is.
+mod's page in the [Mod Catalog](https://github.com/jmars125/xcx-recomp/blob/stable/docs/mod-catalog.md) says which of the two it is.
 
 `coop` says whether the mod changes what two games in co-op must agree on. `"shared"`: it does (flags, items, rules),
 so both players need it. `"local"`: nobody else needs it (a toast, a log, a count only this player sees), so
 co-op may leave it out of what the two games compare. `"never"`: the mod isn't for co-op, and while
-it runs its game makes and joins no room ([mod-catalog-cards.md](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-catalog-cards.md#a-mod-that-isnt-for-co-op)). A `mod.ini` package says the same with
+it runs its game makes and joins no room ([mod-catalog-cards.md](https://github.com/jmars125/xcx-recomp/blob/stable/docs/mod-catalog-cards.md#a-mod-that-isnt-for-co-op)). A `mod.ini` package says the same with
 `coop=shared`, `coop=local` or `coop=never`. Any other value rejects the package.
 
 ### Feats

@@ -166,7 +166,7 @@ To try a mod, put `mod.json` and `main.wasm` in `mods/<id>/` in the game's folde
 fits is made ready on a thread of low priority, one mod after another, in a few seconds. Until then the whole mod is left out, its data too, and its card and
 its page in the [Mod Catalog](mod-catalog.md) say that the game is making it ready, and then the mod starts,
 without a restart. A mod with a part that only a start of the game reads, such as data tables, is used from the next start instead, and its page says that: coming
-in halfway it could have some of its tables and not the others ([lua-mods.md](https://github.com/jmars125/xcx-recomp/blob/master/docs/lua-mods.md) has the list of those parts). After a game
+in halfway it could have some of its tables and not the others ([lua-mods.md](lua-mods.md) has the list of those parts). After a game
 update that changes how libraries are made, all of this happens again.
 
 **With what.** `wasm2c` and Clang from XCX Setup, no others (`runtime/wasm_setup.c`). The game looks where `"setup"` in `xcx-install.json` says (Setup

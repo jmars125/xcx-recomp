@@ -263,6 +263,7 @@ TESTS = [
      "the archives of mods_archive_test.py and made-up ones"),
     (['tests/file_name_case_test.py', '-v'], BOTH, [], 'names in includes, mod.json and links match the files in upper and '
      'lower case'),
+    (['tests/docs_links_test.py', '-v'], BOTH, [], "the docs' full web links go to the released docs, to a page and heading that exist"),
     (['tests/update_get_test.py', '-v'], BOTH, [],
      'the in-game update download: SHA-256 check, unpack (Windows), cancel, offline, no room, the helper at quit, a '
      'failed install that must not run again'),

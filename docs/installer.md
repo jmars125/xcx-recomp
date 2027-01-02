@@ -698,7 +698,8 @@ contributors' section is only for releases.
 
 For a release (which branch, and what goes into a patch: [releasing.md](releasing.md)):
 
-1. On the release branch (`release-X.Y`), bump `VERSION`, run `python tools/gather_changelog.py --release <VERSION>`
+1. On the release branch (`release-X.Y`), check that it contains the branch `stable`
+   ([releasing.md](releasing.md#released-docs), "Released docs"), bump `VERSION`, run `python tools/gather_changelog.py --release <VERSION>`
    (what the What's new window shows beside the changes is in `changelog/highlights.md`: write it first; a run without
    `--release` lists what pull requests propose and the new mods), commit and push.
    The script prints the release notes from the `changelog/<PR>.md` files (grouped by area, in the release notes'
@@ -729,8 +730,9 @@ For a release (which branch, and what goes into a patch: [releasing.md](releasin
    ```
 
 4. Install from both packages with real game files and play the build.
-5. Publish the draft (a person, on the release page or with `gh release edit v<VERSION> --draft=false --latest`), then
-   merge the release branch into `master` through a pull request ([releasing.md](releasing.md)). Publishing also
+5. Publish the draft (a person, on the release page or with `gh release edit v<VERSION> --draft=false --latest`),
+   move the branch `stable` to it ([releasing.md](releasing.md#released-docs), "Released docs"), then merge the release
+   branch into `master` through a pull request ([releasing.md](releasing.md)). Publishing also
    posts the release to the Discord server's GitHub channel, once that is set up (`.github/workflows/discord-feed.yml`
    runs `tools/discord_feed.py`; `python tools/discord_feed.py digest --dry-run` prints the channel's last daily list).
    A release from a tag without that workflow is only in the next daily list there.

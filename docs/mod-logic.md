@@ -80,7 +80,7 @@ off stops at once; one that waits for the next start to stop hears no event and 
 | flag *name* *value* | sets a flag the mod's `mod.json` declares (`docs/mod-state.md`) |
 | give *type* *id* *count* | adds an item through the game's own add, as a reward would (type 1-63 but 27, id 1-8191, count 1-99) |
 | toast *text* | a notice card at the top left of the field, for 4 seconds, when the field is quiet |
-| tutorial | opens the mod's tutorial in the game's tip window, once in a save, when the field is free ([Tutorials](https://github.com/jmars125/xcx-recomp/blob/master/docs/tutorials.md#from-any-mod)); it isn't queued, and waits for the field itself |
+| tutorial | opens the mod's tutorial in the game's tip window, once in a save, when the field is free ([Tutorials](https://github.com/jmars125/xcx-recomp/blob/stable/docs/tutorials.md#from-any-mod)); it isn't queued, and waits for the field itself |
 
 A toast waits while the game's map, a menu, a cutscene or a movie is up, and while the game shows a notice of its own
 in that corner or a feat's card is up; one that is up hides then too. Toasts show one at a time; at most 4 wait, and a

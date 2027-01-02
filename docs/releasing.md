@@ -23,6 +23,60 @@ itself and its patches are all tagged on it.
 After each release, `release-X.Y` is merged back into `master` through a pull request (step 5 of "Making a release"),
 so `master` has the version bump, `CHANGELOG.md` and anything that was fixed on the branch alone.
 
+## Released docs
+
+`master` already describes the next version, so readers are sent to the branch `stable`: it holds the newest full
+release, never a release candidate. Where a link goes:
+
+| Link | Goes to |
+|---|---|
+| from one page in `docs/` to another | a relative link, which stays on the branch the reader is on |
+| from `README.md` or the mod library's README to a page for players or mod authors | a full link to `.../blob/stable/docs/...` (`xcx.ini.example` too) |
+| from a page that Setup puts in the game's folder (`tools/mod_support.py`) to one it doesn't | the same |
+| to a page for contributors (architecture, building, testing, releasing, ideas and designs), or to [Tested systems](tested-systems.md), which gets results between releases | `master`: relative in `README.md`, a full link in the issue forms |
+| from a release's page on GitHub to a page for players or mod authors | that release's tag, `.../blob/v0.3.0/docs/...` |
+
+`tests/docs_links_test.py` finds a link in `README.md`, `docs/` or the mods in this repository that goes to `master`
+against this table, and one to a page or heading that isn't there. It knows the files of its own branch, not those of
+`stable`: when something `README.md` links to gets a new name, keep the old one working until the next minor, with `<a
+id="old-name"></a>` above a heading or a short page that points to the new one.
+
+`README.md` is what GitHub shows first, from `master`, so it describes the newest release too. A new feature's pull
+request adds it to [docs/README.md](README.md) and leaves `README.md` alone, except for the People section, which
+`tools/credits.py --write` updates. What a minor adds to the rest is written on its release branch, and reaches `master`
+when the branch is merged back.
+
+**Moving it.** Right after a release is published, a minor or a patch, and before its branch is merged back:
+
+```sh
+git fetch origin --tags
+git push origin "v0.3.1^{commit}:refs/heads/stable"
+```
+
+It only ever moves forward, never with `--force`, so each release has to contain `stable`. A release branch that was cut
+before the last patch or correction came back to `master` doesn't. Check on the release branch before each candidate and
+before the release, ahead of gathering the notes:
+
+```sh
+git fetch origin
+git merge-base --is-ancestor origin/stable HEAD || git merge origin/stable
+```
+
+In a conflict keep this branch's `VERSION` and `release-notes.json` (the next `--release` writes it again), and every
+release's section of `CHANGELOG.md`. Remove the `changelog/<PR>.md` of each fix the patch had, as on `master` (below),
+and push the branch.
+
+**Corrections.** A mistake in the released docs is corrected on `master` first and then copied to the release branch,
+like a fix (below). `stable` moves on to it at once if nothing that the game or Setup runs has changed there since the
+release (docs, tests, the repository's own tools and `changelog/` are fine); otherwise readers get the correction with
+the next patch.
+
+```sh
+git fetch origin --tags
+git diff --stat v0.3.1 origin/release-0.3
+git push origin origin/release-0.3:refs/heads/stable
+```
+
 ## What goes into a patch
 
 Every fix goes to `master` first, through its pull request as usual. A fix is copied to the release branch when it
@@ -63,8 +117,8 @@ puts them in the patch's notes and deletes them there. Merging the branch back d
 removes them with `git rm changelog/<PR>.md`, so the next minor's notes don't list them again. The patch's own
 `changelog/highlights.md` (what its What's new window shows as new features) is written on the release branch and never on `master`.
 Its `changelog/releases/<version>.json` does come along with the merge: merge back before the next minor is gathered, or
-the minor's What's new lacks the patch's notes. When the minor's own `release-X.Y` is cut already, copy the file there too
-(`git checkout master -- changelog/releases/<version>.json`). `--release` prints the earlier releases it found.
+the minor's What's new lacks the patch's notes. When the minor's own `release-X.Y` is cut already, merge
+`stable` into it, which brings the file ("Released docs" above). `--release` prints the earlier releases it found.
 
 A fix that doesn't copy cleanly is resolved in the patch branch; say what changed in the pull request. When the fix
 depends on a feature the release doesn't have, a smaller fix written for the release branch goes in its own pull
