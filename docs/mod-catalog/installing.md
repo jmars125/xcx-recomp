@@ -78,8 +78,21 @@ The catalog looks inside and asks before it installs anything. It says:
 - **A mod the library lists** is recognized, and gets its name and updates from there.
 - **A mod that isn't in the library** says **Not checked by the mod library**. Install those only from people you trust.
 
-A mod that runs code of its own (a script, a module that draws, or a page) can't be installed from a file, and the catalog says so. It
-comes from the library, or you [copy its folder in](#copying-a-mod-in-by-hand).
+A mod that runs code of its own (a script, a module that draws, or a page) gets a second question. It says that the mod library has
+not checked this code, and the cursor is on **Cancel**. Choose **Install anyway** only if you trust where the mod comes from. On
+its page in the catalog, such a mod says **Not checked by the mod library**, and it gets no updates. DLL and SO files are never
+installed.
+
+When the library gets a mod with the same id later, yours stays what it is, and the library's has no card while yours is installed.
+Remove yours to get the library's.
+
+The catalog still refuses a mod with code when:
+
+- it has the id of a mod in the library, or of one that comes with the game: it could be taken for that one;
+- the library lists the file itself, but doesn't say that it has code;
+- it has a `mod.ini` and also files for the game, as the game would use only one of the two. Its author has to
+  [name the script in `mod.json`](../mods/07-publish-your-mod.md#a-modjson-instead-of-a-modini) instead;
+- its folder in the archive can't be told. Unpack the archive, and [copy the mod's folder in](#copying-a-mod-in-by-hand).
 
 | When it says | Do this |
 | --- | --- |

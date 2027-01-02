@@ -610,7 +610,9 @@ static void chips_say_where_it_is_from() {
     r->saves_safe = 1, gen++, frames(3);
     check(seen("Save safe"), "saves work without it, as its mod.json says");
     r->flags = CAT_F_DATA, r->source = CAT_SRC_NEXUS, gen++, frames(3);
-    check(!seen("Included") && seen("From Nexus Mods"), "one from a site");
+    check(!seen("Included") && seen("From Nexus Mods") && !seen("Not checked by the mod library"), "one from a site");
+    r->source = CAT_SRC_IMPORTED, gen++, frames(3);
+    check(seen("Not checked by the mod library"), "one from a file or by hand");
 }
 
 // The bar's line under On / Off: what the switch means here.

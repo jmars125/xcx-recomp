@@ -128,7 +128,7 @@ static int left_out(const char *low) {
 
 // The path in the mod's own folder for rel, a path below the archive's folder of the mod, when the game reads it there
 // (MOD_ROOT), in the game's spelling: 1, else 0.
-static int root_path(const char *rel, char *out, size_t cap) {
+int mod_layout_own_path(const char *rel, char *out, size_t cap) {
     const char *slash = strchr(rel, '/');
     size_t n = slash ? (size_t)(slash - rel) : strlen(rel);
     char first[64], name[MOD_ROOT_NAME];
@@ -228,7 +228,7 @@ static int beside_data(const char *low, const char *root) {
 static int in_root(const Plan *p, int i, const char *low_root, char *to, size_t cap) {
     size_t n = strlen(low_root);
     if (n && (strncmp(low_of(p, i), low_root, n) || low_of(p, i)[n] != '/')) return 0;
-    return root_path(p->list->entry[i].name + (n ? n + 1 : 0), to, cap);
+    return mod_layout_own_path(p->list->entry[i].name + (n ? n + 1 : 0), to, cap);
 }
 
 // One mod.json, and nothing but what the game reads beside it and texts and pictures: a mod without game files.
@@ -419,7 +419,7 @@ static int make_picks(Plan *p) {
 }
 
 // No path twice in any case, and no file where another needs a folder.
-static int check_picks(ModLayout *o) {
+int mod_layout_check(ModLayout *o) {
     size_t bytes = 1;
     for (int i = 0; i < o->npicks; i++) bytes += strlen(o->picks[i].target) + 1;
     char *low = malloc(bytes), *at = low;
@@ -496,7 +496,7 @@ static int plan(Plan *p, const char *top) {
     int game_files = 0;
     for (int k = MOD_LAYOUT_GAME; k < MOD_LAYOUT_KINDS; k++) game_files += o->count[k];
     if (!game_files && o->how != MOD_LAYOUT_DATA) return nothing(p);
-    return check_picks(o);
+    return mod_layout_check(o);
 }
 
 int mod_layout_plan(const ModArchiveList *list, const ModLayoutGame *game, const char *top, ModLayout *out) {

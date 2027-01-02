@@ -1516,6 +1516,7 @@ static void chips(const CatRow *r, float scale) {
         if (site[0]) snprintf(text[nb++], 96, menu_text(UI_CAT_LIBRARY_BADGE_SOURCE), site);
     }
     else snprintf(text[nb++], 96, "%s", r->source == CAT_SRC_LIBRARY ? menu_text(UI_CAT_LIBRARY_BADGE_LIBRARY) : cat_source_name(r->source));
+    if (by_hand(r)) col[nb] = kit::kHealthNote, snprintf(text[nb++], 96, "%s", menu_text(UI_CAT_FILE_UNCHECKED));
     if (r->saves_safe) col[nb] = kit::kHealthOk, snprintf(text[nb++], 96, "%s", menu_text(UI_CAT_BADGE_SAVE_SAFE));
     if (r->flags & CAT_F_LIBRARY) snprintf(text[nb++], 96, "%s", menu_text(UI_CAT_BADGE_LIBRARY));
     if (g_mark) col[nb] = g_mark & CAT_F_NEW ? kit::kHealthBlocked : kit::kMakerOurs, snprintf(text[nb++], 96, "%s", menu_text(g_mark & CAT_F_NEW ? UI_CAT_NEW : UI_CAT_UPDATED));

@@ -1777,6 +1777,7 @@ static int scan_entry(const char *name, int kind, uint64_t size, void *ctx) {
         if (!r.name[0]) snprintf(r.name, sizeof r.name, "%s", name);
         if (!valid_id(r.group)) r.group[0] = 0;
         ini_value(ini, "source", r.source, sizeof r.source);
+        r.file_code = of_a_file(r.source) && (!strcmp(r.kind, "lua") || script_mod(dir) || draws(dir));
         // A mod's own description (a built-in's, or one installed by hand), for when the library has none.
         ini_value(ini, "description", r.description, sizeof r.description);
         ini_value(ini, "description.zh-Hans", r.description_zh_hans, sizeof r.description_zh_hans);
@@ -1967,7 +1968,10 @@ static void rescan(void) {
             continue;
         }
         ModLibRow r = index_entries[i].row;
-        int in_parts = 0;
+        int in_parts = 0, not_it = 0;   // not_it: code nobody read has this entry's id. It is listed as what it is, without the entry's words and updates
+        for (int k = 0; k < s.n && !not_it; k++)
+            if (have[k].file_code && !strcmp(have[k].id, r.id)) have[k].id_listed = not_it = 1;
+        if (not_it) continue;
         for (int k = 0; k < s.n; k++)
             if (!strcmp(have[k].id, r.id)) {
                 r.installed = 1;
@@ -2229,9 +2233,10 @@ static const char *fill_job(int i, const char *staged) {
     snprintf(path, sizeof path, "%s/romfs", staged);
     const int romfs = plat_fs_kind(path) == PLAT_FS_DIR;
     snprintf(path, sizeof path, "%s/mod.ini", staged);
-    if (!strcmp(set.given->rows[i].kind, "lua") ? !romfs && (plat_fs_kind(path) == PLAT_FS_FILE || script_mod(staged))
-                                                 : romfs || (data_only(staged) && !draws(staged)))   // programs come from the library itself
-        return NULL;
+    const int ini = plat_fs_kind(path) == PLAT_FS_FILE;
+    // programs come from the library itself, or on the player's yes to just that
+    if ((ini || script_mod(staged) || draws(staged)) && !set.given->rows[i].code_yes) return fail(MODLIB_WHY_SCRIPT, "it runs code of its own, which nobody said yes to");
+    if (!strcmp(set.given->rows[i].kind, "lua") ? !romfs && (ini || script_mod(staged)) : romfs || data_only(staged)) return NULL;
     return fail(MODLIB_WHY_BAD_FILE, "its files are not a mod's of that kind");
 }
 

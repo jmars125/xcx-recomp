@@ -90,6 +90,9 @@ typedef struct {
     char withdrawn_reason[16], withdrawn_date[11];
     int withdrawn_some;
     int same_mod;   // modlib_install_files only: the player said it is the mod in its place, under another name
+    int code_yes;   // modlib_install_files only: the player said yes to the script, drawing or page in it, which the library has not read
+    int file_code;  // installed from a file of the player's, and it has such code: never the library's mod, whatever its id
+    int id_listed;  // ... and the library has a mod of that id, which isn't shown while this one is here
 } ModLibRow;
 enum { MODLIB_WAITS_NOT, MODLIB_WAITS_UPDATE, MODLIB_WAITS_BACK };
 
@@ -221,7 +224,7 @@ int modlib_install_set(const char (*ids)[65], int n);
 // It runs on the library's thread, once for each mod, in order; it should look at modlib_stopping, and say how far it is with
 // modlib_progress. After a failure nothing is kept.
 // A row needs id, kind ("romfs" or "lua") and name, and may have author, version, size (what it takes on the disk), homepage,
-// else source, and for a part of an entry group, group_name, part and includes; the rest is ignored. rows are copied. ctx has
+// else source, and for a part of an entry group, group_name, part and includes, and same_mod and code_yes; the rest is ignored. rows are copied. ctx has
 // to last until modlib_set_status shows this serial as DONE, FAILED or STOPPED, or another one. 0 also for a row that is no mod's.
 typedef const char *(*ModLibFill)(void *ctx, int i, const char *staged, int *why);
 int modlib_install_files(const ModLibRow *rows, int n, ModLibFill fill, void *ctx);

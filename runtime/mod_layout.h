@@ -3,7 +3,7 @@
 // same answers. Three differences, all on purpose: this never guesses (Setup, which may not know the game's files, reads an
 // archive by its folder names and asks), it refuses a file where another file needs a folder, and it does not refuse a
 // script mod (Setup does, refuse_script_mod): the script is left out, or placed below romfs/ as a file the game does not have, so
-// whoever unpacks the archive has to look for one among all its entries (mod_files.c, holds_script).
+// whoever unpacks the archive has to look for one among all its entries (mod_files.c, script_folder).
 #pragma once
 #include "mod_archive.h"
 
@@ -28,7 +28,7 @@ enum {
 };
 enum { MOD_LAYOUT_ROMFS, MOD_LAYOUT_LOADER, MOD_LAYOUT_MATCHED, MOD_LAYOUT_DATA };   // how: a romfs folder, romfs/mod/, a
                                                                                     // folder found by its files, a mod.json alone
-// (MOD_LAYOUT_DATA: names say nothing of what mod.json holds, so whoever unpacks it refuses one that names a script)
+// (MOD_LAYOUT_DATA: names say nothing of what mod.json holds, so whoever unpacks it looks for a script in it)
 enum {                       // what becomes of an entry
     MOD_LAYOUT_DIR,          // a folder: made when a file needs it
     MOD_LAYOUT_SKIP,         // a file named romfs: nothing
@@ -65,6 +65,11 @@ typedef struct {
 // top: NULL, or the one of choices the player picked. 1, or 0 with error. mod_layout_free in both cases.
 int mod_layout_plan(const ModArchiveList *list, const ModLayoutGame *game, const char *top, ModLayout *out);
 void mod_layout_free(ModLayout *p);
+// For who changes the picks of a plan (mod_files.c, place_code). own_path: rel, a path below the archive's folder of the mod, as the path in the
+// mod's own folder when the game reads it there (MOD_ROOT); 0 when it doesn't. check: no path twice and no file where another needs a
+// folder; 0 with error.
+int mod_layout_own_path(const char *rel, char *out, size_t cap);
+int mod_layout_check(ModLayout *p);
 // Whether the player should see the plan first: anything but a romfs archive (or a mod.json) with only the game's files.
 int mod_layout_needs_look(const ModLayout *p);
 

@@ -8,6 +8,7 @@
 //   twins <file> [<id>]    which installed mods it may be another version of; its id when something else has <id>
 //   update <file> <n>      installs it as the nth of them, 0 the first; "-" when it asks nobody
 //   again [<id>]           turns that mod on, then reads the mods folder as the game does at its next start; what is there
+//   rows                   every mod of the catalog: id, name, kind, installed, in the library, update
 //   name <a> <b>           what the two names say, and which is the newer one
 // Arguments are UTF-8 lines of the file XCX_TEST_STEPS, each step ending in an empty line.
 #include "../runtime/mod_zip.h"
@@ -102,6 +103,10 @@ static void step(char **arg, int n) {
             plat_file_write(arg[1], b, size + (getenv("XCX_TEST_SPOIL")[0] == 's' ? 0 : -1));
             free(b);
         }
+        for (int i = 0; getenv("XCX_TEST_CODE") && i < n - 1; i++) {   // Install anyway, and as the list hands a file over
+            files[i].code_yes = 1;
+            if (files[i].read) mod_file_forget(&files[i]);
+        }
         for (int i = 0; getenv("XCX_TEST_FORGET") && i < n - 1; i++) files[i].game_files = 0;   // as runtime/ui/catalog_file.cpp makes one from the list
         const int serial = mod_files_install(files, n - 1);
         printf("started %d\n", serial != 0);
@@ -140,6 +145,7 @@ static void step(char **arg, int n) {
         mod_file_twins(f, no_cancel, NULL);
         printf("comes as %s|%s|%s\n", f->row.id, f->row.name, f->row.version);
         if (f->beside[0]) printf("beside %s\n", f->beside);
+        if (f->takes[0]) printf("takes %s\n", f->takes);
         if (n > 2 && arg[0][0] == 't') mod_file_own_id(f, taken, arg[2]), printf("then %s\n", f->row.id);
         for (int i = 0; i < f->ntwins; i++) printf("twin %s|%s|%d\n", f->twin[i].id, f->twin[i].name, f->twin[i].order);
         if (arg[0][0] == 't') { mod_file_free(f); return; }
@@ -153,6 +159,10 @@ static void step(char **arg, int n) {
         for (int i = 0; i < view.nnotes; i++) printf("note %s\n", view.notes[i].text);
         for (int i = 0; i < view.count; i++)
             if (view.rows[i].installed) printf("after %s %d\n", view.rows[i].id, view.rows[i].enabled);
+    } else if (!strcmp(arg[0], "rows")) {   // what the catalog has of each
+        rescan();
+        for (int i = 0; i < view.count; i++)
+            printf("row %s|%s|%s|%d|%d|%d\n", view.rows[i].id, view.rows[i].name, view.rows[i].kind, view.rows[i].installed, view.rows[i].in_library, view.rows[i].update);
     } else if (!strcmp(arg[0], "name")) {
         ModName a, b;
         mod_name_read(arg[1], &a), mod_name_read(arg[2], &b);
@@ -164,6 +174,7 @@ static void step(char **arg, int n) {
         if (mod_file_read(f, n > 2 ? arg[2] : NULL, no_cancel, NULL, &e))
             printf("holds %d files, %llu bytes, look %d, top %s\n", f->layout.npicks, (unsigned long long)f->unpacked, mod_layout_needs_look(&f->layout), f->layout.top);
         else printf("why %d %d %d|%s|%s\n", e.archive, e.layout, e.other, e.detail, mod_file_error_text(&e));
+        if (f->read && f->code) printf("code %s|%s|%s\n", f->row.kind, f->row.id, f->code_id);
         for (int i = 0; i < f->layout.nchoices; i++) printf("choice %s\n", f->layout.choices[i]);
         mod_file_free(f);
     }

@@ -13,8 +13,11 @@ extern "C" {
 // Why a file can't be installed: one of the three is set. text() in English, for the log and modlib_status.
 enum { MOD_FILE_OK, MOD_FILE_NO_GAME /* the game's own files are not known (yet) */, MOD_FILE_NOT_IT /* not the library's file any more */,
        MOD_FILE_NEEDS_GAME /* the library says it needs something this version doesn't have */,
-       MOD_FILE_SCRIPT /* it runs code, which only comes from the library or a folder the player puts there */,
-       MOD_FILE_LISTED /* the game files of a mod whose other files are in the library; detail: its name */ };
+       MOD_FILE_SCRIPT /* it runs code, and the player didn't say yes to that, or its place in the archive can't be told */,
+       MOD_FILE_LISTED /* the game files of a mod whose other files are in the library; detail: its name */,
+       MOD_FILE_SCRIPT_LISTED /* the library's own file runs code, which the library's list doesn't say */,
+       MOD_FILE_SCRIPT_INI /* a mod.ini beside files for the game: the game would use only one of the two */,
+       MOD_FILE_ID_TAKEN /* it runs code under the id of a mod of the library's or of ours; detail: the id */ };
 typedef struct {
     int archive;              // MOD_AR_*
     int layout;               // MOD_LAYOUT_*
@@ -44,6 +47,11 @@ typedef struct ModFile {
     ModFileTwin twin[MOD_FILE_TWINS];   // mod_file_twins
     int ntwins;
     int replaces;             // row.id is an installed mod's, whose place it takes; else its id is one nothing here has
+    // A mod with a script, a drawing or a page, which the library has not read: installed only when the player said yes to just that (code_yes,
+    // for who shows the question to set; reading the file again leaves it). It has the id its files name, as the game runs it under no other.
+    int code, code_yes;
+    char code_id[65];         // that id; "" when they name none: then one from its name, as for any file
+    char takes[96];           // with replaces: the name of the mod whose place it takes by that id
     char beside[96];          // an installed mod of the same name that stays as it is: the library's or one of ours, or one with other files; "" none
 } ModFile;                    // large (tens of KB): on the heap
 

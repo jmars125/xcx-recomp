@@ -11,6 +11,7 @@
 #include "mod_limits.h"
 #include "mod_name.h"
 #include "mod_read.h"
+#include "mod_zip.h"
 #include "platform/platform.h"
 #include "rom_archive.h"
 #include "romfs_mods.h"
@@ -58,7 +59,10 @@ const char *mod_file_error_text(const ModFileError *e) {
     return e->other == MOD_FILE_NO_GAME ? "the game's own files can't be read yet"
            : e->other == MOD_FILE_NOT_IT ? "the file is not the one the mod library lists"
            : e->other == MOD_FILE_NEEDS_GAME ? "it needs a newer version of the game"
-           : e->other == MOD_FILE_SCRIPT ? "a mod that runs a script can't be installed from a file"
+           : e->other == MOD_FILE_SCRIPT ? "the mod runs code of its own, which nobody said yes to or whose place in the archive can't be told"
+           : e->other == MOD_FILE_SCRIPT_LISTED ? "the mod library lists the file as one without code, and it has some"
+           : e->other == MOD_FILE_SCRIPT_INI ? "it has a mod.ini and files for the game, of which the game uses only one"
+           : e->other == MOD_FILE_ID_TAKEN ? "a mod of the mod library or of XCX Recomp has its id"
            : e->other == MOD_FILE_LISTED ? "the file is only the game files of a mod of the mod library, which installs it whole" : "";
 }
 
@@ -72,7 +76,8 @@ static int library_why(const ModFileError *e) {
     default: return MODLIB_WHY_BAD_FILE;
     }
     if (e->other) return e->other == MOD_FILE_NOT_IT ? MODLIB_WHY_CHECKSUM : e->other == MOD_FILE_NEEDS_GAME ? MODLIB_WHY_NEEDS_GAME
-                              : e->other == MOD_FILE_SCRIPT ? MODLIB_WHY_SCRIPT : e->other == MOD_FILE_LISTED ? MODLIB_WHY_BAD_FILE : MODLIB_WHY_OTHER;
+                              : e->other == MOD_FILE_SCRIPT || e->other == MOD_FILE_SCRIPT_LISTED ? MODLIB_WHY_SCRIPT
+                              : e->other == MOD_FILE_NO_GAME ? MODLIB_WHY_OTHER : MODLIB_WHY_BAD_FILE;
     return e->layout == MOD_LAYOUT_NO_MEMORY ? MODLIB_WHY_OTHER : MODLIB_WHY_BAD_FILE;
 }
 
@@ -237,7 +242,7 @@ static void title_id(const char *text, char out[65]) {
 // Whether the library's list has a mod with this id: 1; or one whose part it would be, "<mod>.<part>": where the dot is, never 1.
 static int listed_id(const ModLibView *v, const char *id) {
     for (int i = 0; v && i < v->count; i++) {
-        const char *of = v->rows[i].in_library ? v->rows[i].id : v->rows[i].group;
+        const char *of = v->rows[i].in_library || v->rows[i].id_listed ? v->rows[i].id : v->rows[i].group;
         const size_t n = strlen(of);
         if (n && !strncmp(id, of, n) && (!id[n] || id[n] == '.')) return id[n] ? (int)n + 1 : 1;
     }
@@ -260,7 +265,7 @@ static void own_id(ModFile *f, const ModLibView *v, int (*taken)(const char *id,
 }
 
 void mod_file_own_id(ModFile *f, int (*taken)(const char *id, void *ctx), void *ctx) {
-    if (f->sha256[0] || f->replaces) return;
+    if (f->sha256[0] || f->replaces || f->code_id[0]) return;
     ModLibView *v = calloc(1, sizeof *v);
     if (v) modlib_snapshot(v);
     own_id(f, v, taken, ctx);
@@ -342,12 +347,12 @@ static int part_has(const Part *v, int n, const Part *p, int below) {
     return !part_cmp(&head, p);
 }
 
-// Whether the archive's mod runs a script, by its names: a main.lua beside a mod.ini, or a .lua or .wasm file beside a mod.json. Its
-// folder is one with files that are installed below it, or one below the folder they were found in; a script mod in a folder beside
+// Whether the archive's mod runs a script, by its names, and in which folder that is (*in): 0 none, 1 one, 2 several.
+// A main.lua beside a mod.ini, or a .lua or .wasm file beside a mod.json. Its folder is one with files that are installed below it, or one below the folder they were found in; a script mod in a folder beside
 // those is left out like any other file. With nothing found every folder counts. As refuse_script_mod in installer/mod_layout.py.
-// Sorted, since a hostile archive can have 50,000 of both. Yes without the memory for it: nothing is installed unlooked at.
-static int holds_script(const ModArchiveList *l, const ModLayout *p) {
-    int cards = 0, yes = 0, nmain = 0, nany = 0;
+// Sorted, since a hostile archive can have 50,000 of both. Several without the memory for it: nothing is installed unlooked at.
+static int script_folder(const ModArchiveList *l, const ModLayout *p, Part *in) {
+    int cards = 0, found = 0, nmain = 0, nany = 0;
     for (int i = 0; i < l->n; i++) {
         const char *s = l->entry[i].name;
         cards += ends_in(s, strlen(s), "mod.ini") || ends_in(s, strlen(s), "mod.json");
@@ -355,7 +360,7 @@ static int holds_script(const ModArchiveList *l, const ModLayout *p) {
     if (!cards) return 0;
     const int npicks = p->error ? 0 : p->npicks;
     Part *main_in = calloc((size_t)l->n, sizeof *main_in), *any_in = calloc((size_t)l->n, sizeof *any_in), *pick = calloc((size_t)npicks + 1, sizeof *pick);
-    if (!main_in || !any_in || !pick) return free(main_in), free(any_in), free(pick), 1;
+    if (!main_in || !any_in || !pick) return free(main_in), free(any_in), free(pick), 2;
     for (int i = 0; i < l->n; i++) {   // the folders with a script in them
         const char *s = l->entry[i].name;
         const size_t n = strlen(s), at = folder_len(s);
@@ -368,18 +373,193 @@ static int holds_script(const ModArchiveList *l, const ModLayout *p) {
     qsort(any_in, (size_t)nany, sizeof *any_in, part_order);
     qsort(pick, (size_t)npicks, sizeof *pick, part_order);
     const Part top = {p->top, strlen(p->top)};
-    for (int i = 0; i < l->n && !yes; i++) {
+    for (int i = 0; i < l->n && found < 2; i++) {
         const char *s = l->entry[i].name;
         const size_t n = strlen(s), at = folder_len(s);
         const int ini = n - at == 7 && ends_in(s, n, "mod.ini");
         if (l->entry[i].dir || (!ini && !(n - at == 8 && ends_in(s, n, "mod.json")))) continue;
         const Part folder = {s, at}, head = {s, top.n};
         if (!(ini ? part_has(main_in, nmain, &folder, 0) : part_has(any_in, nany, &folder, 0))) continue;
-        yes = p->error || part_has(pick, npicks, &folder, 1) ||
-              (p->how == MOD_LAYOUT_MATCHED && (!top.n || (at > top.n && s[top.n] == '/' && !part_cmp(&head, &top))));
+        if (!(p->error || part_has(pick, npicks, &folder, 1) ||
+              (p->how == MOD_LAYOUT_MATCHED && (!top.n || (at > top.n && s[top.n] == '/' && !part_cmp(&head, &top)))))) continue;
+        if (!found) *in = folder, found = 1;
+        else if (part_cmp(in, &folder)) found = 2;   // a mod.ini and a mod.json in one folder are one mod
     }
     free(main_in), free(any_in), free(pick);
+    return found;
+}
+
+// A native library: nothing here loads one, so none is installed, wherever the archive has it.
+static int native(const char *name) { return ends_in(name, strlen(name), ".dll") || ends_in(name, strlen(name), ".so"); }
+
+// The name in the mod's own folder of a file that only a mod with code has there, or that the library takes beside one (mod_library.c,
+// package_name), in the spelling the game opens. 0 for any other.
+static int code_name(const char *rel, char out[64]) {
+    static const char *const whole[] = {"mod.ini", "info.ini", "LICENSE", "LICENSE.txt"};
+    const size_t n = strlen(rel);
+    for (size_t i = 0; i < sizeof whole / sizeof *whole; i++)
+        if (n == strlen(whole[i]) && mod_root_same(rel, whole[i], n)) return strcpy(out, whole[i]), 1;
+    const size_t stem = ends_in(rel, n, ".lua") ? n - 4 : ends_in(rel, n, ".wasm") ? n - 5 : 0;
+    if (!stem || n >= 64) return 0;
+    for (size_t i = 0; i <= n; i++) out[i] = (char)lower(rel[i]);
+    return strspn(out, "abcdefghijklmnopqrstuvwxyz0123456789_-") == stem;
+}
+
+// Whether the files of the game are in the same folder of the archive as the script, in (its '/' included): then they are one mod.
+static int beside_script(const ModArchiveList *l, const ModLayout *p, const Part *in) {
+    if (p->how == MOD_LAYOUT_MATCHED) {
+        const size_t n = strlen(p->top);
+        const Part head = {in->s, n}, top = {p->top, n};
+        return in->n == (n ? n + 1 : 0) && !part_cmp(&head, &top);
+    }
+    for (int i = 0; i < p->npicks; i++) {
+        const char *s = l->entry[p->picks[i].entry].name, *t = p->picks[i].target;
+        const Part head = {s, in->n};
+        if (strlen(s) < in->n || part_cmp(&head, in)) return 0;
+        if (strncmp(t, "romfs/", 6)) continue;
+        if (strlen(s) < in->n + 6 || !mod_root_same(s + in->n, "romfs/", 6)) return 0;
+        const char *rest = s + in->n + 6;
+        const size_t left = strlen(rest), want = strlen(t + 6);
+        if (left != want && !(left == want + 4 && mod_root_same(rest, "mod/", 4))) return 0;
+    }
+    return 1;
+}
+
+// The picks anew: without native libraries, and with in, the folder of the mod's script (NULL: it has none), with what such a mod has in
+// its own folder. 0 with the layout's error.
+static int place_code(ModFile *f, const Part *in) {
+    const ModArchiveList *l = &f->list;
+    ModLayout *p = &f->layout;
+    size_t bytes = 1, at = 0;
+    for (int i = 0; i < l->n; i++) bytes += strlen(l->entry[i].name) + 8;
+    char *text = malloc(bytes), to[1100], name[64];
+    ModArchivePick *picks = malloc((size_t)(l->n ? l->n : 1) * sizeof *picks);
+    if (!text || !picks) return free(text), free(picks), p->error = MOD_LAYOUT_NO_MEMORY, 0;
+    int n = 0, game = 0, dropped = 0;
+    for (int i = 0, k = 0; i < l->n; i++) {   // the picks are in the order of the entries
+        const char *s = l->entry[i].name, *t = NULL;
+        if (k < p->npicks && p->picks[k].entry == i) t = p->picks[k++].target;
+        if (l->entry[i].dir) continue;
+        const Part head = {s, in ? in->n : 0};
+        if (in && strlen(s) > in->n && !part_cmp(&head, in)) {
+            const char *rel = s + in->n;
+            if (!strchr(rel, '/') && code_name(rel, name)) t = name, p->what[i] = MOD_LAYOUT_ROOT;
+            else if (!t && mod_layout_own_path(rel, to, sizeof to)) t = to, p->what[i] = MOD_LAYOUT_ROOT;
+        }
+        if (t && native(s) && p->what[i] != MOD_LAYOUT_GAME) t = NULL, dropped = 1, p->what[i] = MOD_LAYOUT_LEFT_OUTSIDE;
+        if (!t) continue;
+        const size_t len = strlen(t) + 1;
+        game += p->what[i] >= MOD_LAYOUT_GAME;
+        picks[n++] = (ModArchivePick){i, memcpy(text + at, t, len)};
+        at += len;
+    }
+    free(p->picks), free(p->text);
+    p->picks = picks, p->npicks = n, p->text = text;
+    memset(p->count, 0, sizeof p->count);
+    for (int i = 0; i < l->n; i++) p->count[p->what[i]]++;
+    if (dropped && !game && !in && p->how != MOD_LAYOUT_DATA) return p->error = MOD_LAYOUT_NO_FILES, 0;
+    return mod_layout_check(p);
+}
+
+static int has_target(const ModFile *f, const char *start) {
+    for (int i = 0; i < f->layout.npicks; i++)
+        if (!strncmp(f->layout.picks[i].target, start, strlen(start))) return 1;
+    return 0;
+}
+
+// The text of one of the files that are installed, which is unpacked alone for it into the system's temporary folder: NULL with why 0 in *ar
+// when it has none or an empty one, else with the archive's error (MOD_AR_LARGE: more than max bytes). Free it.
+static char *read_one(const ModFile *f, const char *archive, const char *target, int64_t max, size_t *size, ModArchiveTick tick, void *ctx, ModArchiveError *ar) {
+    char tmp[1024], folder[1200], path[1300];
+    const ModArchivePick *p = NULL;
+    memset(ar, 0, sizeof *ar);
+    for (int i = 0; i < f->layout.npicks && !p; i++)
+        if (!strcmp(f->layout.picks[i].target, target)) p = &f->layout.picks[i];
+    if (!p || !f->list.entry[p->entry].size) return NULL;
+    if (f->list.entry[p->entry].size > max) return ar->why = MOD_AR_LARGE, snprintf(ar->detail, sizeof ar->detail, "%s", target), NULL;
+    if (!plat_temp_dir(tmp, sizeof tmp)) return ar->why = MOD_AR_WRITE, NULL;
+    // named as in mod_oldver.c, which clears old ones, and always a new one: a folder that is there may be another user's, or one that a
+    // virus scanner still held when this thread was done with it
+    int made = PLAT_FS_EXISTS;
+    for (unsigned k = 0; k < 16 && made == PLAT_FS_EXISTS; k++) {
+        snprintf(folder, sizeof folder, "%s/xcx-tables-%u-%u", tmp, plat_process_id(), plat_thread_id() + k);
+        made = plat_fs_mkdir(folder);
+    }
+    if (made != PLAT_FS_OK) return ar->why = MOD_AR_WRITE, NULL;
+    char *text = NULL;
+    uint64_t n = 0;
+    snprintf(path, sizeof path, "%s/%s", folder, target);
+    if (mod_archive_unpack(archive, &f->list, p, 1, folder, tick, ctx, ar) && !(text = (char *)plat_file_read(path, &n))) ar->why = MOD_AR_MEMORY;
+    plat_fs_unlink(path);
+    plat_fs_rmdir(folder);
+    *size = (size_t)n;
+    return text;
+}
+
+// The value of a mod.ini's line "id=", as mod_package.c reads it.
+static void ini_id(const char *text, size_t size, char out[65]) {
+    for (const char *p = text, *end = text + size; p < end;) {
+        const char *e = memchr(p, '\n', (size_t)(end - p)), *stop = e ? e : end;
+        size_t n = (size_t)(stop - p);
+        if (n && p[n - 1] == '\r') n--;
+        if (n > 3 && n - 3 < 65 && !memcmp(p, "id=", 3)) memcpy(out, p + 3, n - 3), out[n - 3] = 0;
+        p = e ? e + 1 : end;
+    }
+}
+
+// Whether the id is one of a mod the library or this build has, or of a copy that came from there.
+static int reviewed_id(const char *id) {
+    if (builtin_mods_ships(id)) return 1;
+    ModLibView *v = calloc(1, sizeof *v);
+    if (!v) return 1;
+    modlib_snapshot(v);
+    int yes = listed_id(v, id) != 0;
+    for (int i = 0; i < v->count && !yes; i++) {
+        const ModLibRow *r = &v->rows[i];
+        yes = r->installed && !strcmp(r->id, id) && (r->builtin || r->group[0] || !strcmp(r->source, "library") || !strncmp(r->source, "http", 4));
+    }
+    free(v);
     return yes;
+}
+
+// A mod with code (found: its script is in the archive) gets the id and the kind its own files say, and one whose mod.json names code is one
+// whatever the archive has. 0 with *err.
+static int take_manifest(ModFile *f, const char *path, int found, ModArchiveTick tick, void *ctx, ModFileError *err) {
+    const int ini = has_target(f, "mod.ini");
+    ModArchiveError ar;
+    size_t n = 0;
+    char id[65] = "", *text = read_one(f, path, ini ? "mod.ini" : "mod.json", ini ? 65536 : MOD_LIMIT_JSON_BYTES, &n, tick, ctx, &ar);
+    // a mod without a script in it is not held up by a full or locked temporary folder: names_code looks again once it is unpacked
+    if (!text && ar.why) return !found && (ar.why == MOD_AR_WRITE || ar.why == MOD_AR_DISK) ? 1 : archive_error(err, ar.why, ar.detail);
+    const int script = ini || (text && json_names_script(text, n));
+    if (!found && !script && !(text && json_names_module(text, n))) return free(text), 1;
+    if (text && ini) ini_id(text, n, id);
+    else if (text) json_copy(text, n, "id", id, sizeof id);
+    free(text);   // below: a larger mod.json runs no script (mod_library.c, script_mod)
+    if (script && n <= 65536 && !has_target(f, "romfs/")) strcpy(f->row.kind, "lua");
+    f->code = 1;
+    if (!mod_read_id_ok(id) || wrapper(id)) return 1;   // none, or one no mod can have: its page says what is wrong with it
+    if (reviewed_id(id)) return snprintf(err->detail, sizeof err->detail, "%s", id), err->other = MOD_FILE_ID_TAKEN, 0;
+    memcpy(f->code_id, id, sizeof f->code_id), memcpy(f->row.id, id, sizeof id);
+    return 1;
+}
+
+// The layout has the mod's script in the folder in: its files go along. 0 with *err.
+static int take_code(ModFile *f, const char *path, const Part *in, ModArchiveTick tick, void *ctx, ModFileError *err) {
+    ModLayout *p = &f->layout;
+    if (p->error) p->error = 0, p->detail[0] = 0, p->how = MOD_LAYOUT_DATA;   // no files of the game: the script is all of it
+    else if (!beside_script(&f->list, p, in)) return err->other = MOD_FILE_SCRIPT, 0;
+    if (!place_code(f, in)) {
+        err->layout = p->error;
+        memcpy(err->detail, p->detail, sizeof err->detail);
+        return 0;
+    }
+    const int ini = has_target(f, "mod.ini");
+    // such a mod is switched as a script or, with romfs/, as files for the game: never both (mod_library.c, scan_entry, set_enabled_now)
+    static const char *const for_game[] = {"romfs/", "variants/", "minimap/", "mapscreen/", "collectopedia/"};
+    for (size_t i = 0; ini && i < sizeof for_game / sizeof *for_game; i++)
+        if (has_target(f, for_game[i])) return err->other = MOD_FILE_SCRIPT_INI, 0;
+    return take_manifest(f, path, 1, tick, ctx, err);
 }
 
 // The list and layout of the archive at path, which is f's file or a copy of it.
@@ -392,6 +572,8 @@ static int read_archive(ModFile *f, const char *path, const char *top, ModArchiv
     mod_layout_free(&f->layout);
     memset(&f->list, 0, sizeof f->list);
     f->read = f->picked = 0, f->unpacked = 0;
+    f->code = 0, f->code_id[0] = 0;
+    if (!f->sha256[0]) strcpy(f->row.kind, "romfs");
     if (f->game_files) {
         snprintf(err->detail, sizeof err->detail, "%s", f->row.name);
         return err->other = MOD_FILE_LISTED, 0;
@@ -402,13 +584,19 @@ static int read_archive(ModFile *f, const char *path, const char *top, ModArchiv
         return archive_error(err, ar.why, ar.detail);
     }
     const ModLayoutGame game = {game_has, NULL};
-    if (!mod_layout_plan(&f->list, &game, top ? pick : NULL, &f->layout)) {
-        if (f->layout.error == MOD_LAYOUT_NO_FILES && holds_script(&f->list, &f->layout)) return err->other = MOD_FILE_SCRIPT, 0;
+    const int planned = mod_layout_plan(&f->list, &game, top ? pick : NULL, &f->layout);
+    Part in = {0};
+    const int script = planned || f->layout.error == MOD_LAYOUT_NO_FILES ? script_folder(&f->list, &f->layout, &in) : 0;
+    if (script) {
+        // the library's own file too: its list doesn't say what is in it, and the mod would pass for one that was read
+        if (f->sha256[0]) return err->other = MOD_FILE_SCRIPT_LISTED, 0;
+        if (script > 1) return err->other = MOD_FILE_SCRIPT, 0;
+        if (!take_code(f, path, &in, tick, ctx, err)) return 0;
+    } else if (!planned || !place_code(f, NULL)) {
         err->layout = f->layout.error;
         memcpy(err->detail, f->layout.detail, sizeof err->detail);
         return 0;
-    }
-    if (holds_script(&f->list, &f->layout)) return err->other = MOD_FILE_SCRIPT, 0;   // the library's own too: its list doesn't say what is in a zip
+    } else if (!f->sha256[0] && has_target(f, "mod.json") && !take_manifest(f, path, 0, tick, ctx, err)) return 0;
     for (int i = 0; i < f->layout.npicks; i++) f->unpacked += (uint64_t)f->list.entry[f->layout.picks[i].entry].size;
     f->picked = top != NULL;
     return f->read = 1;
@@ -492,11 +680,8 @@ static int same_files(const Names *mine, const char *id) {
 
 // Who a mod.json says it is; name "" when it doesn't.
 typedef struct { char name[96], author[96]; } Identity;
-static void identity(const char *folder, Identity *who) {
-    char path[4400];
+static void identity(ModDoc *d, Identity *who) {   // frees d
     memset(who, 0, sizeof *who);
-    snprintf(path, sizeof path, "%s/mod.json", folder);
-    ModDoc *d = mod_doc_read(path, &MOD_READ_SHARED, NULL, NULL);
     const ModValue *root = mod_doc_root(d);
     const char *name = mod_value_text(mod_value_get(root, "name")), *author = mod_value_text(mod_value_get(root, "author"));
     if (!author) author = mod_value_text(mod_value_get(mod_value_get(root, "card"), "author"));
@@ -504,39 +689,32 @@ static void identity(const char *folder, Identity *who) {
     if (author) snprintf(who->author, sizeof who->author, "%s", author);
     mod_doc_free(d);
 }
-// The same of the file's, which is unpacked alone for it.
-static void file_identity(ModFile *f, Identity *who, ModArchiveTick tick, void *ctx) {
-    char tmp[1024], folder[1200], path[1300];
+static void file_identity(const ModFile *f, Identity *who, ModArchiveTick tick, void *ctx) {   // the file's own
     ModArchiveError err;
-    memset(who, 0, sizeof *who);
-    const ModArchivePick *p = NULL;
-    for (int i = 0; i < f->layout.npicks && !p; i++)
-        if (!strcmp(f->layout.picks[i].target, "mod.json")) p = &f->layout.picks[i];
-    if (!p || (size_t)f->list.entry[p->entry].size > MOD_READ_SHARED.bytes || !plat_temp_dir(tmp, sizeof tmp)) return;
-    snprintf(folder, sizeof folder, "%s/xcx-tables-%u-%u", tmp, plat_process_id(), plat_thread_id());   // as mod_oldver.c, which clears old ones
-    if (plat_fs_mkdir(folder) != PLAT_FS_OK) return;
-    if (mod_archive_unpack(f->path, &f->list, p, 1, folder, tick, ctx, &err)) identity(folder, who);
-    snprintf(path, sizeof path, "%s/mod.json", folder);
-    plat_fs_unlink(path);
-    plat_fs_rmdir(folder);
+    size_t n = 0;
+    char *text = read_one(f, f->path, "mod.json", (int64_t)MOD_READ_SHARED.bytes, &n, tick, ctx, &err);
+    identity(text ? mod_doc_parse(text, n, &MOD_READ_SHARED, NULL, NULL) : NULL, who);
+    free(text);
 }
 static int same_mod_json(const Identity *mine, const char *id) {
-    char folder[4300];
+    char path[4400];
     Identity here;
     if (!mine->name[0]) return 0;
-    snprintf(folder, sizeof folder, "%s/%s", romfs_mods_dir(), id);
-    identity(folder, &here);
+    snprintf(path, sizeof path, "%s/%s/mod.json", romfs_mods_dir(), id);
+    identity(mod_doc_read(path, &MOD_READ_SHARED, NULL, NULL), &here);
     return !strcmp(mine->name, here.name) && !strcmp(mine->author, here.author);
 }
 
-// A mod the player installed from a file or put here by hand: not one of ours, of the library's, or a part of one.
+// A mod the player installed from a file or put here by hand: not one of ours, of the library's, or a part of one, nor one whose id is now
+// the library's.
 static int outside(const ModLibRow *r) {
-    return r->installed && !r->builtin && !r->in_library && !r->group[0] && !strcmp(r->kind, "romfs") && strcmp(r->source, "library") &&
+    return r->installed && !r->builtin && !r->in_library && !r->id_listed && !r->group[0] && strcmp(r->source, "library") &&
            strncmp(r->source, "http", 4);
 }
 
 void mod_file_twins(ModFile *f, ModArchiveTick tick, void *ctx) {
-    f->ntwins = f->replaces = 0, f->beside[0] = 0;
+    f->ntwins = f->replaces = 0, f->beside[0] = f->takes[0] = 0;
+    f->row.same_mod = 0;
     if (!f->read || f->sha256[0]) return;
     ModLibView *v = calloc(1, sizeof *v);
     ModName *mine = malloc(2 * sizeof *mine), *here = mine + 1;
@@ -558,6 +736,13 @@ void mod_file_twins(ModFile *f, ModArchiveTick tick, void *ctx) {
         const int same_name = !strcmp(r->name, f->row.name);
         if (!r->installed) continue;
         mod_name_read(r->name, here);
+        if (f->code_id[0]) {   // its id says which one it is, and no other will do
+            if (!strcmp(r->id, f->code_id)) {
+                f->replaces = 1, snprintf(f->takes, sizeof f->takes, "%s", r->name);
+                f->row.same_mod = same_name || (mine->stem[0] && !strcmp(here->stem, mine->stem));   // else the library asks as well
+            } else if (same_name && !f->beside[0]) snprintf(f->beside, sizeof f->beside, "%s", r->name);
+            continue;
+        }
         if (!same_name && (!mine->stem[0] || strcmp(here->stem, mine->stem))) continue;
         const int share = outside(r) && files.n && !files.bad ? same_files(&files, r->id) : 0;
         if (same_name && outside(r)) {
@@ -572,7 +757,7 @@ void mod_file_twins(ModFile *f, ModArchiveTick tick, void *ctx) {
         t->order = mod_name_order(mine, here);
     }
     if (nsure == 1) f->ntwins = 0, f->replaces = 1, f->beside[0] = 0, snprintf(f->row.id, sizeof f->row.id, "%s", v->rows[sure].id);
-    else own_id(f, v, NULL, NULL);
+    else if (!f->code_id[0]) own_id(f, v, NULL, NULL);
     names_free(&files);
     free(mine);
     free(v);
@@ -613,7 +798,6 @@ static int names_code(const char *staged, ModFileError *err) {
     uint64_t n = 0;
     char *text = (char *)plat_file_read(path, &n);
     const int yes = !text || json_names_script(text, (size_t)n) || json_names_module(text, (size_t)n);
-    if (yes) err->other = MOD_FILE_SCRIPT;
     free(text);
     return yes;
 }
@@ -655,13 +839,22 @@ static int fill_file(Install *in, ModFile *f, const char *staged, ModFileError *
     } else if (!f->read && f->mtime && (!plat_file_stat(f->path, &size, &mtime) || size != f->size || mtime != f->mtime)) {
         return archive_error(err, MOD_AR_CHANGED, "");   // the player said yes to what it held then
     }
-    char top[1024];
+    char top[1024], id[65];
     snprintf(top, sizeof top, "%s", f->layout.top);
+    memcpy(id, f->row.id, sizeof id);   // what the library was told
     if ((from == copy || !f->read) && !read_archive(f, from, f->picked ? top : NULL, going, in, err)) return 0;
     in->total = in->base + f->unpacked;
+    if (f->code && !f->code_yes) return err->other = MOD_FILE_SCRIPT, 0;
+    if (strcmp(id, f->row.id)) return archive_error(err, MOD_AR_CHANGED, "");
+    if (f->code && reviewed_id(f->row.id)) {   // the library's list may have come since the question
+        snprintf(err->detail, sizeof err->detail, "%s", f->row.id);
+        return err->other = MOD_FILE_ID_TAKEN, 0;
+    }
     if (!mod_archive_unpack(from, &f->list, f->layout.picks, f->layout.npicks, staged, going, in, &ar))
         return archive_error(err, ar.why, ar.detail);
-    return !names_code(staged, err);
+    if (!names_code(staged, err) || (f->code && f->code_yes)) return !err->archive;
+    if (f->sha256[0]) return err->other = MOD_FILE_SCRIPT_LISTED, 0;
+    return archive_error(err, MOD_AR_WRITE, "");   // not asked about: its mod.json could not be unpacked for a look (take_manifest)
 }
 
 static const char *fill(void *ctx, int i, const char *staged, int *why) {
@@ -696,6 +889,7 @@ int mod_files_install(ModFile *files, int n) {
             for (int k = 0; k < in->n; k++) twice[i] |= !strcmp(in->file[k].row.id, files[i].row.id);
             if (twice[i]) continue;
             rows[in->n] = files[i].row;
+            rows[in->n].code_yes = files[i].code && files[i].code_yes;
             rows[in->n].size = files[i].read ? files[i].unpacked : (uint64_t)files[i].size;
             if (files[i].sha256[0]) rows[in->n].size += (uint64_t)files[i].size;   // the copy
             in->file[in->n++] = files[i];

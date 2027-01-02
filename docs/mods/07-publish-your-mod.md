@@ -163,9 +163,8 @@ that come in several parts, and sites such as Nexus Mods, where the download wor
 
 ## Without the library
 
-Anyone can install a zip, RAR or 7z file with **Install from a file** in the Mod Catalog, except when the mod runs code of its
-own. For a mod with a `.lua` or `.wasm` file, share the folder as a zip, and tell players to
-[copy it into `mods`](https://github.com/jmars125/xcx-recomp/blob/master/docs/installing-a-mod.md#a-mod-with-a-script). If it also has a
+Anyone can install a zip, RAR or 7z file with **Install from a file** in the Mod Catalog. For a mod with a `.lua` or `.wasm` file,
+the catalog first warns that nobody has checked its code, and it refuses one with the id of a mod in the library. If it also has a
 `romfs` folder, or others such as `variants` or `minimap`, [name the script in `mod.json`](#a-modjson-instead-of-a-modini) and leave out
 `mod.ini`. With a `mod.ini`, the game uses either the script or those files, not both. A mod with compiled code needs [more than that](../native-providers.md).
 

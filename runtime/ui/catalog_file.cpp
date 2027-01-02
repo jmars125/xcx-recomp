@@ -30,7 +30,7 @@ extern "C" void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)
 static float px(float v, float scale) { return roundf(v * scale); }
 static void gap(float h, float scale) { ImGui::Dummy(ImVec2(0, px(h, scale))); }
 
-static const char LIST[] = "##cat_files", ASK[] = "##cat_file_ask", INSIDE[] = "##cat_file_inside";
+static const char LIST[] = "##cat_files", ASK[] = "##cat_file_ask", INSIDE[] = "##cat_file_inside", CODE[] = "##cat_file_code";
 
 static struct {
     const char *open;           // the box to open next, NULL none
@@ -39,6 +39,7 @@ static struct {
     char show[CAT_NAME + 160];  // its name as the list has it
     bool reading;               // the list waits for its reading
     bool separate;              // "Install as a separate mod" was the answer
+    bool turn_on;               // ... and the usual question's, while the warning about its code is up
     int twin;                   // the mod it updates, of ModFile.twin; -1 none
     int back;                   // frames left in which its row takes the cursor back
     // What the question says of the file that was read, which may hold 100,000: worked out once a reading.
@@ -294,8 +295,8 @@ static int queued(const char *id, void *) {
     return cat_queue_waits(id);
 }
 
-// The one file to the queue; the player said yes.
-static void install(bool turn_on) {
+// The one file to the queue; the player said yes. code: also to the code it runs.
+static void install(bool turn_on, bool code) {
     static CatGetPlan plan;
     memset(&plan, 0, sizeof plan);
     ModFile *f;
@@ -312,6 +313,7 @@ static void install(bool turn_on) {
             if (!f->sha256[0] || !plat_file_stat(f->path, &f->size, &f->mtime) || f->size != (int64_t)g_f.item.size) free(f), f = NULL;   // the list has moved on
         }
     } else if ((f = mod_file_list_take())) {
+        f->code_yes = code;
         if (g_f.twin >= 0) mod_file_is_twin(f, g_f.twin);
         else mod_file_own_id(f, queued, NULL);   // the answer may have come long after the file was read
     }
@@ -475,6 +477,9 @@ static void old_version() {
     else for (int i = 0; mod_oldver_line(&o, i, t, sizeof t); i++) kit::centered(t, look::kText);
 }
 
+// Files for the game wait for it. A script alone can start right away, and its card says so when it waits.
+static void next_start(const ModFile &f) { if (!f.code || f.layout.npicks > f.layout.count[MOD_LAYOUT_ROOT]) kit::centered(menu_text(UI_CAT_NEXT_START), kit::kDim); }
+
 static int stranger_body(const ModFile &f, float scale) {
     char t[CAT_NAME + 160], u[600], size[48];
     snprintf(t, sizeof t, menu_text(UI_CAT_QUEUE_ASK), f.row.name);
@@ -500,15 +505,19 @@ static int stranger_body(const ModFile &f, float scale) {
     }
     language(f);
     old_version();
-    if (f.replaces) kit::centered(menu_text(UI_CAT_FILE_REPLACES), kit::kDim);
+    char name[CAT_NAME + 160];
+    if (f.replaces && f.takes[0]) {   // by its id alone: the other may have any name
+        mod_read_text(name, sizeof name, f.takes);
+        snprintf(t, sizeof t, menu_text(UI_CAT_FILE_TAKES), name);
+        kit::centered(t, look::kText);
+    } else if (f.replaces) kit::centered(menu_text(UI_CAT_FILE_REPLACES), kit::kDim);
     if (f.beside[0]) {
-        char name[CAT_NAME + 160];
         mod_read_text(name, sizeof name, f.beside);
         snprintf(t, sizeof t, menu_text(UI_CAT_FILE_BESIDE), name);
         kit::centered(t, look::kText);
     }
     if (f.replaces) saves(f.row.id, scale);
-    kit::centered(menu_text(UI_CAT_NEXT_START), kit::kDim);
+    next_start(f);
     kit::centered(menu_text(UI_CAT_FILE_STAYS), kit::kDim);
     gap(10, scale);
     return answers(scale, false, true);
@@ -534,7 +543,7 @@ static int twin_body(const ModFile &f, float scale) {
         language(f);
         old_version();
         if (f.twin[0].order < 0) kit::centered(menu_text(UI_CAT_FILE_OLDER), look::kText);
-        kit::centered(menu_text(UI_CAT_NEXT_START), kit::kDim);
+        next_start(f);
         gap(10, scale);
         if (kit::choice(menu_text(UI_MODS_UPDATE), scale, true)) answer = YES, g_f.twin = 0;
         gap(4, scale);
@@ -544,7 +553,7 @@ static int twin_body(const ModFile &f, float scale) {
         const int picked = pick_rows(f.ntwins, twin_name, f, scale);
         if (picked >= 0) answer = YES, g_f.twin = picked;
         gap(6, scale);
-        kit::centered(menu_text(UI_CAT_NEXT_START), kit::kDim);
+        next_start(f);
         gap(10, scale);
     }
     if (kit::choice(menu_text(UI_CAT_FILE_SEPARATE), scale, false)) answer = SEPARATE;
@@ -574,11 +583,44 @@ static void ask_box(float scale) {
     }
     if (answer == NOTHING && !g_f.open && kit::cancelled()) answer = NO;
     if (answer == YES || answer == YES_ON) {
-        install(answer == YES_ON);
-        ImGui::CloseCurrentPopup(), g_f.up = false;
+        g_f.turn_on = answer == YES_ON;
+        if (!g_f.item.listed && f && f->code) go(CODE);   // every yes to such a file comes by here
+        else install(g_f.turn_on, false), ImGui::CloseCurrentPopup(), g_f.up = false;
     } else if (answer == SHOW) go(INSIDE);
     else if (answer == SEPARATE) g_f.separate = true, go(ASK);   // the usual question, in a box of its own: its cursor starts on the first answer
     else if (answer == NO) mod_file_list_drop(), g_f.back = 3, go(LIST);
+    kit::box_end();
+}
+
+// The warning about a mod that runs code nobody checked, after the yes of the usual question. The cursor starts on Cancel: a second press
+// of the button that said yes installs nothing.
+static void code_box(float scale) {
+    if (!kit::box_begin(CODE, 1050, scale, kit::kBoxCaution)) return;
+    const ModFile *f = NULL;
+    if (mod_file_list_reading(&f, NULL) != MOD_FILE_READ) {
+        go(LIST);
+        return kit::box_end();
+    }
+    char t[CAT_NAME + 160];
+    snprintf(t, sizeof t, menu_text(UI_CAT_FILE_CODE), f->row.name);
+    kit::centered(t, look::kText);
+    kit::rule(scale);
+    kit::centered(menu_text(UI_CAT_FILE_CODE_UNCHECKED), look::kText);
+    kit::centered(menu_text(UI_CAT_FILE_CODE_TRUST), look::kText);
+    gap(18, scale);
+    const bool no = kit::choice(menu_text(UI_CAT_NO), scale, true);
+    gap(4, scale);
+    bool yes = kit::choice(menu_text(UI_CAT_FILE_CODE_YES), scale, false, 360, true);
+    static double since;
+    if (ImGui::IsWindowAppearing()) since = ImGui::GetTime();
+    const ImGuiIO &io = ImGui::GetIO();
+    if (io.MouseReleased[0] && io.MouseClickedTime[0] < since + 0.5) yes = false;   // the second half of a double click on the answer before
+    if (no || (!g_f.open && kit::cancelled())) mod_file_list_drop(), g_f.back = 3, go(LIST);
+    else if (yes) {
+        rt_log("catalog: the player said yes to the code of %s", f->row.id);
+        install(g_f.turn_on, true);
+        ImGui::CloseCurrentPopup(), g_f.up = false;
+    }
     kit::box_end();
 }
 
@@ -637,8 +679,9 @@ void catalog_file_boxes(float scale, bool pad) {
     if (!g_f.up) return;
     list_box(scale, pad);
     ask_box(scale);
+    code_box(scale);
     inside_box(scale, pad);
-    if (!g_f.open && !ImGui::IsPopupOpen(LIST) && !ImGui::IsPopupOpen(ASK) && !ImGui::IsPopupOpen(INSIDE)) {   // done, or another box came over it
+    if (!g_f.open && !ImGui::IsPopupOpen(LIST) && !ImGui::IsPopupOpen(ASK) && !ImGui::IsPopupOpen(CODE) && !ImGui::IsPopupOpen(INSIDE)) {   // done, or another box came over it
         g_f.up = g_f.reading = false;
         mod_file_list_drop();
     }

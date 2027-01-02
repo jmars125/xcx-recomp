@@ -293,6 +293,7 @@ static ModFile the_file;
 static ModFileError file_err;
 static std::string read_path, read_top, handed_id, handed_path;
 static int64_t handed_time;
+static int handed_yes;   // Install anyway
 static ModArchiveEntry in_it[8];
 static ModArchivePick picks[8];
 static uint8_t what_is[8];
@@ -322,7 +323,7 @@ int mod_file_list_old_version(ModOldver *out) { return *out = old_tables, old_kn
 ModFile *mod_file_list_take(void) {
     if (reading != MOD_FILE_READ) return NULL;
     ModFile *f = (ModFile *)calloc(1, sizeof *f);
-    f->row = the_file.row, f->picked = file_picked, memcpy(f->twin, the_file.twin, sizeof f->twin), snprintf(f->path, sizeof f->path, "%s", read_path.c_str());
+    f->code = the_file.code, f->row = the_file.row, f->picked = file_picked, memcpy(f->twin, the_file.twin, sizeof f->twin), snprintf(f->path, sizeof f->path, "%s", read_path.c_str());
     reading = MOD_FILE_READ_NONE;
     return f;
 }
@@ -342,7 +343,7 @@ int modlib_listed(const char *id, uint64_t, ModLibListed *out, int) {
 }
 }
 static int file_install(ModFile *f, int n) {
-    handed += n, handed_id = f->row.id, handed_path = f->path, handed_time = f->mtime;
+    handed += n, handed_id = f->row.id, handed_yes = f->code_yes, handed_path = f->path, handed_time = f->mtime;
     const char id[1][65] = {};
     memcpy((void *)id[0], f->row.id, sizeof id[0]);
     lib.state = MODLIB_WORKING, set_ids = f->row.id;
@@ -648,6 +649,60 @@ static void from_a_file() {
     lib_ends(MODLIB_SET_DONE), frames(4);
     the_file.ntwins = 0, the_file.row.same_mod = 0;
     snprintf(the_file.row.id, sizeof the_file.row.id, "better-map"), snprintf(the_file.row.name, sizeof the_file.row.name, "better-map");
+
+    // one that runs code: whatever the yes, a warning after it, which a second press of the same button doesn't pass
+    const int no_code = handed;
+    the_file.code = 1, rows[cat_find("better-map")].on = 0;
+    auto warned = [] { return seen("better-map runs code of its own") && seen("The mod library has not checked this code.") && seen("Install anyway") && !seen("Install better-map?"); };
+    press(VIEW), press(A), reading = MOD_FILE_READ, frames(5);
+    check(seen("Install better-map?") && seen("Takes effect at the next start"), "code and files for the game: those wait");
+    const int picks = the_file.layout.npicks;
+    the_file.layout.npicks = the_file.layout.count[MOD_LAYOUT_ROOT], frames(2);
+    check(seen("Install better-map?") && !seen("Takes effect at the next start"), "code alone: it may start right away");
+    the_file.layout.npicks = picks;
+    press(A);
+    check(handed == no_code && warned(), "code: the warning");
+    press(A);
+    check(handed == no_code && !seen("Install anyway") && seen("better-map.zip") && reading == MOD_FILE_READ_NONE, "A again is Cancel: back at the list, nothing installed");
+    press(A), reading = MOD_FILE_READ, frames(5), press(A), press(B);
+    check(handed == no_code && !seen("Install anyway") && seen("better-map.zip"), "B too");
+    press(A), reading = MOD_FILE_READ, frames(5), press(A), press(DOWN), press(A);
+    check(handed == no_code + 1 && handed_yes, "Install anyway");
+    lib_ends(MODLIB_SET_DONE), frames(6);
+    check(rows[cat_find("better-map")].on, "and on, as the first answer said");
+    rows[cat_find("better-map")].on = 0;
+    press(VIEW), press(A), reading = MOD_FILE_READ, frames(5), press(DOWN), press(A);
+    check(handed == no_code + 1 && warned(), "Install only: the warning");
+    press(DOWN), press(A), lib_ends(MODLIB_SET_DONE), frames(4);
+    check(handed == no_code + 2 && handed_yes && !rows[cat_find("better-map")].on, "and off");
+    press(VIEW), press(A), reading = MOD_FILE_READ, frames(5), click("Install only"), click("Install anyway");
+    check(handed == no_code + 2 && warned(), "the second click of a double click: not taken for an answer");
+    frames(40), click("Install anyway");
+    check(handed == no_code + 3 && handed_yes, "a click after that is");
+    lib_ends(MODLIB_SET_DONE), frames(4), handed--;
+    the_file.twin[0] = {"better-map", "better-map 0.5", 1}, the_file.ntwins = 1;
+    press(VIEW), press(A), reading = MOD_FILE_READ, frames(5), press(A);
+    check(handed == no_code + 2 && warned(), "Update: the warning");
+    press(B), press(A), reading = MOD_FILE_READ, frames(5), press(DOWN), press(A), press(A);
+    check(handed == no_code + 2 && warned(), "as a separate mod: the warning");
+    press(B), press(B);
+    the_file.twin[1] = {"better-map-2", "Better Map 0.4", 1}, the_file.ntwins = 2;
+    press(VIEW), press(A), reading = MOD_FILE_READ, frames(5), press(DOWN), press(A);
+    check(handed == no_code + 2 && warned(), "one of several to update: the warning");
+    press(A), press(B);
+    check(handed == no_code + 2 && !seen("Install anyway"), "A again is Cancel there too");
+    the_file.ntwins = 0, the_file.layout.choices = versions, the_file.layout.nchoices = 2;
+    press(VIEW), press(A), reading = MOD_FILE_READ_SEVERAL, frames(5), press(A);
+    the_file.layout.choices = NULL, the_file.layout.nchoices = 0, reading = MOD_FILE_READ, frames(5), press(A);
+    check(handed == no_code + 2 && warned(), "a version of several: the warning");
+    press(B), press(B);
+    the_file.ntwins = 0, the_file.replaces = 1, snprintf(the_file.takes, sizeof the_file.takes, "Old Thing");
+    press(VIEW), press(A), reading = MOD_FILE_READ, frames(5);
+    check(seen("It takes the place of Old Thing, which has the same id."), "the id of another mod: which one goes");
+    press(B), press(B);
+    the_file.replaces = the_file.code = 0, the_file.takes[0] = 0;
+    press(VIEW), press(A), reading = MOD_FILE_READ, frames(5), press(DOWN), press(A), lib_ends(MODLIB_SET_DONE), frames(4);
+    check(handed == no_code + 3 && !handed_yes, "one without code: no warning");
 
     // versions
     press(VIEW), press(A);

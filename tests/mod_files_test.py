@@ -455,48 +455,205 @@ class ModFilesTest(unittest.TestCase):
         self.assertEqual([line for line in out if line.startswith(('choice', 'holds'))], ['choice a', 'choice b', 'holds 1 files, 1 bytes, look 1, top b'])
         self.assertIn('unknown', self.run_steps(('look', self.down / 'gone.zip')))
 
-    def test_a_script_in_a_mod_without_game_files(self):
-        for script, state in ((False, 'done 0'), (True, 'failed 18')):
-            data = {'mod.json': json.dumps({'name': 'x', **({'script': 'main.lua'} if script else {})}).encode(), 'readme.txt': b'hi'}
-            self.assertIn(f'set {state} own', self.install(self.file('own.zip', make_zip(data))))
-            self.assertEqual(self.here(), [] if script else ['own'])
-            shutil.rmtree(self.root)
-            self.root.mkdir()
+    LUA, WASM = b'print(1)', b'\0asm\1\0\0\0'
+    INI = b'id=my-lua\nname=My Lua\nversion=1.0.0\napi=2\nlanguage=lua55-basic-v1\n'
 
-    def test_a_script_beside_game_files(self):
-        """Refused before the player is asked, and never installed without its script. One in a folder beside the mod is no part of it."""
-        game, card, lua = {'romfs/chr/np/a.wimdo': b'x'}, json.dumps({'script': 'main.lua'}).encode(), b'print(1)'
-        for name, files in (('json', {**game, 'mod.json': card, 'main.lua': lua}), ('ini', {**game, 'mod.ini': b'name = x', 'main.lua': lua}),
-                            ('case', {**game, 'Mod.JSON': card, 'Main.LUA': lua}), ('wasm', {**game, 'mod.json': card, 'x.wasm': b'\0asm'}),
-                            ('above', {'mod.json': card, 'main.lua': lua, 'a/romfs/chr/np/a.wimdo': b'x'}),
-                            ('alone', {'mod.ini': b'name = x', 'main.lua': lua})):
+    def wipe(self):
+        shutil.rmtree(self.root)
+        self.root.mkdir()
+
+    def files_of(self, mod):
+        return {k: v for k, v in tree(self.root / mod).items() if k != 'library.ini'}
+
+    def card(self, **more):
+        return json.dumps(more).encode()
+
+    def listed_as(self, mod, data, kind='romfs', version='1'):
+        return [{'id': mod, 'kind': kind, 'name': mod.title(), 'version': version, 'requires': [], 'description': '', 'author': 'A', 'license': '', 'homepage': '',
+                 'url': f'https://example.com/{mod}.zip', 'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)}]
+
+    def test_mods_with_code_are_installed_whole_on_a_yes(self):
+        """Each under the id it declares, without which the game doesn't run it, and nothing at all without the yes."""
+        game, lua, wasm = {'romfs/chr/np/a.wimdo': b'x'}, self.LUA, self.WASM
+        cases = {   # the archive, its id, its kind, which list turns it on, and the files that are installed
+            'lua with mod.ini': ({'mod.ini': self.INI, 'main.lua': lua}, 'my-lua', 'lua', None),
+            'in a folder': ({'Some Folder/mod.ini': self.INI, 'Some Folder/main.lua': lua, 'Some Folder/LICENSE': b'MIT'}, 'my-lua', 'lua',
+                            {'mod.ini': self.INI, 'main.lua': lua, 'LICENSE': b'MIT'}),
+            'other case': ({'Mod.INI': self.INI, 'Main.LUA': lua}, 'my-lua', 'lua', {'mod.ini': self.INI, 'main.lua': lua}),
+            'lua with mod.json': ({'mod.json': self.card(id='js', script='main.lua'), 'main.lua': lua}, 'js', 'lua', None),
+            'no id': ({'mod.json': self.card(script='main.lua'), 'main.lua': lua}, 'pick', 'lua', None),
+            'wasm': ({'mod.json': self.card(id='wa', script='thing.wasm', requires=['wasm-mods']), 'thing.wasm': wasm}, 'wa', 'lua', None),
+            'drawing, long mod.json': ({'mod.json': self.card(id='hud', draw='hud.wasm', x='y' * 70000), 'hud.wasm': wasm}, 'hud', 'romfs', None),
+            'drawing alone': ({'mod.json': self.card(id='hud', draw='hud.wasm'), 'hud.wasm': wasm}, 'hud', 'romfs', None),
+            'page alone': ({'mod.json': self.card(id='pg', menu={'screen': 'page.wasm'}), 'page.wasm': wasm}, 'pg', 'romfs', None),
+            'with game files': ({**game, 'mod.json': self.card(id='both', script='main.lua'), 'main.lua': lua}, 'both', 'romfs', None),
+            'wasm with game files': ({'M/romfs/chr/np/a.wimdo': b'x', 'M/mod.json': self.card(id='both', script='a.wasm'), 'M/a.wasm': wasm}, 'both', 'romfs',
+                                     {**game, 'mod.json': self.card(id='both', script='a.wasm'), 'a.wasm': wasm}),
+            'loose game files': ({'chr/np/a.wimdo': b'x', 'mod.json': self.card(id='both', script='main.lua'), 'main.lua': lua}, 'both', 'romfs',
+                                 {**game, 'mod.json': self.card(id='both', script='main.lua'), 'main.lua': lua}),
+        }
+        for name, (files, mod, kind, want) in cases.items():
             with self.subTest(name):
-                file = self.file(f'{name}.zip', make_zip(files))
-                self.assertTrue(any(line.startswith('why 0 0 4|') for line in self.run_steps(('look', file))))
-                self.install(file)
+                self.wipe()
+                file = self.file('pick.zip', make_zip(files))
+                out = self.run_steps(('look', file))
+                self.assertIn(f'code {kind}|{mod}|{"" if mod == "pick" else mod}', out)
+                out = self.install(file)
+                self.assertIn('set failed 18 ' + mod, out)
+                self.assertTrue(any(line.startswith('why 0 0 4|') for line in out), out)
                 self.assertEqual(self.here(), [])
-                # the library's own file, picked by the player: no other rule
-                data = file.read_bytes()
-                self.entries = [{'id': 'kit', 'kind': 'romfs', 'name': 'Kit', 'version': '1', 'requires': [], 'description': '', 'author': 'A', 'license': '', 'homepage': '',
-                                 'url': 'https://example.com/kit.zip', 'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)}]
-                out = self.run_steps(('listed', '*', str(len(data))), ('look', file), ('install', file))
+                self.assertIn(f'set done 0 {mod}', self.install(file, XCX_TEST_CODE='1'))
+                self.assertEqual(([p for p in self.here() if p != 'catalog.txt'], self.files_of(mod)), ([mod], want or files))
+                # the game's list of script mods has it, when it is one without files for the game
+                self.assertEqual((self.root / 'catalog.txt').read_text().split() if (self.root / 'catalog.txt').exists() else [], [mod] if kind == 'lua' else [])
+                self.assertEqual((self.ini(mod)['kind'], self.ini(mod)['source']), (kind, 'zip'))
+                out = self.run_steps(('again', mod), ('rows',))
+                self.assertIn(f'after {mod} 1', out)
+                self.assertTrue(any(line.startswith(f'row {mod}|') and line.endswith('|1|0|0') for line in out), out)
+                lists = {n for n in ('enabled.txt', 'romfs-enabled.txt') if (self.root / n).exists() and mod in (self.root / n).read_text().split()}
+                ini = any(f.lower().endswith('mod.ini') for f in files)
+                self.assertEqual('enabled.txt' in lists, ini or b'"script"' in b''.join(files.values()), lists)   # its script runs
+                self.assertEqual('romfs-enabled.txt' in lists, not ini, lists)   # a mod.json's switch is for both
+
+    def test_cancel_leaves_nothing_of_a_mod_with_code(self):
+        big = self.file('big.zip', make_zip({'mod.json': self.card(id='big', script='main.lua'), 'main.lua': self.LUA,
+                                             **{f'romfs/movie/{i}.usm': bytes(100 << 20) for i in range(8)}}))
+        self.assertIn('set stopped 15 big', self.install(big, XCX_TEST_STOP='0', XCX_TEST_CODE='1'))
+        self.assertEqual(self.here(), [])
+
+    def test_native_libraries_are_never_installed(self):
+        lib = b'MZ'
+        for name, files, mod, want in (
+                ('beside', {'mod.ini': self.INI, 'main.lua': self.LUA, 'hook.dll': lib, 'hook.SO': lib, 'bin/x.dll': lib}, 'my-lua', {'mod.ini', 'main.lua'}),
+                ('below', {'mod.json': self.card(id='b', script='main.lua'), 'main.lua': self.LUA, 'romfs/chr/np/a.wimdo': b'x', 'romfs/x.dll': lib, 'romfs/chr/Y.So': lib},
+                 'b', {'mod.json', 'main.lua', 'romfs/chr/np/a.wimdo'}),
+                ('no game files', {'mod.json': b'{}', 'minimap/a.png': b'x', 'minimap/x.dll': lib}, 'pick', {'mod.json', 'minimap/a.png'}),
+                ('plain', {'romfs/chr/np/a.wimdo': b'x', 'romfs/x.dll': lib}, 'pick', {'romfs/chr/np/a.wimdo'})):
+            with self.subTest(name):
+                self.wipe()
+                self.assertIn(f'set done 0 {mod}', self.install(self.file('pick.zip', make_zip(files)), XCX_TEST_CODE='1'))
+                self.assertEqual(set(self.files_of(mod)), want)
+        self.wipe()
+        self.assertTrue(any(line.startswith('why 0 2 0|') for line in self.run_steps(('look', self.file('only.zip', make_zip({'romfs/x.dll': lib}))))))
+
+    def test_code_that_stays_refused(self):
+        """A place that can't be told, and a mod.ini beside files of the game: with the yes too."""
+        game, card, lua = {'romfs/chr/np/a.wimdo': b'x'}, self.card(script='main.lua'), self.LUA
+        for name, files, want in (('above', {'mod.json': card, 'main.lua': lua, 'a/romfs/chr/np/a.wimdo': b'x'}, 4),
+                                  ('two', {'a/mod.json': card, 'a/main.lua': lua, 'b/mod.json': card, 'b/main.lua': lua}, 4),
+                                  ('ini', {**game, 'mod.ini': self.INI, 'main.lua': lua}, 7),
+                                  ('ini and map', {'mod.ini': self.INI, 'main.lua': lua, 'minimap/a.png': b'x'}, 7)):
+            with self.subTest(name):
+                file = self.file('pick.zip', make_zip(files))
+                out = self.run_steps(('look', file))
+                self.assertTrue(any(line.startswith(f'why 0 0 {want}|') for line in out), out)
+                self.install(file, XCX_TEST_CODE='1')
+                self.assertEqual(self.here(), [])
+
+    def test_the_librarys_own_file_with_code(self):
+        """It would pass for a mod that was read: no yes is asked for, and none counts."""
+        for files in ({'mod.ini': self.INI, 'main.lua': self.LUA}, {'romfs/chr/np/a.wimdo': b'x', 'mod.json': self.card(script='main.lua'), 'main.lua': self.LUA},
+                      {'romfs/chr/np/a.wimdo': b'x', 'mod.json': self.card(script='gone.lua')}):
+            with self.subTest(list(files)):
+                data = make_zip(files)
+                file, self.entries = self.file('kit.zip', data), self.listed_as('kit', data)
+                out = self.run_steps(('look', file), ('install', file), XCX_TEST_CODE='1')
                 self.assertIn('is kit|Kit|||1', out)
-                self.assertEqual((sum(line.startswith('why 0 0 4|') for line in out), self.here()), (2, []), out)
-                self.entries = None
+                self.assertTrue(any(line.startswith('why 0 0 6|') for line in out), out)
+                self.assertTrue(any(line.startswith('set failed 18 ') for line in out), out)
+                self.assertEqual(self.here(), [])
+
+    def test_the_id_of_another_mod(self):
+        mine = self.file('mine.zip', make_zip({'mod.ini': self.INI.replace(b'my-lua', b'kit'), 'main.lua': self.LUA}))
+        # the library's, whether it is installed or not, and a part of one
+        self.entries = self.listed_as('kit', b'other')
+        for mod in ('kit', 'kit.part'):
+            file = self.file('part.zip', make_zip({'mod.ini': self.INI.replace(b'my-lua', mod.encode()), 'main.lua': self.LUA}))
+            out = self.run_steps(('rows',), ('look', file), ('install', file), XCX_TEST_CODE='1')
+            self.assertTrue(any(line.startswith(f'why 0 0 8|{mod}|') for line in out), out)
+            self.assertEqual(self.here(), [])
+        # one that came from the library, which no longer lists it
+        self.entries = None
+        put(self.root / 'kit', {'mod.ini': b'id=kit', 'main.lua': b'theirs', 'library.ini': b'name = Kit\nsource = library\n'})
+        out = self.run_steps(('rows',), ('look', mine), ('install', mine), XCX_TEST_CODE='1')
+        self.assertTrue(any(line.startswith('why 0 0 8|kit|') for line in out), out)
+        self.assertEqual((self.root / 'kit/main.lua').read_bytes(), b'theirs')
+        # one put there by hand: named before the yes, and the library asks as well
+        (self.root / 'kit/library.ini').unlink()
+        self.assertIn('takes kit', self.run_steps(('rows',), ('twins', mine)))
+        out = self.install(mine, more=(('no',),), XCX_TEST_CODE='1')
+        self.assertTrue(any(line.startswith('set asked') for line in out), out)
+        self.assertEqual((self.root / 'kit/main.lua').read_bytes(), b'theirs')
+        self.assertIn('set done 0 kit', self.install(mine, more=(('yes',),), XCX_TEST_CODE='1'))
+        self.assertEqual((self.root / 'kit/main.lua').read_bytes(), self.LUA)
+        # an id no mod can have is not used
+        for bad in (b'../up', b'romfs', b'nul', b'A B'):
+            file = self.file('odd.zip', make_zip({'mod.ini': self.INI.replace(b'my-lua', bad), 'main.lua': self.LUA}))
+            self.assertIn('code lua|odd|', self.run_steps(('look', file)))
+
+    def test_no_update_of_the_librarys_for_a_mod_with_code_from_a_file(self):
+        """The library gets a mod of its id later: the one here stays what it is, without that mod's name, words and updates."""
+        file = self.file('mine.zip', make_zip({'mod.ini': self.INI, 'main.lua': self.LUA}))
+        self.assertIn('set done 0 my-lua', self.install(file, XCX_TEST_CODE='1'))
+        self.entries = [e for mod in ('alpha', 'my-lua', 'zeta') for e in self.listed_as(mod, mod.encode(), version='9.0.0')]
+        self.assertEqual([line for line in self.run_steps(('rows',)) if line.startswith('row my-lua')], ['row my-lua|mine|lua|1|0|0'])
+        for mod in ('my-lua', 'my-lua.part'):   # and its id, and those of its parts, are the library's now
+            file = self.file('next.zip', make_zip({'mod.ini': self.INI.replace(b'my-lua', mod.encode()), 'main.lua': self.LUA}))
+            self.assertTrue(any(line.startswith(f'why 0 0 8|{mod}|') for line in self.run_steps(('rows',), ('look', file))), mod)
+        shutil.rmtree(self.root / 'my-lua')
+        self.assertEqual([line for line in self.run_steps(('rows',)) if line.startswith('row my-lua')], ['row my-lua|My-Lua|romfs|0|1|0'])
+
+    def test_a_mod_with_code_and_no_id_when_the_library_has_its_name(self):
+        """Its id is made from the file's name: never one the library has."""
+        file = self.file('hud.zip', make_zip({'mod.json': self.card(name='hud', author='Me', draw='a.wasm'), 'a.wasm': self.WASM}))
+        self.assertIn('set done 0 hud', self.install(file, XCX_TEST_CODE='1'))
+        before = (self.root / 'hud/a.wasm').read_bytes()
+        self.entries = [e for mod in ('alpha', 'hud', 'zeta') for e in self.listed_as(mod, mod.encode())]
+        newer = self.file('hud.zip', make_zip({'mod.json': self.card(name='hud', author='Me', draw='a.wasm'), 'a.wasm': self.WASM + b'\0\1\0'}))
+        out = self.install(newer, XCX_TEST_CODE='1')
+        self.assertEqual((self.root / 'hud/a.wasm').read_bytes(), before, out)
+        self.assertIn('set done 0 hud-2', out)
+
+    def test_a_script_beside_the_mod(self):
+        """One in a folder beside the mod is no part of it."""
         many = {'romfs/chr/np/a.wimdo': b'x', **{f'd{i}/mod.json': b'{}' for i in range(20000)}, **{f'e{i}/a.lua': b'' for i in range(20000)}}
         at = time.monotonic()
         self.assertIn('is many|many|zip||0', self.run_steps(('look', self.file('many.zip', make_zip(many)))))
         self.assertLess(time.monotonic() - at, 30)   # folder by folder it would be 400 million looks
-        beside = self.file('beside.zip', make_zip({'a/romfs/chr/np/a.wimdo': b'x', 'b/mod.ini': b'name = x', 'b/main.lua': lua}))
+        beside = self.file('beside.zip', make_zip({'a/romfs/chr/np/a.wimdo': b'x', 'b/mod.ini': b'name = x', 'b/main.lua': self.LUA}))
         self.assertIn('set done 0 beside', self.install(beside))
-        self.assertEqual(tree(self.root / 'beside'), {'romfs/chr/np/a.wimdo': b'x'})
+        self.assertEqual(self.files_of('beside'), {'romfs/chr/np/a.wimdo': b'x'})
 
     def test_a_mod_json_that_names_code(self):
-        """Its files needn't be there, nor be called what the look goes by: nothing of it is installed."""
+        """Its files needn't be there, nor be called what the look goes by: it is code, and asks for the yes."""
         for what in ({'script': 'gone.lua'}, {'draw': 'gone.wasm'}, {'menu': 'page.json'}):
             with self.subTest(what):
-                self.install(self.file('own.zip', make_zip({'romfs/chr/np/a.wimdo': b'x', 'mod.json': json.dumps(what).encode()})))
+                self.wipe()
+                file = self.file('own.zip', make_zip({'romfs/chr/np/a.wimdo': b'x', 'mod.json': json.dumps(what).encode()}))
+                self.assertIn('code romfs|own|', self.run_steps(('look', file)))
+                self.install(file)
                 self.assertEqual(self.here(), [])
+                self.assertIn('set done 0 own', self.install(file, XCX_TEST_CODE='1'))
+
+    def test_an_empty_mod_json_and_no_temporary_folder(self):
+        """Neither holds up a mod without code. One with code needs its id read first."""
+        game = {'romfs/chr/np/a.wimdo': b'x'}
+        gone = {'TMP': str(self.dir / 'gone'), 'TEMP': str(self.dir / 'gone'), 'TMPDIR': str(self.dir / 'gone')}
+        for name, card, env in (('empty', b'', {}), ('no folder', b'{}', gone)):
+            with self.subTest(name):
+                self.wipe()
+                self.assertIn('set done 0 own', self.install(self.file('own.zip', make_zip({**game, 'mod.json': card})), **env))
+        self.wipe()
+        for card, code in ((self.card(script='main.lua'), {'main.lua': self.LUA}), (self.card(script='gone.lua'), {})):
+            self.install(self.file('own.zip', make_zip({**game, 'mod.json': card, **code})), XCX_TEST_CODE='1', **gone)
+            self.assertEqual(self.here(), [])
+
+    def test_a_mod_json_too_long_to_be_one(self):
+        file = self.file('own.zip', make_zip({'mod.json': self.card(id='own', draw='a.wasm', x='y' * (1 << 20)), 'a.wasm': self.WASM}))
+        out = self.run_steps(('look', file))
+        self.assertTrue(any(line.startswith('why ') and '|mod.json|' in line for line in out), out)
+        self.install(file, XCX_TEST_CODE='1')
+        self.assertEqual(self.here(), [])
 
     def test_all_or_none(self):
         good, bad = self.file('p.zip', PARTS['probe']), self.file('bad.zip', make_zip({'romfs/chr/np/a.wimdo': b'x'})[:-9])

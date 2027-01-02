@@ -1159,6 +1159,9 @@ typedef enum {
     UI_CAT_FILE_WHY_NO_FILES,
     UI_CAT_FILE_WHY_NO_GAME,
     UI_CAT_FILE_WHY_SCRIPT,
+    UI_CAT_FILE_WHY_SCRIPT_LISTED,
+    UI_CAT_FILE_WHY_SCRIPT_INI,
+    UI_CAT_FILE_WHY_ID,   // %s: the id
     UI_CAT_FILE_WHY_LISTED,
     UI_CAT_FILE_FROM_FILE,   // the button in the catalog's footer line, and its box
     UI_CAT_FILE_LIST_HINT,   // under the list
@@ -1196,6 +1199,11 @@ typedef enum {
     UI_CAT_FILE_THIS,   // beside the file's
     UI_CAT_FILE_OLDER,
     UI_CAT_FILE_SEPARATE,   // button
+    UI_CAT_FILE_TAKES,   // %s: the installed mod with the file's id, whose place it takes
+    UI_CAT_FILE_CODE,   // the warning about a mod that runs code, from here; %s: the mod
+    UI_CAT_FILE_CODE_UNCHECKED,
+    UI_CAT_FILE_CODE_TRUST,
+    UI_CAT_FILE_CODE_YES,   // button
     UI_CAT_OLDVER_KEPT,   // a mod's data tables; %d: rows, 20 or more
     UI_CAT_OLDVER_OLD,   // the same, and some can't be kept (UI_CAT_OLDVER_LOST follows)
     UI_CAT_OLDVER_FEW,   // %d: rows, 2 or more: too few to say why
