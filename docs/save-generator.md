@@ -466,6 +466,37 @@ Collectopedia are then left out, and of the grants the gear nobody wears. If tha
 The file's name and path, and the names of Cross and the Skells, are never copied into the recipe or the report. Money,
 missions and items stay as they are in the save.
 
+## How close it comes
+
+`accuracy.py` measures it on real saves:
+
+    python tools/savegen/accuracy.py --game <game folder> --base <new game's dump> --jobs 4 <player 1's folder> <player 2's folder>
+
+Each argument is one player: the folder with that player's dumps, or a single dump. The dump of a new game is one of a
+save that is still in the prologue; without `--base`, all that a new game holds counts as play. A save takes up to
+half a minute, so `--jobs` measures several at the same time (1 without it).
+Each save is [described as a recipe](#a-recipe-from-a-save-or-a-log), and the state of that recipe is held against the
+save it came from. That gives two numbers:
+
+- `matched`: of the flag values the state changes from the new game, how many the save has too. What is missing from
+  100 is what the generator gets wrong.
+- `reproduced`: of the flag values play has changed in the save, how many the state gives. What is missing is mostly
+  what no option names, such as places, treasure boxes and talks away from any mission.
+
+Both count flags only. Money, levels, items, gear and Skells are mostly copied from the save into the recipe, so they
+would say little. What a grant line sets in the game is not in the state here, so `reproduced` can be a little low. A
+save counts for the last chapter it has finished, or for the one it has passed a [point](#points-inside-a-chapter) of,
+and before that for chapter 1.
+
+The saves of one player are alike. So the table has the mean of the players' own means, whatever number of saves each
+has, and in parentheses the lowest and the highest player. Saves in the prologue, and second copies of a save, are
+counted and not measured. The output has no file name or path.
+
+Some of what the generator writes was learned from real saves. On those same saves the numbers say how well it fits
+them, not how close a state comes to a save nobody has looked at. `--no-held` measures without what `held.py` adds:
+its lists with the regions of the places in them, the marks of party members, and New LA's hexes. Rules in other files
+that were only checked against real saves stay.
+
 ## What a state holds
 
 - **Story**: the story value at the chapter's end or the point, and every chapter up to it done with the steps on each
@@ -569,4 +600,5 @@ All are in `tools/savegen/`.
 - `didyoumean.py`: errors that suggest the closest name.
 - `compare.py`: checks a made save against what was asked.
 - `describe.py`: writes the recipe that comes closest to a save or a log.
+- `accuracy.py`: measures how close the states come to real saves.
 - `readback.py`: reads the flags, missions, items, gear and Skells out of a game data dump.
