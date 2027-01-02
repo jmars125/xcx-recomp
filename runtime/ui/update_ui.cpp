@@ -3,6 +3,7 @@
 #include "ui/catalog_covers.h"
 #include "ui/catalog_kit.h"
 #include "ui/catalog_window.h"
+#include "ui/credits_page.h"
 #include "ui/page_cursor.h"
 #include "ui/update_ui.h"
 
@@ -115,7 +116,7 @@ std::vector<std::string> g_wn_done;   // what each contributor did, the same way
 bool g_wn_armed;             // A, Enter and Space were all up for 0.4 s since it opened: a player tapping A through the
                              // title screen after an update never fires Try it or the Credits link by accident
 double g_wn_up_since = -1;   // ImGui time those keys have been up since (-1: one is down)
-bool g_wn_credits;           // the Credits link was chosen: F1 shows its Credits tab (menu.cpp upd_ui_take_credits)
+int g_wn_credits = -1;       // the Credits link or a person's card was chosen: F1 shows its Credits tab on this row (menu.cpp upd_ui_take_credits)
 constexpr int kFirstTry = kNoItem, kCreditsLink = -2, kSkippedLink = kStartLast, kNoticeBox = kStartLast - 1;   // where the cursor is, besides an item's number and kCloseButton
 int g_wn_cursor = kFirstTry;   // where it starts
 PageCursor g_wn_cur;         // this frame's boxes and buttons, and the cursor on them or on the tabs (ui/page_cursor.h)
@@ -125,7 +126,7 @@ enum { WN_FEATURES, WN_MODS, WN_CHANGES, WN_PEOPLE, WN_TABS };
 int g_wn_tab;
 struct WnPlace { int cursor = kFirstTry; float scroll = 0; };
 WnPlace g_wn_place[WN_TABS];   // where the player left the release's other tabs
-// The way back after Try it or the Credits link: F1's next B opens What's new again, once, where it was left. Another
+// The way back after Try it, the Credits link or a person's card: F1's next B opens What's new again, once, where it was left. Another
 // tab, or F1 closing, drops it.
 struct {
     bool on, ours;           // ours: it was the title screen's own window, and is again
@@ -1549,9 +1550,9 @@ bool upd_ui_take_catalog(void) {
     return v;
 }
 
-bool upd_ui_take_credits(void) {
-    bool v = g_wn_credits;
-    g_wn_credits = false;
+int upd_ui_take_credits(void) {
+    int v = g_wn_credits;
+    g_wn_credits = -1;
     return v;
 }
 
@@ -1573,7 +1574,7 @@ void upd_ui_back_tick(int tab, bool moving) {
         return;
     }
     // F1 is on its way to the row or the Credits tab; Classic's tab bar shows a tab it was asked for a frame late
-    if (moving || g_wn_try[0] || g_wn_catalog || g_wn_credits) g_wn_back.still = 0;
+    if (moving || g_wn_try[0] || g_wn_catalog || g_wn_credits >= 0) g_wn_back.still = 0;
     else if (++g_wn_back.still >= 4) g_wn_back.tab = tab, g_wn_back.still = 0;
 }
 
@@ -1583,11 +1584,12 @@ bool upd_ui_back(void) {
     return g_wn;
 }
 
-// The contributors' link: the window closes and F1 stays open on its Credits tab, where everyone who built the game is.
-static void to_credits(void) {
-    rt_log("update: what's new: credits");
-    g_wn_credits = true;
-    leave_for_f1(kCreditsLink);
+// The contributors' link, or a contributor's card (from): the window closes and F1 stays open on its Credits tab, where
+// everyone who built the game is, at this row of its list.
+static void to_credits(int row, int from) {
+    rt_log("update: what's new: credits, row %d", row);
+    g_wn_credits = row;
+    leave_for_f1(from);
 }
 
 // A mod's page draws over this window, which stays up: B there shows it again, the cursor on i.
@@ -1732,16 +1734,23 @@ static bool wn_row(const UpdHighlight &h, int i, ImVec2 size, float text_w, floa
 static std::string wn_person_name(const UpdWhatsNew &wn, int i) {
     return wn.github[i][0] ? std::string(wn.people[i]) + " (" + wn.github[i] + " on GitHub)" : wn.people[i];
 }
-// One contributor: the name, and what they did for the release under it.
-static void wn_person(const char *name, const char *done, int i, ImVec2 size, float scale, bool dark) {
+// Their row of the Credits tab, -1: none. An older release's notes may have them under the other of their two names.
+static int wn_person_row(const UpdWhatsNew &wn, int i) {
+    const int row = credits_page_row(wn.people[i]);
+    return row >= 0 || !wn.github[i][0] ? row : credits_page_row(wn.github[i]);
+}
+// One contributor: the name, and what they did for the release under it. Returns true when chosen: their row of the Credits
+// tab opens (button: they have one).
+static bool wn_person(const char *name, const char *done, int i, bool button, ImVec2 size, float scale, bool dark) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     const ImVec2 a = ImGui::GetCursorScreenPos();
     bool foc, hov;
-    wn_area(i, false, size, &foc, &hov);
+    const bool chosen = wn_area(i, button, size, &foc, &hov);
     const float mx = roundf(16 * scale), tw = size.x - mx * 2;
     wn_plate(dl, a, ImVec2(a.x + size.x, a.y + size.y), roundf(8 * scale), scale, foc, hov, dark);
     const float y = a.y + roundf(9 * scale), th = wn_title(dl, ImVec2(a.x + mx, y), name, tw, scale);
     dl->AddText(ImGui::GetFont(), roundf(ImGui::GetFontSize() * 0.8f), ImVec2(a.x + mx, y + th + roundf(2 * scale)), kWnText, done, nullptr, tw);
+    return chosen;
 }
 
 // One new mod: its picture over its name and line, and at the bottom its categories and author, as on the catalog's own
@@ -2040,7 +2049,7 @@ static int wn_page_game(const UpdWhatsNew &wn, int tab, float inner, float scale
         for (int i = 0; said && i < wn.people_count; i++) h = fmaxf(h, roundf(9 * scale) * 2 + text_h(wn_person_name(wn, i).c_str(), fs, rw - mx * 2) + roundf(2 * scale) + text_h(g_wn_done[i].c_str(), ss, rw - mx * 2));
         for (int i = 0; said && i < wn.people_count; i++) {
             place(i % cols * (rw + gap));
-            wn_person(wn_person_name(wn, i).c_str(), g_wn_done[i].c_str(), i, ImVec2(rw, h), scale, i / cols % 2);
+            if (wn_person(wn_person_name(wn, i).c_str(), g_wn_done[i].c_str(), i, wn_person_row(wn, i) >= 0, ImVec2(rw, h), scale, i / cols % 2)) chosen = i;
             if (i % cols == cols - 1 || i == wn.people_count - 1) y += h + (i == wn.people_count - 1 ? gap : vgap);
         }
     }
@@ -2132,6 +2141,12 @@ static int wn_page_classic(const UpdWhatsNew &wn, int tab, float scale) {
         if (!said) ImGui::TextWrapped("%s", people_line(wn, ImGui::GetFont(), ImGui::GetFontSize(), ImGui::GetContentRegionAvail().x).c_str());
         for (int i = 0; said && i < wn.people_count; i++) {
             ImGui::BulletText("%s", wn_person_name(wn, i).c_str());
+            if (wn_person_row(wn, i) >= 0) {
+                ImGui::SameLine();
+                ImGui::PushID(i);
+                if (wn_button(i, ImGui::SmallButton(menu_text(UI_MENU_TAB_CREDITS)))) chosen = i;
+                ImGui::PopID();
+            }
             if (g_wn_done[i].empty()) continue;
             ImGui::Indent();
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
@@ -2151,6 +2166,7 @@ static int wn_page_classic(const UpdWhatsNew &wn, int tab, float scale) {
 // A does something on the item the cursor is on.
 static bool wn_does(const UpdWhatsNew &wn, int at) {
     if (at < 0) return at != kNoticeBox;
+    if (g_wn_tab == WN_PEOPLE) return at < wn.people_count && wn_person_row(wn, at) >= 0;
     return g_wn_tab == WN_MODS ? at < (int)g_wn_mod.size() && g_wn_mod[at].button : g_wn_tab == WN_FEATURES && at < (int)g_wn_item.size() && g_wn_item[at].button;
 }
 
@@ -2294,8 +2310,8 @@ void upd_ui_whats_new(uint32_t w, uint32_t h, float scale, bool pad) {
         // the footer's hints, right-aligned: A and what it does where the cursor is (nothing while its item is scrolled
         // away), the right stick Scroll while there is something to scroll, B Close
         const bool a_hint = at != kFirstTry && wn_does(wn, at), scrolls = page->ScrollMax.y > 0;
-        // (a box without a button, as a contributor's, has no word: its number is none of the features')
-        const UiTextId a_word = !a_hint ? UI_WN_TRY : at == kCreditsLink ? UI_MENU_TAB_CREDITS : at == kSkippedLink ? UI_UPD_HINT_SELECT
+        // (a box without a button has no word)
+        const UiTextId a_word = !a_hint ? UI_WN_TRY : at == kCreditsLink || (at >= 0 && g_wn_tab == WN_PEOPLE) ? UI_MENU_TAB_CREDITS : at == kSkippedLink ? UI_UPD_HINT_SELECT
                                 : at >= 0 && g_wn_tab == WN_MODS ? UI_WN_OPEN : at >= 0 ? wn_word(wn_item(wn, at)) : UI_WN_TRY;
         const char *k_a = pad ? "A" : "Enter", *k_b = pad ? "B" : "Esc";
         float hw = 0, g6 = roundf(6 * scale), g22 = roundf(22 * scale);
@@ -2326,8 +2342,9 @@ void upd_ui_whats_new(uint32_t w, uint32_t h, float scale, bool pad) {
         for (int i = g_wn_tab + g_wn_cur.tab_step; i >= 0 && i < WN_TABS && to_tab < 0; i += g_wn_cur.tab_step) if (wn_has(wn, i)) to_tab = i;
     ImGui::End();
     if (chosen >= 0 && g_wn_tab == WN_MODS) open_mod(wn.mod[chosen].id, chosen);
+    else if (chosen >= 0 && g_wn_tab == WN_PEOPLE) to_credits(wn_person_row(wn, chosen), chosen);
     else if (chosen >= 0) try_it(wn_item(wn, chosen), chosen);
-    else if (chosen == kCreditsLink) to_credits();
+    else if (chosen == kCreditsLink) to_credits(0, kCreditsLink);
     else if (close) close_whats_new("closed");
     else if (chosen == kSkippedLink) {
         wn_show(g_wn_rel + 1);

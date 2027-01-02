@@ -5777,8 +5777,8 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
             if (upd_ui_take_close()) set_open(0);   // What's new opened F1 for itself and was closed: F1 closes too
             // an item's Open: the Mod Catalog from the next frame, over F1 > Mods, where its B goes
             if (upd_ui_take_catalog() && g_open.load(std::memory_order_relaxed)) g_tab_request = TAB_MODS, catalog_window_show();
-            // its contributors' link: F1 on Credits (not when F1 was closed the same frame: never carried to the next open)
-            if (upd_ui_take_credits() && g_open.load(std::memory_order_relaxed)) g_tab_request = TAB_CREDITS;
+            // its contributors' link, or a card of one: F1 on Credits (not when F1 was closed the same frame: never carried to the next open)
+            if (const int row = upd_ui_take_credits(); row >= 0 && g_open.load(std::memory_order_relaxed)) g_tab_request = TAB_CREDITS, credits_page_open(row);
             upd_ui_back_tick(g_tab, g_try.tries || g_tab_request >= 0);
         }
         ImGui::GetStyle() = g_base_scaled;

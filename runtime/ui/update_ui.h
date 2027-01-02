@@ -54,14 +54,15 @@ bool upd_ui_launcher(void);       // RecompLauncher started the game: the Game t
 // (upd_ui_take_try, the row's key); so does one that names split screen, whose row is a button (opens: split-screen).
 // One that names a window (opens: catalog) has Open: F1 goes to its Mods tab and the
 // Mod Catalog opens over it (upd_ui_take_catalog). A mod is a button too:
-// its page draws over What's new, which stays up. The strip on the contributors' tab links to F1's Credits tab (upd_ui_take_credits).
+// its page draws over What's new, which stays up. The strip on the contributors' tab links to F1's Credits tab (upd_ui_take_credits),
+// and each contributor's card to their row of it.
 void upd_ui_whats_new(uint32_t w, uint32_t h, float scale, bool pad);
 bool upd_ui_alone(void);              // the title screen's own What's new is up: draw no F1 behind it
 bool upd_ui_take_open(void);          // F1 should open for What's new (polled while F1 is closed)
 bool upd_ui_take_close(void);         // What's new closed and had opened F1 itself: close F1 (once)
 const char *upd_ui_take_try(void);    // a row's key (a setting's, or a button's id) once after Try it, else NULL
 bool upd_ui_take_catalog(void);       // once after an item's Open: F1 shows its Mods tab, the Mod Catalog over it
-bool upd_ui_take_credits(void);       // once after the contributors' Credits link: F1 shows its Credits tab
+int upd_ui_take_credits(void);        // once after the contributors' Credits link or a card: F1 shows its Credits tab on this row; else -1
 // After Try it, Open or Credits, F1's next B or Esc comes back to What's new, once, with the cursor and the page where they were. Another tab or
 // F1 closing drops that. back_tick: once per frame F1 is laid out, with its tab, moving while F1 is on its way to the row.
 bool upd_ui_back_set(void);           // B leads back to What's new: the footer says so

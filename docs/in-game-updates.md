@@ -214,7 +214,8 @@ version, works offline, and works the same when RecompLauncher did the updating.
 - **Credits** has a card for everyone who contributed to the release, who contributed the most first, with a line on what they did; someone who goes by another name has
   their GitHub name beside it. The strip at its top links to
   the F1 menu's **Credits** tab: choosing it closes the window and leaves F1 open there. In a release that says of nobody
-  what they did, the strip holds the names, and there are no cards.
+  what they did, the strip holds the names, and there are no cards. Choosing a card goes to that tab too, with the cursor on
+  the person; in the Classic style each has a button for it. Someone without an entry on that tab has a card only to read.
 - **Every change** lists them by area (Crashes, Graphics, Game and menus, ...), without those the release leaves out, such as
   fixes to something new in it. The release page has them all. The last group, **For contributors and modders**, has what is
   good to know for people who make mods or work on the project.

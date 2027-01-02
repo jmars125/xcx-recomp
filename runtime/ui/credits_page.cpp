@@ -1,5 +1,6 @@
 // The F1 menu's Credits tab (ui/credits_page.h): the collaborators, the contributors and the other thanks as a list, and
-// beside it what the selected one did: by topic, each with the release it first came in, then the earlier work that
+// beside it what the selected one did: by topic, each with the release it first came in (lit for the minor version that is
+// running, patches included: who is at it now), then the earlier work that
 // something else has replaced since (credits.h, runtime/credits.inc; in English in every menu language). Up and down go through
 // the list; the right stick, Page Up / Page Down and the wheel scroll a text longer than its pane.
 #include <float.h>
@@ -20,25 +21,45 @@ extern "C" {
 #include "credits.h"
 #include "mod_library.h"
 #include "ui_text.h"
+extern const char rt_port_version[];   // host.h
 }
 
-static const ImU32 kDim = IM_COL32(140, 158, 170, 255);       // versions, what came after, notes
+static const ImU32 kDim = IM_COL32(140, 158, 170, 255);       // older versions, what came after, notes
 static const ImU32 kEarlier = IM_COL32(185, 196, 206, 255);   // work that is no longer there
 static ImU32 label_color(void) { return look::on() ? look::kLabel : IM_COL32(90, 220, 245, 255); }
 static ImU32 text_color(void) { return look::on() ? look::kText : IM_COL32(230, 242, 250, 255); }
 
 static int g_sel;            // the row whose text shows; kept while the cursor is on the tabs or the bottom buttons
+static int g_open_at, g_open_frame;   // the row the tab opens on next, asked for in this frame (credits_page_open)
 static bool g_scrolls;
 
 bool credits_page_scrolls(void) { return g_scrolls; }
+void credits_page_open(int row) { g_open_at = row, g_open_frame = ImGui::GetFrameCount(); }
+
+int credits_page_row(const char *name) {
+    CreditPerson p;
+    int row = 0;
+    int (*const groups[])(int, CreditPerson *) = {credit_collaborator, credit_contributor};
+    for (auto at : groups)
+        for (int i = 0; at(i, &p); i++, row++)
+            if (!strcmp(p.name, name) || (p.github && !strcmp(p.github, name))) return row;
+    return -1;
+}
 
 // ---- the right side
 
 static float unit(void) { return ImGui::GetFontSize(); }
 
-// A paragraph size pixels high, and after its last word, in the dim color, tail (NULL: none). Where the tail doesn't fit on
+// A version's color: lit when it is of the minor version that is running (0.4.0 and 0.4.1 in any 0.4).
+static ImU32 version_color(const char *version) {
+    const char *dot = strchr(rt_port_version, '.');
+    dot = dot ? strchr(dot + 1, '.') : NULL;
+    return dot && !strncmp(version, rt_port_version, (size_t)(dot + 1 - rt_port_version)) ? label_color() : kDim;
+}
+
+// A paragraph size pixels high, and after its last word, smaller and in the color tail_col, tail (NULL: none). Where the tail doesn't fit on
 // the last line, the last word goes to the next one with it.
-static void paragraph(const char *text, const char *tail, float size, ImU32 col) {
+static void paragraph(const char *text, const char *tail, float size, ImU32 col, ImU32 tail_col = kDim) {
     const ImVec2 o = ImGui::GetCursorScreenPos();
     const float width = fmaxf(ImGui::GetContentRegionAvail().x, size);
     ImDrawList *dl = ImGui::GetWindowDrawList();
@@ -63,7 +84,7 @@ static void paragraph(const char *text, const char *tail, float size, ImU32 col)
     }
     if (end + gap + tw <= width) y -= line, end += gap;
     else end = 0;
-    dl->AddText(font, small, ImVec2(o.x + end, y + (size - small) * 0.8f), kDim, tail);
+    dl->AddText(font, small, ImVec2(o.x + end, y + (size - small) * 0.8f), tail_col, tail);
     ImGui::Dummy(ImVec2(width, y + line - o.y));
 }
 
@@ -94,7 +115,7 @@ static void person(const CreditPerson *p) {
             continue;
         }
         if (d.kind == CREDIT_KIND_ITEM) {
-            paragraph(d.text, d.version, unit(), text_color());
+            paragraph(d.text, d.version, unit(), text_color(), version_color(d.version));
         } else {
             if (!earlier) heading(menu_text(UI_CREDITS_EARLIER));
             earlier = true;
@@ -110,7 +131,6 @@ static void person(const CreditPerson *p) {
 static void mod_authors(const ModLibAuthors &list) {
     title(menu_text(UI_CREDITS_MOD_AUTHORS), list.count ? menu_text(UI_CREDITS_MODS_NOTE) : list.state < 0 ? menu_text(UI_CREDITS_MODS_UNREACHABLE)
                                                  : !list.state ? menu_text(UI_MODS_LOADING) : NULL);   // read, and nobody in it
-
     for (int i = 0; i < list.count; i++) {
         const char *author = list.rows[i].author;
         int seen = 0, total = 0, done = 0;
@@ -152,7 +172,8 @@ static void cheat_codes(void) {
 
 struct List {
     float scale;
-    bool take_first;   // the first row takes the cursor (the tab was just opened)
+    int take;          // the row that takes the cursor (the tab was just opened), -1: none
+    int reveal;        // the row to scroll to, -1: none
     int rows, cursor;  // drawn so far; the one with the cursor, -1: none
 };
 
@@ -166,7 +187,8 @@ static bool row(List *l, const char *name) {
     ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));   // the row's own border shows the cursor
     const bool clicked = ImGui::InvisibleButton("##row", ImVec2(w, h), ImGuiButtonFlags_EnableNav);
     ImGui::PopStyleColor();
-    if (l->take_first && !at) {
+    if (l->reveal == at) ImGui::SetScrollHereY(0.5f);
+    if (l->take == at) {
         ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
         ImGui::SetNavCursorVisible(true);
     }
@@ -202,10 +224,16 @@ void credits_page(float scale, float bottom) {
     modlib_authors(&authors);
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const float height = avail.y - bottom;
-    List l = {scale, opt_take_focus_first(), 0, -1};
+    const bool opened = opt_take_focus_first();
+    // the row it opens on is scrolled to for two frames more: a list drawn for the first time has no height yet
+    static int open_at, open_frames;
+    // asked for longer ago, it was for an opening that another tab or the closing menu took
+    if (opened) open_at = ImGui::GetFrameCount() - g_open_frame <= 5 ? g_open_at : 0, open_frames = 3, g_open_at = 0;
+    List l = {scale, opened ? open_at : -1, open_frames > 0 && open_at ? open_at : -1, 0, -1};
+    if (open_frames) open_frames--;
     static ImGuiWindow *text;   // the right side, once it was drawn
     static int was_cursor, was_shown;   // in the last frame drawn; -1: the tab was just opened, and both sides start at the top
-    if (l.take_first) g_sel = 0, was_cursor = was_shown = -1;
+    if (opened) g_sel = open_at, was_cursor = was_shown = -1;
     const bool covered = upd_ui_window_up();   // that window scrolls with the same keys
     if (!covered) {   // Page Up / Page Down are the text's (notes_scroll), wherever the cursor is
         ImGui::SetKeyOwner(ImGuiKey_PageUp, ImHashStr("##credit"));
@@ -234,7 +262,6 @@ void credits_page(float scale, float bottom) {
         if (!l.cursor) ImGui::SetScrollY(0);
         else if (l.cursor == l.rows - 1) ImGui::SetScrollY(ImGui::GetScrollMaxY());
     }
-    // a click on the text has the focus for a frame: the cursor then comes back to its row, it does not arrive there
     const bool text_focus = text && GImGui->NavWindow == text;   // by a click: the cursor comes back to its row then, it does not arrive
     if (!text_focus) was_cursor = l.cursor;
     ImGuiWindow *people = ImGui::GetCurrentWindow();
