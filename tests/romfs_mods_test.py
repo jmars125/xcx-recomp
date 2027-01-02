@@ -24,32 +24,54 @@ def clang():
     # XCX_CLANG may be a path or a name on PATH (CI's Linux job gives just 'clang')
     found = shutil.which(os.environ.get('XCX_CLANG', '')) or os.environ.get('XCX_CLANG') or shutil.which('clang') or \
         ('C:/msys64/ucrt64/bin/clang.exe' if os.name == 'nt' else None)
-    return found if found and Path(found).is_file() else None
+    return os.path.abspath(found) if found and Path(found).is_file() else None
+
+
+# The check waits at most 30 s for anything and then ends, naming it; a whole run takes a few seconds. This limit is for
+# a run stopped in a way the check can't see itself.
+RUN_LIMIT_S = 180
+
+
+def run_limited(cmd, env, limit):
+    """cmd's exit code (None: stopped at the limit) and what it printed, also up to where it was stopped."""
+    with tempfile.TemporaryFile() as said:   # a file, not a pipe: it holds what was printed whatever the end
+        try:
+            code = subprocess.run(cmd, env=env, stdout=said, stderr=subprocess.STDOUT, timeout=limit).returncode
+        except subprocess.TimeoutExpired:
+            code = None
+        said.seek(0)
+        return code, said.read().decode('utf-8', 'replace').replace('\r\n', '\n')
 
 
 class RomfsModsTest(unittest.TestCase):
     @unittest.skipUnless(clang(), 'needs clang (MSYS2 UCRT64, or XCX_CLANG)')
     def test_changes_since_start_up(self):
         # once as the runtime library has it (no facial hair hooks), once with the generated side that says it has them
-        for hooks in (0, 1):
-            with self.subTest(hooks=hooks), tempfile.TemporaryDirectory() as tmp:
-                self.run_check(Path(tmp), hooks)
+        with tempfile.TemporaryDirectory() as built:
+            objects = self.compile(Path(built))
+            for hooks in (0, 1):
+                with self.subTest(hooks=hooks), tempfile.TemporaryDirectory() as tmp:
+                    self.run_check(Path(tmp), hooks, objects)
 
-    def run_check(self, tmp, hooks):
-        exe = tmp / 'romfs_mods_check.exe'
+    def compile(self, out):   # all but the generated side, which is the same in both builds
         plat = 'win32' if os.name == 'nt' else 'linux'
-        libs = ['-lwinmm', '-lbcrypt'] if os.name == 'nt' else ['-lpthread', '-lm', '-ldl']
         rt = ROOT / 'runtime'
+        sources = [ROOT / 'tests/romfs_mods_check.c', ROOT / 'tests/mod_room_stub.c', rt / f'platform/{plat}.c',
+                   rt / 'platform/common.c']
+        subprocess.run([clang(), '-std=gnu11', '-O1', '-Wall', f'-I{rt}', f'-I{rt / "platform"}', '-c',
+                        *map(str, sources)], cwd=out, check=True)
+        return [str(out / (source.stem + '.o')) for source in sources]
+
+    def run_check(self, tmp, hooks, objects):
+        exe = tmp / 'romfs_mods_check.exe'
+        libs = ['-lwinmm', '-lbcrypt'] if os.name == 'nt' else ['-lpthread', '-lm', '-ldl']
         stub = []
         if hooks:   # the part of main_table.c that gen.py writes for a build with the Mustache and Beard hooks
             table = tmp / 'main_table.c'
             table.write_text('// main_table.c of a build of the 2.0.0 main, as gen.py writes it\n' +
                              avatar_beard.TABLE_TEXT)
             stub.append(str(table))
-        subprocess.run([clang(), '-std=gnu11', '-O1', '-Wall', f'-I{rt}', f'-I{rt / "platform"}', *stub,
-                        str(ROOT / 'tests/romfs_mods_check.c'), str(ROOT / 'tests/mod_room_stub.c'),
-                        str(rt / f'platform/{plat}.c'),
-                        str(rt / 'platform/common.c'), *libs, '-o', str(exe)], check=True)
+        subprocess.run([clang(), '-std=gnu11', '-O1', '-Wall', *stub, *objects, *libs, '-o', str(exe)], check=True)
         mods = tmp / 'mods'
         for mid in ('a', 'b'):
             (mods / mid / 'romfs' / 'bdat').mkdir(parents=True)
@@ -84,10 +106,13 @@ class RomfsModsTest(unittest.TestCase):
             (mods / mid / 'romfs' / rest).parent.mkdir(parents=True, exist_ok=True)
             (mods / mid / 'romfs' / rest).write_text(rel)
         (mods / 'romfs-enabled.txt').write_text('a\nb\n')
-        run = subprocess.run([str(exe)], env=dict(os.environ, XCX_MOD_DIR=str(mods), ROMFS_CHECK_BEARD_HOOKS=str(hooks)),
-                             capture_output=True, text=True, timeout=60)
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertTrue(run.stdout.startswith('ok '), run.stdout)
+        code, said = run_limited([str(exe)], dict(os.environ, XCX_MOD_DIR=str(mods), ROMFS_CHECK_BEARD_HOOKS=str(hooks)),
+                                 RUN_LIMIT_S)
+        if code is None:
+            self.fail(f'romfs_mods_check was stopped after {RUN_LIMIT_S} s. It got this far:\n{said}')
+        self.assertEqual(code, 0, f'romfs_mods_check said:\n{said}')
+        self.assertRegex(said, r'(?m)^ok \d+$')
+
 
 if __name__ == '__main__':
     unittest.main()

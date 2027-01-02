@@ -7,9 +7,35 @@
 // ahead isn't made again and again. Then the rules between file patches and whole copies (the test's mods hold f/...; a above b), the other parts'
 // claims on the archive's lookups (twenty parts, any number; asked when no mod has a file, and when no mod has any file
 // at all), the world raster's paint files, and which avatar_beard_hooks_built is linked (ROMFS_CHECK_BEARD_HOOKS=1:
-// tests/romfs_mods_test.py links the check with the one gen.py writes into main_table.c). Prints "ok <checks>" or a FAIL line per check that fails.
+// tests/romfs_mods_test.py links the check with the one gen.py writes into main_table.c). Prints a line per section as it begins, a FAIL line per
+// check that fails and "ok <checks>" last. The clock the code under test reads is the check's: it stands still except where
+// the check moves it, so a busy machine changes nothing. A wait for another thread is for a condition, and one that
+// doesn't come in WAIT_S ends the program with what it waited for.
 #include <stdarg.h>
+#include "../runtime/platform/platform.h"
+
+static uint64_t the_clock = 1000000;
+static uint64_t clock_now(void) { return __atomic_load_n(&the_clock, __ATOMIC_ACQUIRE); }
+static void time_passes(uint64_t ms) { __atomic_add_fetch(&the_clock, ms, __ATOMIC_ACQ_REL); }
+#define plat_now_ms() clock_now()
 #include "../runtime/romfs_mods.c"
+#undef plat_now_ms
+
+// Waits until cond holds. The limit is far past any machine's slowness: what runs into it is stuck.
+#define WAIT_S 30
+#define WAIT_FOR(cond, what)                                                                \
+    do {                                                                                    \
+        const uint64_t until_ = plat_now_ms() + WAIT_S * 1000;                              \
+        while (!(cond)) {                                                                   \
+            if (plat_now_ms() > until_) gave_up(what, __LINE__);                            \
+            plat_sleep_ms(1);                                                               \
+        }                                                                                   \
+    } while (0)
+static void gave_up(const char *what, int line) {
+    printf("FAIL waited %d s for %s (tests/romfs_mods_check.c:%d)\n", WAIT_S, what, line);
+    fflush(stdout);
+    _Exit(3);   // other threads may be stuck: no clean end to wait for
+}
 
 static char logged[65536];   // every log line since the check last cleared it, one per line
 // the last of the log's lines about patches of placement files
@@ -69,13 +95,14 @@ static int maker_state(const char *dir, char *why, size_t cap) {
 static void maker_again(const char *dir) { again_asked += strstr(dir, "/made") != NULL; }
 // Numbers (runtime/mod_strict.c's mod_strict_refused) stand in: mod numbered has one; mod waits needs the game's tables
 // to tell, which are there once game_there is set.
-static int game_there, strict_asked, slow;   // slow: 1 takes a while over mod waits; 2 it is at it
+static int game_there, strict_asked, slow;   // slow: 1 takes a while over mod waits; 2 it is at it; 3 another thread is about to read
 int mod_strict_refused(const char *folder, char *why, size_t cap, int *later) {
     int bad = !strcmp(folder, "numbered") || (!strcmp(folder, "waits") && game_there);
     strict_asked++;
     if (slow && !strcmp(folder, "waits")) {
         __atomic_store_n(&slow, 2, __ATOMIC_RELEASE);   // being looked at
-        plat_sleep_ms(200);
+        WAIT_FOR(__atomic_load_n(&slow, __ATOMIC_ACQUIRE) == 3, "the read beside the look");
+        plat_sleep_ms(200);   // time for that read to get here; with too little of it a read that doesn't wait goes unseen
     }
     if (later) *later = !strcmp(folder, "waits") && !game_there;
     if (why && cap) snprintf(why, cap, "%s", bad ? "mod.json: region \"isle\": leave \"id\" out" : "");
@@ -197,7 +224,7 @@ static int waiting(RomfsModsWait *out, int cap, uint64_t *stamp) {
     return 1;
 }
 static int prepared;   // merges made ahead (romfs_mods_next)
-static int prepare_slow;   // each takes a while
+static int prepare_hold;   // a merge that has begun doesn't end before this is 0 again
 static int preparing;      // how many have begun
 static char prepare_said[600];   // the last one's mods, "<id>=<its whole copy, below the mods folder> " each, and the setting
 int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *mods, int n) {
@@ -211,7 +238,7 @@ int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *m
     BdatSetting *v = mod_state_setting_values("a", &ns);
     if (v && w < sizeof prepare_said) snprintf(prepare_said + w, sizeof prepare_said - w, "level %d", v->value);
     free(v);
-    if (prepare_slow) plat_sleep_ms(400);
+    WAIT_FOR(!__atomic_load_n(&prepare_hold, __ATOMIC_ACQUIRE), "the test to let the merge it held end");
     __atomic_add_fetch(&prepared, 1, __ATOMIC_RELAXED);
     return 1;
 }
@@ -243,11 +270,19 @@ int file_patch_serve(const char *key, const char *patch_host, const char *mod, i
 }
 
 static int checks, failures;
+// Said as each part begins, so that a run that is stopped shows how far it got and how long each part took.
+static uint64_t began_ms;
+static void section(const char *name) {
+    if (!began_ms) began_ms = plat_now_ms();
+    printf("%6.2f s, %3d checks: %s\n", (double)(plat_now_ms() - began_ms) / 1000, checks, name);
+    fflush(stdout);
+}
 static void verify(int yes, const char *what) {
     ++checks;
     if (!yes) {
         ++failures;
         printf("FAIL %s\n", what);
+        fflush(stdout);
     }
 }
 
@@ -261,15 +296,26 @@ static int (*const parts[])(const char *) = {part0, part1, part2, part3, part4, 
                                              part10, part11, part12, part13, part14, part15, part16, part17, part18,
                                              part19};
 
-static void put(const char *rel, const char *text) {   // a file under the mods folder, written whole
+static void put_by(const char *rel, const char *text, int (*write)(const char *, const void *, size_t)) {
     char path[4200];
     snprintf(path, sizeof path, "%s/%s", getenv("XCX_MOD_DIR"), rel);
     char *slash = strrchr(path, '/');   // its folder made first (the raster's paint files are in new ones)
     *slash = 0;
     plat_file_mkdir_p(path);
     *slash = '/';
-    plat_file_write_atomic(path, text, strlen(text));
+    int ok = write(path, text, strlen(text));
+    for (int i = 0; i < 100 && !ok; i++) plat_sleep_ms(10), ok = write(path, text, strlen(text));   // another program may have it open
+    if (!ok) {
+        printf("FAIL %s can't be written\n", path);
+        fflush(stdout);
+        _Exit(3);   // what follows would fail for that reason alone
+    }
 }
+// a file under the mods folder, written whole: a thread may be reading it
+static void put(const char *rel, const char *text) { put_by(rel, text, plat_file_write_atomic); }
+// One of many new files nobody reads yet. Not plat_file_write_atomic, which has each file on the disk before it returns:
+// a disk that needs 30 ms for that makes it 23 s for the 771 files of many_mods.
+static void put_new(const char *rel, const char *text) { put_by(rel, text, plat_file_write); }
 
 static void reads_another_file(void *arg) {
     char out[ROMFS_MOD_PATH_CAP];
@@ -282,8 +328,16 @@ static void game_reads(void) {   // the game opening a file now and then: maybe_
     romfs_mod_file("rom:/bdat/x.bdat", out, sizeof out);
 }
 
-static void wait_merge(void) {
-    for (int i = 0; i < 500 && __atomic_load_n(&ahead_busy, __ATOMIC_ACQUIRE); i++) plat_sleep_ms(10);
+static void wait_merge(void) { WAIT_FOR(!__atomic_load_n(&ahead_busy, __ATOMIC_ACQUIRE), "the merge ahead to end"); }
+// What romfs_mods_next says once the merge it asks for is over. The first call sees what changed (which starts the wait
+// for it to stay put), the second finds that time over and starts the merge.
+static int made(void) {
+    __atomic_store_n(&next_check_ms, 0, __ATOMIC_RELAXED);
+    romfs_mods_next();
+    time_passes(1000);
+    romfs_mods_next();
+    wait_merge();
+    return romfs_mods_next();
 }
 
 // ---- many mods on at once: the first ROMFS_MODS_MAX of the list count, one past them is left out and said so
@@ -323,11 +377,11 @@ static void many_mods(void) {
     enum { MOST = ROMFS_MODS_MAX, ALL = MOST + 1 };
     for (int k = 1; k <= ALL; k++) {
         snprintf(rel, sizeof rel, "m%03d/romfs/many/own%03d.bin", k, k);
-        put(rel, "own");
+        put_new(rel, "own");
         snprintf(rel, sizeof rel, "m%03d/romfs/many/shared.bin", k);
-        put(rel, "shared");
+        put_new(rel, "shared");
         snprintf(rel, sizeof rel, "m%03d/romfs/bdat/many.bdat", k);
-        put(rel, "a table");
+        put_new(rel, "a table");
     }
     static const int counts[] = {32, 33, 64, 65, MOST, ALL};
     for (size_t c = 0; c < sizeof counts / sizeof *counts; c++) {
@@ -446,6 +500,7 @@ static void many_mods(void) {
 }
 
 int main(void) {
+    section("changes since start-up");
     game_reads();   // start-up: the game reads bdat/x.bdat, which a and b both have
     verify(nstarted == 1, "the table the game read is followed");
     verify(!romfs_mods_tables_changed() && !romfs_mod_changed("a"), "nothing changed at start-up");
@@ -468,17 +523,24 @@ int main(void) {
     verify(romfs_mods_tables_changed() == 1, "the Mods tab's look sees the update");
     verify(romfs_mod_changed("a") == 1 && romfs_mod_changed("b") == 0, "and which mod it was, from that one look");
 
+    section("merging ahead for the next start");
     // what the next start's tables will be, for the mod catalog (romfs_mods_next)
     put("a/romfs/bdat/x.bdat", "a's copy as at the start?");
     game_reads();
     wait_merge();
     romfs_mods_check_files();
     romfs_mods_next_waits(waiting);
-#define SETTLE() plat_sleep_ms(NEXT_MS + CHECK_MS)
-#define MADE() (romfs_mods_next(), SETTLE(), romfs_mods_next(), wait_merge(), romfs_mods_next())
     int q = prepared;
-    verify(MADE() == ROMFS_NEXT_MADE && prepared == q + 1, "changed files: the next start's tables are made ahead unasked");
-    verify(romfs_mods_next() == ROMFS_NEXT_MADE && MADE() == ROMFS_NEXT_MADE && prepared == q + 1, "and once");
+    romfs_mods_next();
+    time_passes(600);
+    romfs_mods_next();
+    wait_merge();   // none should run
+    verify(prepared == q, "no merge before the files have stayed put");
+    time_passes(400);
+    romfs_mods_next();
+    wait_merge();
+    verify(romfs_mods_next() == ROMFS_NEXT_MADE && prepared == q + 1, "changed files: the next start's tables are made ahead unasked");
+    verify(romfs_mods_next() == ROMFS_NEXT_MADE && made() == ROMFS_NEXT_MADE && prepared == q + 1, "and once");
     verify(!strcmp(prepare_said, "a=a/romfs/bdat/x.bdat b=b/romfs/bdat/x.bdat level 1"), prepare_said);
     // several changes in a row: one merge, of the last
     for (int i = 0; i < 5; i++) {
@@ -486,43 +548,43 @@ int main(void) {
         __atomic_store_n(&next_check_ms, 0, __ATOMIC_RELAXED);
         // back in the order the merge ahead was made for, that one holds at once
         verify(romfs_mods_next() == (i & 1 ? ROMFS_NEXT_MADE : ROMFS_NEXT_CHECKING), "a changed list is not known yet");
-        plat_sleep_ms(50);
+        time_passes(300);   // five of them are longer than a change has to stay put: each starts that time again
     }
     wait_merge();
     verify(prepared == q + 1, "no merge while the list still changes");
-    verify(MADE() == ROMFS_NEXT_MADE && prepared == q + 2, "one merge for all of it");
+    verify(made() == ROMFS_NEXT_MADE && prepared == q + 2, "one merge for all of it");
     verify(!strncmp(prepare_said, "b=b/", 4), "in the last order");
     // a version of b waits: its files are the ones, though nothing in the list changed
     put(".queue/ready/b/romfs/BDAT/x.bdat", "b's next copy");
     put(".queue/ready/b/romfs/f/other.bin", "no table");
     waits = "ready", waits_stamp++;
     verify(romfs_mods_next() == ROMFS_NEXT_CHECKING, "a version that waits is not known yet");
-    verify(MADE() == ROMFS_NEXT_MADE && prepared == q + 3, "merged with the version that waits");
+    verify(made() == ROMFS_NEXT_MADE && prepared == q + 3, "merged with the version that waits");
     verify(!strcmp(prepare_said, "b=.queue/ready/b/romfs/BDAT/x.bdat a=a/romfs/bdat/x.bdat level 1"), prepare_said);
     waits = NULL, waits_stamp++;
-    verify(MADE() == ROMFS_NEXT_MADE && !strncmp(prepare_said, "b=b/", 4), "called off: its own files again");
+    verify(made() == ROMFS_NEXT_MADE && !strncmp(prepare_said, "b=b/", 4), "called off: its own files again");
     // a setting the next start reads
     setting_now = 4, pages_version++;
-    verify(MADE() == ROMFS_NEXT_MADE && strstr(prepare_said, "level 4"), "with the value the next start takes");
+    verify(made() == ROMFS_NEXT_MADE && strstr(prepare_said, "level 4"), "with the value the next start takes");
     setting_now = 1, pages_version++;
     // a mod turned off while the merge runs: what it made is not taken for the list as it is now
     put("romfs-enabled.txt", "a\nb\n");
     __atomic_store_n(&next_check_ms, 0, __ATOMIC_RELAXED);
     romfs_mods_next();
-    SETTLE();
-    prepare_slow = 1;
-    const int begun = preparing;
+    time_passes(1000);
+    __atomic_store_n(&prepare_hold, 1, __ATOMIC_RELEASE);
+    const int begun = __atomic_load_n(&preparing, __ATOMIC_ACQUIRE);
     verify(romfs_mods_next() == ROMFS_NEXT_CHECKING, "the merge has started");
     // its thread has the list by now, however long a busy machine kept it from starting
-    for (int i = 0; i < 1000 && __atomic_load_n(&preparing, __ATOMIC_ACQUIRE) == begun; i++) plat_sleep_ms(10);
+    WAIT_FOR(__atomic_load_n(&preparing, __ATOMIC_ACQUIRE) != begun, "the merge ahead's thread to start");
     put("romfs-enabled.txt", "a\n");
     __atomic_store_n(&next_check_ms, 0, __ATOMIC_RELAXED);
-    verify(romfs_mods_next() == ROMFS_NEXT_CHECKING, "still running, and changed under it");
+    verify(romfs_mods_next() == ROMFS_NEXT_CHECKING && __atomic_load_n(&ahead_busy, __ATOMIC_ACQUIRE), "still running, and changed under it");
+    __atomic_store_n(&prepare_hold, 0, __ATOMIC_RELEASE);
     wait_merge();
     verify(romfs_mods_next() == ROMFS_NEXT_CHECKING, "what it made was of another list");
-    prepare_slow = 0;
     int one = prepared;
-    verify(MADE() == ROMFS_NEXT_MADE && (prepared == one || !strncmp(prepare_said, "a=a/romfs/bdat/x.bdat level", 27)),
+    verify(made() == ROMFS_NEXT_MADE && (prepared == one || !strncmp(prepare_said, "a=a/romfs/bdat/x.bdat level", 27)),
            "made again, for the one mod left (whether one mod's file is merged is the merge's to say)");
     verify(romfs_mods_in_tables("a") && !romfs_mods_in_tables("b"), "only a loaded mod with tables is in them");
     mod_boot_off_now = 1;
@@ -533,6 +595,7 @@ int main(void) {
     romfs_mods_next_waits(NULL);
     game_reads();
 
+    section("placement files and file patches");
     // placement files (a has gimmick/1501's location and npc files whole, b their records as JSON, and records for
     // 1502's npc file that no mod has whole): claimed only with a file to serve
     char out[ROMFS_MOD_PATH_CAP];
@@ -616,6 +679,7 @@ int main(void) {
            "claimed: a patch that can't be served above a whole copy, and one that can");
     verify(!lookup("f/failonly.bin", NULL, 0, NULL), "not claimed: a patch that can't be served and no whole copy");
 
+    section("other parts' claims");
     // other parts' claims: any number of them, a part added twice kept once
     verify(!claimed_also("part0"), "no claim before any part is added");
     for (int i = 0; i < 20; i++) romfs_mods_claim_also(parts[i]);
@@ -643,23 +707,28 @@ int main(void) {
     verify(declines_key(bare, 77) == 77 && romfs_mods_table_read("/bare.bdat", tk, sizeof tk, from, sizeof from) && !from[0], "with no mod file at all, a table is known to be the archive's own");
     nfiles = had;
 
+    section("the file the game was given");
     // which file the game was given for a data table: a mod's, later the same one though the list changed, or the archive's own
     verify(!romfs_mods_table_read("/x.bdat", tk, sizeof tk, from, sizeof from), "a table the archive was not asked for is not read yet");
     put("romfs-enabled.txt", "a\nb\n");
-    plat_sleep_ms(CHECK_MS);
+    time_passes(600);
     asks("bdat/x.bdat");
     verify(romfs_mods_table_read("/x.bdat", tk, sizeof tk, from, sizeof from) && !strcmp(tk, "bdat/x.bdat") && strstr(from, "/a/"), "the game was given a's copy");
     put("romfs-enabled.txt", "b\na\n");
-    plat_sleep_ms(CHECK_MS);
+    const uint32_t before_swap = romfs_mods_generation();
     asks("bdat/x.bdat");
+    verify(romfs_mods_generation() == before_swap, "the list is not read again at every file the game asks for");
+    time_passes(600);
+    asks("bdat/x.bdat");
+    verify(romfs_mods_generation() != before_swap, "but is by the clock, without the Mods tab");
     verify(romfs_mods_table_read("bdat/x.bdat", tk, sizeof tk, from, sizeof from) && strstr(from, "/a/"), "and what it read stays a's when b goes first");
     asks("bdat/own.bdat");
     verify(romfs_mods_table_read("/own.bdat", tk, sizeof tk, from, sizeof from) && !from[0], "a table no mod has is the archive's own");
     verify(!romfs_mods_table_read("/x.bdat", tk, sizeof tk, small, sizeof small) && !romfs_mods_table_read("/other.bdat", tk, sizeof tk, from, sizeof from), "no room, or never read: none");
     put("romfs-enabled.txt", "a\nb\n");
-    plat_sleep_ms(CHECK_MS);
     game_reads();
 
+    section("the world raster");
     // the world raster (docs/region-paint.md): both mods' paint files of the same name are kept, each its own; a mod
     // with only paint files has the raster; the raster goes to the merge with each mod's whole copy and paint files
     // a patch of the raster while nothing is painted (no paint files, one whole copy at most): a file patch as any
@@ -708,6 +777,7 @@ int main(void) {
     plat_mutex_unlock_shared(&lock);
     verify(!romfs_mod_file("rom:/zone/zone0001.atr", out, sizeof out), "unmerged paint alone serves no file");
 
+    section("title and world");
     // at the title or in the world, from the files the game asks for
     scene = 0;
     asks("gimmick/1501/arrangement_npcpopdata.gimk");
@@ -738,6 +808,7 @@ int main(void) {
     asks("gimmick/1501/arrangement_npcpopdata.gimk");
     verify(!rt_world_loaded(), "a Load that ends at the title leaves nothing behind");
 
+    section("English standing in");
     // English text standing in for a language's (gather): a has English names, help and 18 more tables (past the JSON
     // list's first growth), a Japanese help of its own and a whole French file; b English names only
     for (int t = 0; t < 18; t++) {
@@ -778,6 +849,7 @@ int main(void) {
     verify(!romfs_mod_file("rom:/bdat/xx/common_ms.bdat", out, sizeof out) && served == before + 4,
            "a folder that is no language gets nothing");
 
+    section("requirements");
     // a mod whose requirement is unmet is left out as if turned off: its files aren't served and the loaded mods leave
     // it out, while the list (the Mods tab's) keeps it; met again after a reload (a capability switched on), it is back
     char ids[ROMFS_MODS_MAX][65];
@@ -835,6 +907,7 @@ int main(void) {
     const char *want = getenv("ROMFS_CHECK_BEARD_HOOKS");
     verify(avatar_beard_hooks_built() == (want && !strcmp(want, "1")), "the build's facial hair hooks are the ones linked");
 
+    section("mods made by a builder");
     // a mod that numbers what it adds: left out the same way, with the file and the fix
     // a mod whose .wasm is made into a library first (runtime/wasm_make.c stands in): left out whole meanwhile and after a failure, with its
     // numbers kept; asked again when the player turns it on. Made after the game read its tables: out until the next start, so that no table of it
@@ -862,6 +935,7 @@ int main(void) {
     verify(romfs_mods_settled() && romfs_mods_unmet("made", why, sizeof why) == ROMFS_MOD_UNBUILT, "asked to settle, it is the new one");
     maker_says = 0, romfs_mods_reload(), romfs_mods_check_files();
     romfs_mods_builder(NULL);
+    section("co-op rooms");
     // a mod that isn't for co-op and is on the list when a room is on: out until the room is over, then in with no change of the list
     char ids3[ROMFS_MODS_MAX][65];
     in_room = 1;
@@ -937,6 +1011,7 @@ int main(void) {
            "the verdict with the fix");
     verify(strstr(logged, "romfs mods: numbered left out: what a mod adds must go by name alone: "
                           "mod.json: region \"isle\": leave \"id\" out") != NULL, "and the log says it");
+    section("all or nothing, mods that wait");
     // all or nothing: a mod made for another game version, and one with a file that doesn't fit, are left out whole
     // with the reason; the file look happens at the rebuild, and a reader asking about a mod no rebuild judged only
     // reads its mod.json
@@ -975,13 +1050,14 @@ int main(void) {
     mounted = "rom";
     game_there = 1;
     {   // the first file read after that, whenever the list was last looked at (no wait for the next look)
-        __atomic_store_n(&next_check_ms, plat_now_ms() + 100000, __ATOMIC_RELAXED);
+        __atomic_store_n(&next_check_ms, clock_now() + 100000, __ATOMIC_RELAXED);
         slow = 1;
         PlatThread *first = plat_thread_new(reads_another_file, NULL, "reader");
-        for (int i = 0; i < 2000 && __atomic_load_n(&slow, __ATOMIC_ACQUIRE) != 2; i++) plat_sleep_ms(1);
+        WAIT_FOR(__atomic_load_n(&slow, __ATOMIC_ACQUIRE) == 2, "the reader thread to look at the mod that waits");
+        __atomic_store_n(&slow, 3, __ATOMIC_RELEASE);
         verify(!romfs_mod_file("rom:/f/waits_only.bin", out, sizeof out),
                "a read while another thread looks at the mod waits for the verdict");
-        plat_thread_join(first);
+        if (!plat_thread_join_ns(first, WAIT_S * 1000000000ull)) gave_up("the reader thread to end", __LINE__);
         slow = 0;
     }
     verify(romfs_mods_enabled(ids, ROMFS_MODS_MAX) == 1 && romfs_mods_unmet("waits", NULL, 0) == ROMFS_MOD_NUMBERED,
@@ -990,6 +1066,7 @@ int main(void) {
     game_reads();
     verify(romfs_mods_generation() == before_mount, "with the list unchanged, nothing is looked at again");
 
+    section("variants");
     // variants (docs/mod-settings.md, "Variants"): the picked ones' files win over romfs/'s, an earlier one's over a
     // later one's; romfs/'s other files are served as ever. A JSON table of a variant stands in for romfs/'s of that name.
     put("va/romfs/f/v.bin", "base");
@@ -1060,6 +1137,7 @@ int main(void) {
            "a mod without romfs/: its picked variant is served");
     picked = NULL;
 
+    section("a chart's files");
     // a chart's files (runtime/far_zone.c): every mod's copy, case folded as every mod file is, paint files in key
     // order, a deeper file none of them; and none while the list is not the one the game started with
     put("a/romfs/Zone/Chart.JSON", "{}");
@@ -1103,6 +1181,7 @@ int main(void) {
         game_reads();
     }
 
+    section("many mods on at once");
     many_mods();
 
     if (!failures) printf("ok %d\n", checks);

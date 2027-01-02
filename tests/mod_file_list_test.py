@@ -3,10 +3,12 @@ folder, in what order, looked at once while they stay the same, and the reading 
 
     python tests/mod_file_list_test.py -v      (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>)
 """
+import contextlib
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -43,20 +45,38 @@ class ModFileListTest(unittest.TestCase):
         self.down, self.mods = self.dir / 'Загрузки', self.dir / 'mods'
         self.down.mkdir(), self.mods.mkdir()
         self.p = subprocess.Popen([str(self.exe), str(self.mods)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding='utf-8')
-        self.addCleanup(self.p.wait)
-        self.addCleanup(self.p.stdout.close)
-        self.addCleanup(self.p.stdin.close)
+        self.addCleanup(self.end)
         self.do(f'downloads {self.down}', answer=False)
 
+    def end(self):
+        self.p.kill()
+        self.p.wait()
+        self.p.stdout.close()
+        with contextlib.suppress(OSError):   # what was not taken any more
+            self.p.stdin.close()
+
     def do(self, *lines, answer=True):
-        self.p.stdin.write('\n'.join(lines) + '\n')
-        self.p.stdin.flush()
-        return self.p.stdout.readline().strip() if answer else None
+        """The program's answer. It gives up on a wait after 30 s and says on what; one stuck some other way is ended here."""
+        late = threading.Timer(90, self.p.kill)
+        late.start()
+        try:
+            self.p.stdin.write('\n'.join(lines) + '\n')
+            self.p.stdin.flush()
+            said = self.p.stdout.readline() if answer else '\n'
+        except OSError:
+            said = ''
+        finally:
+            late.cancel()
+        if not said or said.startswith('waited '):
+            self.fail(f'{" + ".join(lines)}: {said.strip() or "the program ended, or was stopped after 90 s, without an answer"}')
+        return said.strip()
 
     def file(self, name, data, day, folder=None):
         path = (folder or self.down) / name
-        path.write_bytes(data)
-        os.utime(path, (1_800_000_000 + day * 86400,) * 2)
+        new = path.with_name(path.name + '.new')   # no archive's name: the list never sees it half made or with another date
+        new.write_bytes(data)
+        os.utime(new, (1_800_000_000 + day * 86400,) * 2)
+        os.replace(new, path)
         return path
 
     def test_what_is_listed(self):
@@ -71,14 +91,14 @@ class ModFileListTest(unittest.TestCase):
         (self.down / 'folder.zip').mkdir()
         self.file('inner.zip', ZIP, 9, self.down / 'folder.zip')
         want = '5 [mods:here.zip 1 the-mod] [мод (1).RAR 2] [seven.7z 3] [page.zip 0] [old.zip 1]'
-        self.assertEqual(self.do('show 500'), want)
+        self.assertEqual(self.do('show'), want)
         self.assertEqual(self.do('known'), '4')   # the page is no archive
-        self.assertEqual(self.do('show 3500'), want)
+        self.assertEqual(self.do('show by itself'), want)   # by the worker's own timer
         self.assertEqual(self.do('known'), '4', 'looked at again though nothing changed')
-        self.assertEqual(self.do('again', 'show 400'), want)
+        self.assertEqual(self.do('again', 'show'), want)
         self.assertEqual(self.do('known'), '8')
         self.file('old.zip', ZIP + b'listed', 6)   # another file under the name, found without a word
-        self.assertTrue(self.do('show 3500').startswith('5 [old.zip 1 the-mod] [mods:here.zip'))
+        self.assertTrue(self.do('show').startswith('5 [old.zip 1 the-mod] [mods:here.zip'))
         self.assertEqual(self.do('known'), '9')
 
     if WIN:   # where a program can keep a file to itself; no skip elsewhere, which ci_tests.py counts as not passed
@@ -88,32 +108,32 @@ class ModFileListTest(unittest.TestCase):
             open_file = ctypes.windll.kernel32.CreateFileW
             open_file.restype = ctypes.c_void_p
             h = open_file(str(path), 0x80000000, 0, None, 3, 0, None)   # shared with nobody
-            self.assertEqual(self.do('show 400'), '1 [new.zip 1]')
+            self.assertEqual(self.do('show'), '1 [new.zip 1]')
             self.assertEqual(self.do(f'read {path}'), 'failed 1')
             ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(h))
-            self.assertEqual(self.do('show 3500'), '1 [new.zip 1 the-mod]')
+            self.assertEqual(self.do('show'), '1 [new.zip 1 the-mod]')
 
     def test_many(self):
         for i in range(1100):
             self.file(f'{i}.zip', ZIP, i)
-        out = self.do('show 3000').split(' [')
+        out = self.do('show').split(' [')
         self.assertEqual((out[0], out[1], out[64], len(out)), ('64', '1099.zip 1]', '1036.zip 1]', 65))
 
     def test_no_folders(self):
         self.down.rmdir()
-        self.assertEqual(self.do('show 300'), '0')
+        self.assertEqual(self.do('show'), '0')
 
     def test_a_file_that_could_not_be_read(self):
         """The list says so until the file is another one, also under the same size, or the player has it looked at again."""
         self.file('half.zip', ZIP, 1)
-        self.assertEqual(self.do('show 400'), '1 [half.zip 1]')
+        self.assertEqual(self.do('show'), '1 [half.zip 1]')
         self.assertEqual(self.do('bad'), '0')
         self.assertEqual(self.do('failed'), '1')
-        self.do('show 3500')
+        self.do('show')
         self.assertEqual(self.do('bad'), '1')
         for data, day in ((ZIP + b'more', 1), (ZIP + b'more', 2)):   # the download goes on
             self.file('half.zip', data, day)
-            self.do('show 3500')
+            self.do('show')
             self.assertEqual(self.do('bad'), '0')
             self.assertEqual(self.do('failed'), '1')
         self.assertEqual(self.do('again', 'bad'), '0')
