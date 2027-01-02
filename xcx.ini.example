@@ -368,6 +368,10 @@
 # No longer does anything: the Mod Catalog always merges changed mods for the next start while it is open (docs/bdat-merge.md).
 # Default: 0.
 # bdat_merge_auto = 0
+# The mods folder (absolute path). Default: mods beside xcx.exe. The XCX_MOD_DIR environment variable wins over
+# this. Use an existing folder. A missing drive disables external mods instead of falling back to the default.
+# Restart after changing the folder. Each installation keeps its own mod-settings beside xcx.exe.
+# mod_dir =
 
 [performance]
 # Low memory (restart): smaller Vulkan blocks (16 MiB), upload blocks (4 MiB), a fixed 16 MiB budget for reloadable

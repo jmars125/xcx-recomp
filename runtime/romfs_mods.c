@@ -61,6 +61,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "bdat_merge.h"
+#include "cfg.h"
 #include "fs.h"
 #include "host.h"
 #include "map_overlay.h"
@@ -139,9 +140,20 @@ static int in_world = -1;                  // romfs_game_in_world: -1 not known 
 static int mods_root(void) {
     if (root_state) return root_state > 0;
     root_state = -1;
-    const char *configured = getenv("XCX_MOD_DIR");
+    const char *configured = cfg_get("XCX_MOD_DIR");   // the environment first, then xcx.ini, then mods beside xcx.exe
     if (configured && *configured) {
-        if (strlen(configured) >= sizeof root - 64) return 0;
+        // A missing drive must not send catalog installs or script mods to a different folder.
+#ifdef _WIN32
+        int absolute = (isalpha((unsigned char)configured[0]) && configured[1] == ':' &&
+                        (configured[2] == '/' || configured[2] == '\\')) ||
+                       !strncmp(configured, "\\\\", 2) || !strncmp(configured, "//", 2);
+#else
+        int absolute = configured[0] == '/';
+#endif
+        if (!absolute || strlen(configured) >= sizeof root - 64 || !plat_dir_exists(configured)) {
+            rt_log("mods: cannot use XCX_MOD_DIR '%s', expected an existing absolute folder", configured);
+            return 0;
+        }
         strcpy(root, configured);
     } else {
         if (!plat_exe_path(root, sizeof root - 64)) return 0;

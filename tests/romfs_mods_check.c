@@ -217,6 +217,7 @@ int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *m
 }
 void bdat_merge_next_clear(void) {}
 
+const char *cfg_get(const char *name) { return getenv(name); }   // environment only: the test sets XCX_MOD_DIR
 int cfg_bool(const char *name) { (void)name; return 0; }
 void cfg_set(const char *name, const char *value) { (void)name; (void)value; }
 int cfg_save(void) { return 1; }

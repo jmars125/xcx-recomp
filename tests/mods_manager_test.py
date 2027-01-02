@@ -76,6 +76,33 @@ class ModsTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_folder_setting(self):
+        from unittest.mock import patch
+        other = self.dest.parent / 'Shared mods'
+        other.mkdir()
+        local = self.dest / 'mods'
+        path = self.dest / 'xcx.ini'
+        with patch.dict(os.environ):
+            os.environ.pop('XCX_MOD_DIR', None)
+            self.assertEqual(mods.mods_dir(self.dest), local)
+            text = f'[files]\nmod_dir = missing\nXCX_MOD_DIR = "{other}"\nmod_dir =\n'
+            path.write_text(text, encoding='utf-8-sig')
+            self.assertEqual(mods.mods_dir(self.dest), other)
+            os.environ['XCX_MOD_DIR'] = ''
+            self.assertEqual(mods.mods_dir(self.dest), local)
+            os.environ['XCX_MOD_DIR'] = str(self.dest)
+            self.assertEqual(mods.mods_dir(self.dest), self.dest)
+            os.environ['XCX_MOD_DIR'] = 'relative'
+            with self.assertRaises(mods.ModError):
+                mods.installed(self.dest)
+            os.environ.pop('XCX_MOD_DIR')
+            other.rmdir()
+            with self.assertRaises(mods.ModError):
+                mods.installed(self.dest)
+            self.assertFalse(other.exists())
+            self.assertFalse(local.exists())
+            self.assertEqual(path.read_text(encoding='utf-8-sig'), text)
+
     def zip(self, names):
         path = Path(self.tmp.name) / 'm.zip'
         make_zip(path, names)
@@ -333,6 +360,23 @@ class ModsTest(unittest.TestCase):
         folder.mkdir(parents=True)
         (folder / 'mod.json').write_text('{"features": ["x"]}', encoding='utf-8')
         (folder / 'library.ini').write_text(''.join(f'{k} = {v}\n' for k, v in ini.items()), encoding='utf-8')
+
+    def test_shared_folder_uses_each_installs_record(self):
+        from installer import state
+        from unittest.mock import patch
+        self.own('recorded', builtin=1)
+        state.save(self.dest, {'format': 1, 'release': '9', 'steps': {'mods': {'folders': {'recorded': 'x'}}}})
+        shared = self.dest.parent / 'shared'
+        (self.dest / 'mods').rename(shared)
+        other = self.dest.parent / 'other'
+        other.mkdir()
+        with patch.dict(os.environ, XCX_MOD_DIR=str(shared)):
+            self.assertTrue(mods.is_builtin(self.dest, 'recorded'))
+            self.assertFalse(mods.is_builtin(other, 'recorded'))
+            self.assertTrue(mods.installed(self.dest)[0]['builtin'])
+            with self.assertRaises(mods.ModError):
+                mods.remove(self.dest, 'recorded')
+            self.assertTrue((shared / 'recorded').is_dir())
 
     def test_our_own_mods_folders(self):
         # The folders XCX Setup installs (installer/mod_folders.py): known by Setup's own list or the install's record,
@@ -674,6 +718,18 @@ class ModsTest(unittest.TestCase):
             self.assertEqual(e.exception.id, 'mods.needs_newer')
 
     def test_setup_installs_whole_mods_from_the_library(self):
+        self.check_library_changes(self.dest / 'mods')
+
+    def test_setup_changes_only_the_configured_collection(self):
+        root = self.dest.parent / 'shared mods'
+        root.mkdir()
+        (self.dest / 'xcx.ini').write_text(f'[files]\nmod_dir = "{root}"\n', encoding='utf-8')
+        with mock.patch.dict(os.environ):
+            os.environ.pop('XCX_MOD_DIR', None)
+            self.check_library_changes(root)
+        self.assertFalse((self.dest / 'mods').exists())
+
+    def check_library_changes(self, root):
         # a hosted mod with its page's files in folders, one of only a mod.json, and one whose mod.json names the script
         full, a = self.hosted('full', {'mod.ini': self.INI % b'full', 'main.lua': b'x=1', 'info.ini': b'license=MIT\n',
                                        'pictures/a/cover.jpg': b'jpg', 'README.zh-Hans.md': b'r'},
@@ -685,7 +741,6 @@ class ModsTest(unittest.TestCase):
         for mid in index:
             self.setup_installs(index[mid])
             mods.set_enabled(self.dest, mid, True)
-        root = self.dest / 'mods'
         for name, data in {**a, **b, **c}.items():
             self.assertEqual((root / name[5:]).read_bytes(), data)
         lists = lambda: tuple(sorted(mods.read_list(root / f)) for f in ('enabled.txt', 'romfs-enabled.txt', 'catalog.txt'))

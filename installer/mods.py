@@ -64,7 +64,7 @@ import zipfile
 import zlib
 from pathlib import Path, PurePosixPath
 
-from . import archive, mod_folders, mod_layout
+from . import archive, ini, mod_folders, mod_layout
 from . import state as statefile
 from .archive import rename
 from .game_paths import GamePaths
@@ -138,8 +138,26 @@ def slug(text):
 
 # ---- files ---------------------------------------------------------------------------------------------------------
 
+def configured_mods_dir(dest):
+    # An explicitly empty environment value suppresses the ini setting, as in runtime/cfg.c raw_get.
+    if 'XCX_MOD_DIR' in os.environ:
+        return os.environ['XCX_MOD_DIR']
+    try:
+        return ini.get_mod_dir(ini.read(Path(dest) / 'xcx.ini'))
+    except FileNotFoundError:
+        return ''
+    except (OSError, UnicodeError) as e:
+        raise ModError('mods.failed', detail=str(e)) from e
+
+
 def mods_dir(dest):
-    return Path(dest) / 'mods'
+    configured = configured_mods_dir(dest)
+    if not configured:
+        return Path(dest) / 'mods'
+    root = Path(configured)
+    if not root.is_absolute() or len(configured.encode('utf-8')) >= 4096 - 64 or not root.is_dir():
+        raise ModError('mods.failed', detail=f'XCX_MOD_DIR: {configured}')
+    return root
 
 
 def read_list(path):
@@ -711,7 +729,7 @@ def installed(dest, notes=None):
     record = load_record(root)
     on = {k: set(read_list(root / f)) for k, f in LISTS.items()}
     caps = game_capabilities(dest)
-    shipped = builtin_ids(root)
+    shipped = builtin_ids(root, dest)
     last = last_status(root)
     out = []
     for folder in sorted(p for p in root.iterdir() if p.is_dir() and valid_id(p.name)):
@@ -772,7 +790,7 @@ def carried_ids():
     return set(mod_folders.ids(mod_folders_of(setup, not is_release(setup))))
 
 
-def builtin_ids(root):
+def builtin_ids(root, dest=None):
     """The ids of the mods in root that come with the build. Those Setup installs (installer/mod_folders.py): the ones
     this Setup carries or the install's record names, while the folder is ours; a copy under another id is an ordinary
     mod. And those the game itself installs, which it lists in mods/builtin-mods.txt at every start
@@ -786,22 +804,23 @@ def builtin_ids(root):
     out = {s for s in (line.strip() for line in text.splitlines()) if s and not s.startswith('#') and valid_id(s)}
     ours = carried_ids()
     try:
-        record = ((statefile.load(root.parent) or {}).get('steps') or {}).get('mods')
+        # A shared folder can live on another drive. The install record stays next to the executable.
+        record = ((statefile.load(root.parent if dest is None else dest) or {}).get('steps') or {}).get('mods')
         ours |= {i for i in (record.get('folders') or ()) if valid_id(i)} if isinstance(record, dict) else set()
     except statefile.StateError:
         pass
     return out | {i for i in ours if mod_folders.is_ours(root / i)}
 
 
-def reserved_ids(root):
+def reserved_ids(root, dest=None):
     """The ids nothing may be installed under: builtin_ids, and those this Setup carries also while their folder is missing or is
     somebody else's mod (which stays an ordinary one: is_builtin). Setup puts ours back there."""
-    return builtin_ids(root) | carried_ids()
+    return builtin_ids(root, dest) | carried_ids()
 
 
 def is_builtin(dest, mid):
     """A mod that comes with the build: it can't be downloaded again, so it can be turned off but not removed."""
-    return bool(valid_id(mid) and mid in builtin_ids(mods_dir(dest)))
+    return bool(valid_id(mid) and mid in builtin_ids(mods_dir(dest), dest))
 
 
 def needs_of(folder, caps):
@@ -1502,12 +1521,12 @@ def same_words(a, b):
     return fold(a) == fold(b)
 
 
-def check_replace(root, mid, names, author, version, source, replace):
+def check_replace(root, mid, names, author, version, source, replace, dest=None):
     """Raises AskReplace when mods/<mid> has to be asked about before a mod goes in its place; replace: True or the ids the
     player said yes to. names: what the new mod is called (an archive's file name and its own mod.json may differ).
     Returns what place() does with the old folder: None when there is none, '' for one nobody changed, which is deleted, else
     why it is kept (AskReplace)."""
-    if mid in reserved_ids(root):   # ours: Setup's next run would only find a stranger there
+    if mid in reserved_ids(root, dest):   # ours: Setup's next run would only find a stranger there
         raise ModError('mods.id_builtin', mod=mid)
     folder = root / mid
     if not os.path.lexists(folder):
@@ -1761,10 +1780,10 @@ def now_gone(root, mid):
             write_list(root / name, [i for i in ids if i != mid])
 
 
-def place(root, mid, staged, why=None, row=None):
+def place(root, mid, staged, why=None, row=None, dest=None):
     """Moves a staged mod folder to mods/<id>, in place of an older copy, which goes back when that fails, and writes the
     lists and the record (row). why: what check_replace just said of the older copy."""
-    if mid in reserved_ids(root):   # ours: Setup's next run would only find a stranger there
+    if mid in reserved_ids(root, dest):   # ours: Setup's next run would only find a stranger there
         raise ModError('mods.id_builtin', mod=mid)
     final = root / mid
     old = root / f'.{"keep" if why else "was"}-{mid}-{stamp()}'
@@ -1871,7 +1890,7 @@ def install_now(dest, entry, progress=None, file=None, layout=None, files=None, 
         if gone or not todo:   # the library lists other parts by now
             raise ModError('mods.not_in_library', id=', '.join(f'{mid}.{i}' for i in gone) or mid)
     for part, _ in todo:   # every question before the first download
-        check_entry(root, entry, part['mid'], part_name(entry, part), replace)
+        check_entry(root, entry, part['mid'], part_name(entry, part), replace, dest)
     done = []
     for part, path in todo:
         install_part(dest, entry, part, path, progress, layout, (plans or {}).get(part['mid']), replace)
@@ -1879,10 +1898,10 @@ def install_now(dest, entry, progress=None, file=None, layout=None, files=None, 
     return {'installed': done, 'unknown': unknown}
 
 
-def check_entry(root, entry, mid, name, replace):
+def check_entry(root, entry, mid, name, replace, dest=None):
     """check_replace for a library entry, or a part of it."""
     return check_replace(root, mid, [name], entry.get('author', ''), entry.get('version', ''),
-                         ' '.join(str(entry.get('homepage') or 'library').split()), replace)
+                         ' '.join(str(entry.get('homepage') or 'library').split()), replace, dest)
 
 
 def install_part(dest, entry, part, path=None, progress=None, layout=None, plan=None, replace=()):
@@ -1917,7 +1936,7 @@ def install_part(dest, entry, part, path=None, progress=None, layout=None, plan=
         row = {'kind': 'romfs', 'version': entry.get('version', ''), 'name': name, 'source': source}
         if part.get('id'):
             row.update(group=entry['id'], part=part['id'])
-        place(root, mid, staged, check_entry(root, entry, mid, name, replace), row)   # again: it may have changed meanwhile
+        place(root, mid, staged, check_entry(root, entry, mid, name, replace, dest), row, dest)   # again: it may have changed meanwhile
 
 
 def install_hosted(dest, entry, progress=None, replace=()):
@@ -1925,7 +1944,7 @@ def install_hosted(dest, entry, progress=None, replace=()):
     that has them in a zip."""
     mid, kind = entry['id'], entry['kind']
     root = mods_dir(dest)
-    check_entry(root, entry, mid, entry.get('name', mid), replace)   # before anything is downloaded
+    check_entry(root, entry, mid, entry.get('name', mid), replace, dest)   # before anything is downloaded
     with staging(root) as tmp:
         staged = Path(tmp) / mid
         staged.mkdir()
@@ -1954,7 +1973,7 @@ def install_hosted(dest, entry, progress=None, replace=()):
                    entry.get('homepage') or 'library', no_coop=entry.get('no_coop', False), game_files=game.get('sha256', '').lower())
         row = {'kind': kind, 'version': entry.get('version', ''), 'name': entry.get('name', mid),
                'source': entry.get('homepage') or 'library'}
-        place(root, mid, staged, check_entry(root, entry, mid, entry.get('name', mid), replace), row)   # again: it may have changed
+        place(root, mid, staged, check_entry(root, entry, mid, entry.get('name', mid), replace, dest), row, dest)   # again: it may have changed
 
 
 def archive_name(path):
@@ -1979,7 +1998,7 @@ def add_archive(dest, path, mid=None, name=None, plan=None, layout=None, replace
     root.mkdir(parents=True, exist_ok=True)
     settle_leftovers(root)   # before the id: a mod it brings back has its id again
     if not mid:
-        mid, taken = slug(shown), reserved_ids(root)
+        mid, taken = slug(shown), reserved_ids(root, dest)
         if mid in WRAPPERS or is_title_id(mid) or file_of_ours(mid):
             # as a folder name it says nothing: normalise would move the mod away. And two archives of that name are hardly
             # the same mod, so the second gets an id of its own
@@ -1995,8 +2014,8 @@ def add_archive(dest, path, mid=None, name=None, plan=None, layout=None, replace
         source = archive.kind_of(path) or 'archive'   # 'zip' or 'rar'
         write_info(staged, 'romfs', shown, source=source)
         own = manifest_says(staged)
-        place(root, mid, staged, check_replace(root, mid, [shown, own['name']], own['author'], own['version'], source, replace),
-              {'kind': 'romfs', 'version': '', 'name': shown, 'source': source})
+        place(root, mid, staged, check_replace(root, mid, [shown, own['name']], own['author'], own['version'], source, replace, dest),
+              {'kind': 'romfs', 'version': '', 'name': shown, 'source': source}, dest)
     return mid
 
 

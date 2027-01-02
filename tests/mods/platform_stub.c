@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include <sys/syscall.h>
 #include <stdatomic.h>
+const char *romfs_mods_dir(void) { return getenv("XCX_MOD_DIR"); }
 int test_threads_created,test_threads_joined;
 atomic_int test_threads_finished;
 struct PlatThread { pthread_t thread; PlatThreadFn fn; void *arg; };

@@ -1,5 +1,6 @@
 // Ordinary-game lifecycle adapter. Lua executes only on this dedicated host thread.
 #include "mods.h"
+#include "romfs_mods.h"
 #include "mod_internal.h"
 #include "mod_boot.h"
 #include "mod_game.h"
@@ -120,21 +121,9 @@ void rt_mods_start(void) {
     }
     mod_ui_reset(settings);
     if (mod_boot_without_mods()) return;   // the list of Lua mods that run is empty, not unknown (mod_ui_host_started); what is switched waits
-    char root[4096]; const char *configured=getenv("XCX_MOD_DIR");
-    if (configured) {
-#ifdef _WIN32
-        int absolute=(strlen(configured)>2 && configured[1]==':' && (configured[2]=='/' || configured[2]=='\\'));
-#else
-        int absolute=configured[0]=='/';
-#endif
-        if (!absolute || strlen(configured)>=sizeof root) { log_message("mods: XCX_MOD_DIR must be an absolute bounded path"); return; }
-        strcpy(root,configured);
-    } else {
-        if (!plat_exe_path(root,sizeof root)) return;
-        char *slash=strrchr(root,'/'), *back=strrchr(root,'\\'); if (back && (!slash || back>slash)) slash=back;
-        if (!slash || (size_t)(slash-root)+6>=sizeof root) return;
-        strcpy(slash+1,"mods");
-    }
+    // Share the catalog's folder, but keep script settings with this installation.
+    const char *root = romfs_mods_dir();
+    if (!root) return;
     mod_menu_reset();mod_native_ui_reset();mod_native_ui_set_wake(wake_worker);mod_game_set_wake(wake_worker_try);
     extern int rt_native_ui_capable(void);mod_native_ui_support(rt_native_ui_capable());
     mod_menu_support(rt_mod_menu_capable());
