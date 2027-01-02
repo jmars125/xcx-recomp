@@ -371,6 +371,10 @@ class PatchMathParserTest(unittest.TestCase):
             self.assertEqual(orig[off], 0x72a7a108)
             self.assertEqual(m[0x7000000000 + off][0][1], [
                 0x72a7a108, 0xb9401be9, ('to', 0x35000009, 5), patches.adrp(0x7000000000 + off, t.page, 8), 0xb9407908])
+        # The Skell color screen's highlight counter (#679): test_color_highlight_counter runs these words
+        self.assertEqual(orig[0x5fdc98], 0xb90006a8)
+        self.assertEqual(m[0x70005fdc98][0][1], [
+            patches.adrp(0x70005fdc98, t.page, 9), 0xb9409129, ('to', 0x34000009, 6), 0x0b090108, 0x51000508, 0xb90006a8])
         # Every allow-listed helper in PATCH_HELPERS has at least one caller in patches-upd.txt
         used = {w[1] for alts in m.values() for _, repl in alts for w in repl
                 if isinstance(w, tuple) and w[0] == 'call'}
@@ -939,6 +943,84 @@ class PatchMathRuntimeTest(unittest.TestCase):
                                check=True, env=self.env)
                 r = subprocess.run([str(exe)], capture_output=True, text=True, env=self.env, timeout=30)
                 self.assertEqual(r.returncode, 0, f'v_locals={vl}: {r.stdout}{r.stderr}')
+
+    def test_color_highlight_counter(self):
+        """The Skell color screen's highlight counter (#679), main+0x5fdc88..5fdc98 with the site of patches-upd.txt: one
+        pulse of 33 counts takes 1.1 s at every frame rate (up to 3% more below 30 fps), and at 30 fps every count is the
+        game's own."""
+        line = [ln for ln in (ROOT / 'recomp' / 'patches-upd.txt').read_text(encoding='utf-8').splitlines()
+                if ln.startswith('site xcx60 main 5fdc98 ')]
+        self.assertEqual(len(line), 1, 'no site at main+0x5fdc98')
+        func = [
+            0xb94006a8,  # 0x100: ldr w8, [x21, #4]
+            0x71007d1f,  # 0x104: cmp w8, #31
+            0x1a88c7e8,  # 0x108: csinc w8, wzr, w8, gt
+            0xb90006a8,  # 0x10c: str w8, [x21, #4]      (main+0x5fdc98)
+            0xd65f03c0,  # 0x110: ret
+        ]
+        nso_path = self.work / 'pulse_main'
+        nso_path.write_bytes(make_synth_nso({0x100: func}))
+        base = 0x7000000000
+        ptxt = self.work / 'pulse_patches.txt'
+        ptxt.write_text('set xcx60 XCX_60 1\n' + line[0].replace(' 5fdc98 ', ' 10c ') + '\n', encoding='utf-8')
+        table = patches.load(ptxt, [('main', base, 0x3000)])
+        emitter = gen.Emitter(Module('main', nso_path, base, 'c'), {base + 0x100},
+                              patched=table.for_module('main', base), v_locals=0)
+        chunk = gen.chunk_text('main', 0, emitter, [(base + 0x100, base + 0x114)])
+        page = f'{table.page:#x}ull'
+        self.assertIn(page, chunk)
+        chunk = chunk.replace('extern uint8_t rt_patch_on[];\n',
+                              'extern uint8_t rt_patch_on[];\nextern uint32_t g_page[1024];\n')
+        src = self.work / 'pulse.c'
+        exe = self.work / ('pulse.exe' if os.name == 'nt' else 'pulse')
+        src.write_text(chunk.replace(page, '(uint64_t)(uintptr_t)g_page') + r"""
+#include <stdio.h>
+#include <stdlib.h>
+volatile int g_fnprof = 0;
+void fnprof_hit(uint64_t a, uint64_t b, uint64_t d) { (void)a; (void)b; (void)d; }
+void rt_dispatch(Cpu *c) { (void)c; abort(); }
+void rt_udf(Cpu *c, uint64_t pc) { (void)c; (void)pc; abort(); }
+uint8_t rt_patch_on[1];
+uint32_t g_page[1024];
+
+static uint32_t step(uint32_t n, uint32_t ticks, int on) {
+    uint32_t screen[2] = {0, n};
+    Cpu c = {0};
+    c.x[21] = (uint64_t)(uintptr_t)screen;
+    g_page[0x90 / 4] = ticks;
+    rt_patch_on[0] = (uint8_t)on;
+    f_7000000100(&c);
+    return screen[1];
+}
+
+int main(void) {
+    int fails = 0;
+    for (uint32_t n = 0; n <= 40; n++) {
+        if (step(n, 1, 1) != step(n, 1, 0)) { printf("FAIL 30 fps: count %u differs\n", n); fails++; }
+        if (step(n, 0, 1) != n) { printf("FAIL no tick: count %u moved\n", n); fails++; }
+    }
+    static const int rates[] = {15, 20, 30, 60, 73, 90, 120, 144, 165, 240, 360};
+    for (size_t i = 0; i < sizeof rates / sizeof rates[0]; i++) {
+        int fps = rates[i], wraps = 0, secs = 110;   // 110 s: 3300 ticks, 100 pulses
+        uint32_t n = 0;
+        for (int f = 1; f <= secs * fps; f++) {
+            uint32_t was = n;
+            n = step(n, (uint32_t)(30ll * f / fps - 30ll * (f - 1) / fps), 1);
+            wraps += n < was;
+        }
+        int slack = fps < 30 ? 3 : 1;   // two ticks in an update can pass the wrap, which then starts one count late
+        if (wraps < 100 - slack || wraps > 101) {
+            printf("FAIL %d fps: %d pulses in %d s, not 100\n", fps, wraps, secs);
+            fails++;
+        }
+    }
+    return fails != 0;
+}
+""", encoding='utf-8')
+        subprocess.run([self.cc, '-O2', '-march=x86-64-v2', *self.WFLAGS, '-Wno-unused-function', '-Wno-unused-variable',
+                        '-I', str(ROOT / 'runtime'), str(src), '-lm', '-o', str(exe)], check=True, env=self.env)
+        r = subprocess.run([str(exe)], capture_output=True, text=True, env=self.env, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_zero_calls_and_relocs(self):
         nm = tool('nm', path=self.env.get('PATH'))

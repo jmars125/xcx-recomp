@@ -571,6 +571,13 @@ site xcx60 main 1a0f9c 1e20294c @page:x9 bd404d21 1e210800 1e20294c
 # patch page's +0x40 (the measured frame time) times the interval (60 / s0) instead, as the menus' frame step (#63):
 # 2/60 s in 30 fps cutscenes, as on the console. x9 is unused in the function and s1 is not read again.
 site xcx60 main 138a90 1e201828 @page:x9 bd404128 52a84e09 1e270121 1e210908 1e201908
+# The Skell color screen's part highlight (#679): main+0x5fd64c, run each update of the barracks' Customize Colors (and
+# again from 0 after the cursor moved), swings the brightness of the part under the cursor by 0.3 * sin(2 * pi * n / 32).
+# Its counter n (+0x1b36c of the screen) went up by one an update and back to 0 after 32, so a pulse took 1.1 s at 30
+# fps and 0.28 s at 120. n moves by page[+0x90] (whole 30 Hz ticks) instead: main+0x5fdc90 has added 1 or wrapped to 0
+# by here, so without a tick nothing is stored, and with more than one the rest is added. This is the only place that
+# advances n; the others set it to 0. w9 is dead here and no flags are written.
+site xcx60 main 5fdc98 b90006a8 @page:x9 b9409129 34000009@6 0b090108 51000508 b90006a8
 # Model dynamics 1D particle-chain integrator (main+0x26ff10): gravity is dt-scaled by #262, but wind impulse
 # (main+0x270114), Loop 2 position integration (main+0x270168, main+0x27018c), Loop 3 constraint stiffness
 # (main+0x2702a8), and Loop 4 velocity damping (main+0x27033c) applied fixed per-frame gains, over-damping and
