@@ -293,6 +293,11 @@ class PatchMathParserTest(unittest.TestCase):
             self.assertEqual(len(w), 13)
             self.assertEqual(patches.emit_call_c(w[11]), 'FP_SETS(16, rt_ema_keep(VSF32(16), VSF32(17)));')
             self.assertEqual(w[12], sub_w)
+        # A screen's picture swap: types 2 and 3, keys at most one frame apart, 0.05 or more (20 * |change| >= 1): u = 0
+        self.assertEqual(m[0x700098ce0c][0][1], [
+            0x1e221800, 0x1e2b2040, ('to', 0x5400000c, 16), 0x79401329, 0x121f7929, 0x7100093f, ('to', 0x54000001, 16),
+            0xbc5ec103, 0xbc5fc104, 0x1e233883, 0x1e20c063, 0x1e269004, 0x1e240863, 0x1e2b2060, ('to', 0x5400000b, 16),
+            0x1e2703e0])
         # #672 Skell terrain-tilt ema_pair sites
         self.assertEqual(patches.emit_call_c(m[0x7000224dd0][0][1][0]),
                          f'{{ RtPairF32 _r = rt_ema_pair(VSF32(1), {p4c}); FP_SETS(1, _r.a); FP_SETS(2, _r.b); }}')

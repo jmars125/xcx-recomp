@@ -161,7 +161,8 @@ Every guest thread is a host thread. XCX assumes Horizon's scheduler: three appl
   pass); `vk_dlss.c` is the NGX backend behind its `VkUpscaler` interface (`vk_upscale.h`). DLSS replaces the
   game's FXAA draw, which is also its scaling draw: it reads the post-processed light target at the scene size and
   writes the output-sized picture the interface is drawn over (DLAA at render scale 100, upscaling below). The scene's
-  draws get a sub-pixel Halton viewport jitter (full-screen draws excepted); camera motion vectors are reprojected from
+  draws get a sub-pixel Halton viewport jitter (full-screen draws excepted); the bloom, made from the moved
+  picture, is held steady by `vk_bloom.c`; camera motion vectors are reprojected from
   the scene depth through this and last frame's view-projection of the scene camera block (vertex c3, 0x300 bytes), in
   double precision on the CPU. Objects that move on their own get their own motion (`vk_exec_draw.c`, `XCX_DLSS_OBJMV`,
   on by default): the shader translator keeps last frame's position output (patch 0010), and a second pass redraws each

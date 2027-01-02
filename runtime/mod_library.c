@@ -21,7 +21,11 @@
 // check, unpack into mods/.install-<id>, then a rename to mods/<id>) or a removal. The menu reads a copy of the
 // state under the lock and never waits on the network.
 //
-// XCX_MOD_INDEX: the index to read instead of the library's (format 2 or 4), an https URL or a local file.
+// "withdrawn" of index-4.json names the mods the library took out (mod_withdrawn.h). They are remembered in
+// mod-withdrawn.txt beside the exe, so the installed ones are matched at every start, without a network.
+//
+// XCX_MOD_INDEX: the index to read instead of the library's (format 2 or 4), an https URL or a local file. Its
+// withdrawals count for this run only: mod-withdrawn.txt is the library's.
 // XCX_MOD_TEST_FILES=1 also lets the index give file: URLs, and takes the files of a local index's hosted mods from the
 // folder it is in, so tests install from disk; XCX_MOD_TEST_PACE=<ms>: each of those takes that long, like a download.
 // XCX_MODLIB_SCRIPT="install <id>; on <id>; off <id>; remove <id>; back <id>; unwait <id>; ...": steps the library thread runs, in order,
@@ -48,6 +52,7 @@
 #include "mod_room.h"
 #include "mod_state.h"
 #include "mod_version.h"
+#include "mod_withdrawn.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
 #include "sha256.h"
@@ -529,13 +534,7 @@ static void entry_requires(Json *j, Entry *e) {
 
 // ---- the files of an entry the player downloads from its own page, by the rules of installer/mods.py, usable_parts
 
-static int part_id_ok(const char *id) {
-    size_t n = strlen(id);
-    if (!n || n > 32 || !islower((unsigned char)id[0])) return 0;
-    for (size_t i = 0; i < n; i++)
-        if (!islower((unsigned char)id[i]) && !isdigit((unsigned char)id[i]) && id[i] != '-') return 0;
-    return 1;
-}
+static int part_id_ok(const char *id) { return mod_withdrawn_part(id); }
 
 static int own_text(Json *j, char *out, size_t cap) {
     if (at_string(j)) return string(j, out, cap);
@@ -777,10 +776,67 @@ static void entries_free(Entry *e, int n) {
     for (int i = 0; i < n; i++) entry_free(&e[i]);
 }
 
+// One record of "withdrawn" into w; one that misses something is left out.
+static void withdrawn_record(Json *j, ModWithdrawals *w) {
+    ModWithdrawn r = {0};
+    ws(j);
+    if (j->p >= j->end || *j->p != '{') { skip(j, 2); w->left++; return; }
+    j->p++;
+    if (eat(j, '}')) { w->left++; return; }
+    do {
+        char key[16];
+        if (!string(j, key, sizeof key) || !eat(j, ':')) { j->bad = 1; break; }
+        if (!strcmp(key, "id")) {
+            char id[80] = "";   // one too long is no mod's, and a cut one must not be taken for a shorter one; so the part
+            own_text(j, id, sizeof id);
+            snprintf(r.id, sizeof r.id, "%s", strlen(id) < sizeof r.id ? id : "?");
+        } else if (!strcmp(key, "part")) {
+            char part[40] = "";   // there, so the record is a part's: one that is no part's id never means the whole mod
+            own_text(j, part, sizeof part);
+            snprintf(r.part, sizeof r.part, "%s", mod_withdrawn_part(part) ? part : "?");
+        } else if (!strcmp(key, "reason")) {
+            char reason[40] = "";   // one longer than a row holds is still a withdrawal
+            own_text(j, reason, sizeof reason);
+            snprintf(r.reason, sizeof r.reason, "%s", strlen(reason) < sizeof r.reason ? reason : "other");
+        } else if (!strcmp(key, "date")) {
+            char date[16] = "";
+            own_text(j, date, sizeof date);
+            snprintf(r.date, sizeof r.date, "%s", mod_withdrawn_date(date) ? date : "?");
+        } else if (!strcmp(key, "versions")) {
+            r.some = 1;   // whatever it holds: never the whole mod
+            if (!eat(j, '[')) skip(j, 2);
+            else if (!eat(j, ']')) {
+                do {
+                    char version[40] = "";
+                    own_text(j, version, sizeof version);
+                    one_line(version);
+                    mod_withdrawn_version(&r, version);
+                } while (!j->bad && eat(j, ','));
+                if (!eat(j, ']')) j->bad = 1;
+            }
+        } else if (!strcmp(key, "note")) {
+            if (!eat(j, '{')) skip(j, 2);
+            else if (!eat(j, '}')) {
+                do {
+                    char language[24], text[200] = "";
+                    if (!string(j, language, sizeof language) || !eat(j, ':')) { j->bad = 1; break; }
+                    own_text(j, text, sizeof text);
+                    one_line(text);
+                    mod_withdrawn_note(&r, language, text);
+                } while (!j->bad && eat(j, ','));
+                if (!eat(j, '}')) j->bad = 1;
+            }
+        } else skip(j, 2);
+    } while (!j->bad && eat(j, ','));
+    if (!eat(j, '}')) j->bad = 1;
+    mod_withdrawn_add(w, &r);
+}
+
 // Parses an index of the given format (2: index.json, the entries this list installs; 3: index-3.json, of which only
 // the entries it can't install are kept, as manual; 4: index-4.json, both); the count of entries kept, or -1 when the
 // format is not that. The caller frees them (entries_free); after -1 there is nothing to free. *over: the entries past cap.
-static int parse_index_into(const char *text, size_t n, Entry *out, int cap, uint64_t want, int *kept, int *over) {
+static int parse_index_into(const char *text, size_t n, Entry *out, int cap, uint64_t want, int *kept, int *over,
+                            ModWithdrawals *gone, int *unread) {
     Json j = {text, text + n, 0};
     uint64_t format = 0;
 #define count (*kept)
@@ -820,6 +876,17 @@ static int parse_index_into(const char *text, size_t n, Entry *out, int cap, uin
                     } while (eat(&j, ','));
                     if (!eat(&j, ']')) return -1;
                 }
+            } else if (gone && !strcmp(key, "withdrawn")) {
+                if (!eat(&j, '[')) {   // a shape this build doesn't know
+                    rt_log("mod library: the list's withdrawn mods are in a form this build can't read");
+                    *unread = 1;
+                    skip(&j, 1);
+                }
+                else if (!eat(&j, ']')) {
+                    do withdrawn_record(&j, gone);
+                    while (!j.bad && eat(&j, ','));
+                    if (!eat(&j, ']')) return -1;
+                }
             } else skip(&j, 1);
         } while (!j.bad && eat(&j, ','));
         if (!eat(&j, '}')) return -1;
@@ -828,11 +895,15 @@ static int parse_index_into(const char *text, size_t n, Entry *out, int cap, uin
 }
 #undef count
 
-static int parse_index(const char *text, size_t n, Entry *out, int cap, uint64_t want, int *over) {
+// gone, unread: for index-4.json, the records of "withdrawn", and whether it is there in a form this build can't read;
+// NULL for the other lists, which have none. After -1 there are no records.
+static int parse_index(const char *text, size_t n, Entry *out, int cap, uint64_t want, int *over, ModWithdrawals *gone,
+                       int *unread) {
     int kept = 0;
     *over = 0;
-    const int got = parse_index_into(text, n, out, cap, want, &kept, over);
+    const int got = parse_index_into(text, n, out, cap, want, &kept, over, gone, unread);
     if (got < 0) entries_free(out, kept);
+    if (got < 0 && gone) mod_withdrawn_free(gone);
     return got;
 }
 
@@ -1772,6 +1843,107 @@ static int by_name(const void *a, const void *b) {
     return strcasecmp(x->name, y->name);
 }
 
+// ---- withdrawn mods (mod_withdrawn.h)
+
+static ModWithdrawals withdrawn;   // under lock
+static int withdrawn_here;         // under lock: read from the file, or from the list
+static char *withdrawn_said;       // under lock: the matches the log has named, "\n<what>\n" each
+
+static int withdrawn_path(char *path, size_t cap) {
+    if (!plat_exe_path(path, cap - 32)) return 0;
+    char *s = plat_last_sep(path);
+    if (s) strcpy(s + 1, "mod-withdrawn.txt");
+    return s != NULL;
+}
+
+static void withdrawn_left_out(const ModWithdrawals *w) {
+    if (w->left) rt_log("mod library: %d of the withdrawn records or versions could not be used and are left out", w->left);
+}
+
+static void withdrawn_load_locked(void) {
+    char path[4200];
+    uint64_t size = 0;
+    if (withdrawn_here || !withdrawn_path(path, sizeof path)) return;
+    int bad;
+    char *text = romfs_mods_list_text(path, &size, &bad);
+    if (bad) {   // looked at again at the next match
+        static int said;
+        if (!said++) rt_log("mod library: mod-withdrawn.txt can't be read");
+        return;
+    }
+    withdrawn_here = 1;
+    if (text) mod_withdrawn_read(text, &withdrawn);
+    free(text);
+    withdrawn_left_out(&withdrawn);
+}
+
+// The records of a list just read take the place of those before, here and, when remember says so, in the file. Takes
+// them. One list is read at a time (a job waits for the updates' quiet read), so the file is written without the
+// library's lock, which the menu takes: it never waits for this write.
+static void withdrawn_take(ModWithdrawals *got, int remember) {
+    char path[4200];
+    uint64_t size = 0;
+    withdrawn_left_out(got);
+    if (remember && !coop_couch_guest() && withdrawn_path(path, sizeof path)) {
+        int bad;
+        char *old = romfs_mods_list_text(path, &size, &bad), *text = NULL;   // NULL for an emptied file too
+        const int there = plat_fs_kind(path) != PLAT_FS_MISSING;
+        // not over a file that can't be read: it may hold lines of the player's; and none is made to say nothing
+        if (!bad && (there || got->n > 0)) text = mod_withdrawn_text(got, old);
+        else if (bad) rt_log("mod library: mod-withdrawn.txt can't be read; left as it is");
+        if (text && (!old || strcmp(old, text)) && !plat_file_write_atomic(path, text, strlen(text)))
+            rt_log("mod library: mod-withdrawn.txt could not be written");
+        free(old), free(text);
+    }
+    plat_mutex_lock(&lock);
+    mod_withdrawn_free(&withdrawn);
+    withdrawn = *got;
+    withdrawn_here = 1;
+    plat_mutex_unlock(&lock);
+    got->r = NULL, got->n = 0;
+}
+
+// What a record says of each installed mod of rows, into the row; the log names each match once.
+static void withdrawn_match_locked(ModLibRow *rows, int n) {
+    withdrawn_load_locked();
+    char *said = NULL;
+    for (int i = 0; i < n; i++) {
+        ModLibRow *r = &rows[i];
+        r->withdrawn_reason[0] = r->withdrawn_date[0] = 0;
+        r->withdrawn_some = 0;
+        if (!r->installed || r->builtin || !linkish(r->source)) continue;
+        const ModWithdrawn *w = mod_withdrawn_match(&withdrawn, r->id, r->group, r->part, r->version);
+        if (!w) continue;
+        snprintf(r->withdrawn_reason, sizeof r->withdrawn_reason, "%s", w->reason);
+        snprintf(r->withdrawn_date, sizeof r->withdrawn_date, "%s", w->date);
+        r->withdrawn_some = w->some;
+        char what[200];
+        snprintf(what, sizeof what, "\n%s %s %s %s %d\n", r->id, r->version, w->reason, w->date, w->some);
+        if (!withdrawn_said || !strstr(withdrawn_said, what))
+            rt_log("mod library: %s %s was withdrawn from the library (%s, %s); it is %s", r->id,
+                   w->some ? r->version : "(every version)", w->reason, w->date, r->enabled ? "on" : "off");
+        mod_withdrawn_append(&said, what, "");
+    }
+    free(withdrawn_said);
+    withdrawn_said = said;
+}
+
+void modlib_withdrawn_start(void) {
+    if (!root() || coop_couch_guest()) return;
+    plat_mutex_lock(&lock);
+    withdrawn_load_locked();
+    const int any = withdrawn.n;
+    plat_mutex_unlock(&lock);
+    ModLibRow *rows = any ? (ModLibRow *)calloc(MODLIB_ROWS, sizeof *rows) : NULL;
+    if (!rows) return;
+    Scan s = {rows, 0, MODLIB_ROWS, 0};   // not rescan(): no list is here, and the view stays the library thread's
+    plat_fs_list(root(), scan_entry, &s);
+    plat_mutex_lock(&lock);
+    withdrawn_match_locked(rows, s.n);
+    plat_mutex_unlock(&lock);
+    free(rows);
+}
+
 // The view's rows from the index and the folder: library entries first, then mods only on disk.
 static unsigned switches;   // counts the mods switched, under the lock
 static void rescan(void) {
@@ -1785,6 +1957,7 @@ static void rescan(void) {
         if (root()) plat_fs_list(root(), scan_entry, &s), other_versions(have, s.n);
         plat_mutex_lock(&lock);
     }
+    withdrawn_match_locked(have, s.n);   // before the join, while "version" is the installed copy's
     static ModLibRow rows[MODLIB_ROWS];
     int n = 0;
     int hidden = s.over + index_over;
@@ -1812,6 +1985,9 @@ static void rescan(void) {
                 memcpy(r.group_name, have[k].group_name, sizeof r.group_name);
                 memcpy(r.part, have[k].part, sizeof r.part);
                 memcpy(r.includes, have[k].includes, sizeof r.includes);
+                memcpy(r.withdrawn_reason, have[k].withdrawn_reason, sizeof r.withdrawn_reason);
+                memcpy(r.withdrawn_date, have[k].withdrawn_date, sizeof r.withdrawn_date);
+                r.withdrawn_some = have[k].withdrawn_some;
                 if (!r.description[0]) memcpy(r.description, have[k].description, sizeof r.description);
                 memcpy(r.description_zh_hans, have[k].description_zh_hans, sizeof r.description_zh_hans);
                 have[k].id[0] = 0;   // joined
@@ -2256,7 +2432,7 @@ static int load_manual(Entry *parsed, int n, int room, int *over) {
         plat_fs_unlink(path);
     }
     static Entry manual[MODLIB_ROWS];
-    int past, m = text ? parse_index(text, (size_t)size, manual, MODLIB_ROWS, 3, &past) : -1;
+    int past, m = text ? parse_index(text, (size_t)size, manual, MODLIB_ROWS, 3, &past, NULL, NULL) : -1;
     free(text);
     int added = 0;
     for (int i = 0; i < m; i++) {
@@ -2364,7 +2540,11 @@ static int load_pages(Entry *parsed, int *too_new, int *over) {
     const char *err = fetch_list(LIBRARY "index-4.json", path);
     if (!err) text = (char *)plat_file_read(path, &size);
     plat_fs_unlink(path);
-    int n = text ? parse_index(text, (size_t)size, parsed, MODLIB_ROWS, INDEX_PAGES, over) : -1;
+    ModWithdrawals gone = {0};
+    int unread = 0;
+    int n = text ? parse_index(text, (size_t)size, parsed, MODLIB_ROWS, INDEX_PAGES, over, &gone, &unread) : -1;
+    if (n >= 0 && !unread) withdrawn_take(&gone, 1);
+    mod_withdrawn_free(&gone);
     *too_new = n < 0 && index_too_new(text, (size_t)size);
     free(text);
     if (n < 0) rt_log("mod library: index-4.json not read (%s); reading the older lists", err ? err : "not a list this build knows");
@@ -2405,9 +2585,15 @@ static int load_index(void) {
         plat_fs_unlink(path);
         if (!err && !text) err = "the index could not be read back", why = MODLIB_WHY_OTHER;
     }
-    n = err ? -1 : parse_index(text, (size_t)size, parsed, MODLIB_ROWS, INDEX_FORMAT, &over);
+    n = err ? -1 : parse_index(text, (size_t)size, parsed, MODLIB_ROWS, INDEX_FORMAT, &over, NULL, NULL);
     if (n >= 0) n += load_manual(parsed, n, MODLIB_ROWS - n, &over);
-    else if (!err && source && *source) n = parse_index(text, (size_t)size, parsed, MODLIB_ROWS, INDEX_PAGES, &over);
+    else if (!err && source && *source) {   // a test's index-4.json
+        ModWithdrawals gone = {0};
+        int unread = 0;
+        n = parse_index(text, (size_t)size, parsed, MODLIB_ROWS, INDEX_PAGES, &over, &gone, &unread);
+        if (n >= 0 && !unread) withdrawn_take(&gone, 0);
+        mod_withdrawn_free(&gone);
+    }
     if (n < 0 && !err) too_new |= index_too_new(text, (size_t)size), why = MODLIB_WHY_OTHER;
     free(text);
     if (n >= 0) take_index(parsed, n, over);

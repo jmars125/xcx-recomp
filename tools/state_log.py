@@ -20,6 +20,7 @@ the party are not written into the file; they are in the readable output and the
 dev_state.c can set such a field, docs/testing.md "Game state").
 """
 import argparse
+import io
 import json
 import re
 import struct
@@ -41,6 +42,14 @@ FLIGHT = (1, 35344)                         # Skells can fly
 CHARS, CHAR_BASE, CHAR_SIZE = 23, 0xF8, 0x7F8
 ACCEPTED, ACCEPTED_COUNT = 0x95728, 0x97668
 FUNDS, PARTY, DIVISION = 0x1B5CC, 0x1B5DC, 0x79ACC
+
+# A zip of some KB can unpack to GB, and the file can be a stranger's
+FILE_MAX = 512 << 20                        # bytes of a file in a zip (runtime/bug_report.c ZIP_FILE_LIMIT)
+LINE_MAX = 4096                             # characters of a line (the game cuts its own at about 2000)
+KEPT_MAX = 128 << 20                        # memory for the lines about the state
+CHANGES_MAX = 200000                        # changes after one snapshot
+PAYLOAD_MAX = 1 << 20                       # bytes of a snapshot (at most RAW_CAP of runtime/state_log.c, 64 KB)
+KEPT = 'state-', 'state_log', 'FATAL:'      # what the lines that parse() looks at have in them
 
 LINE_VERSION = 1                            # the state-store line's layout (parts of base62); XSL1 versions the payload
 OTHER_RE = re.compile(r'state-store: v(\d+) ')
@@ -94,20 +103,51 @@ def dev_state_max():
         return 512
 
 
+class Refused(SystemExit):
+    """A file that the game did not write. The message has nothing of the file in it, its name neither."""
+
+
+LARGER = 'the log is larger than any the game writes'
+
+
+def kept_lines(f):
+    """The lines of an open file that parse() looks at, without the rest in memory. A line longer than any of the
+    game's comes in pieces."""
+    out, size = [], 0
+    for line in iter(lambda: f.readline(LINE_MAX), ''):
+        if ('state' in line or 'FATAL:' in line) and any(k in line for k in KEPT):     # the cheap test first
+            out.append(line.rstrip('\n'))
+            size += sys.getsizeof(line) + 8
+            if size > KEPT_MAX:
+                raise Refused(LARGER)
+    return out
+
+
 def read_inputs(path, at):
-    """[(lines, name)] to try in order: a log or a crash.txt alone; a bug report zip's logs/xcx.log then its
-    crash.txt (crash.txt first with --at crash)."""
+    """[(its lines about the game state, name)] to try in order: a log or a crash.txt alone; a bug report zip's
+    logs/xcx.log then its crash.txt (crash.txt first with --at crash)."""
     path = Path(path)
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as z:
             names = z.namelist()
             order = ['crash.txt', 'logs/xcx.log'] if at == 'crash' else ['logs/xcx.log', 'crash.txt']
-            out = [(z.read(n).decode('utf-8', 'replace').splitlines(), '%s:%s' % (path.name, n))
-                   for n in order if n in names]
+            out = []
+            for n in order:
+                if n not in names:
+                    continue
+                info = z.getinfo(n)
+                if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    raise Refused('the zip is packed in a way the game does not use')   # nor bounded in every Python
+                if info.file_size > FILE_MAX:
+                    raise Refused(LARGER)
+                with z.open(n) as f:
+                    out.append((kept_lines(io.TextIOWrapper(f, encoding='utf-8', errors='replace')),
+                                '%s:%s' % (path.name, n)))
             if not out:
                 raise SystemExit('%s: neither logs/xcx.log nor crash.txt in the zip' % path)
             return out
-    return [(path.read_text(encoding='utf-8', errors='replace').splitlines(), path.name)]
+    with path.open(encoding='utf-8', errors='replace') as f:
+        return [(kept_lines(f), path.name)]
 
 
 class State:
@@ -182,12 +222,13 @@ class State:
         return out
 
     def party(self):
-        """pc ids of the party's members after Cross (a slot holds 2 | pc_id << 8)."""
+        """pc ids of the party's members after Cross (a slot's id is 16 bits, 2 | pc_id << 8; what is above
+        it can be anything in a player's save)."""
         out = []
         for i in range(1, 4):
             s = self.field(PARTY + 8 * i, '<I')
             if s and (s[0] & 0xFF) == 2:
-                out.append(s[0] >> 8)
+                out.append(s[0] >> 8 & 0xFF)
         return out
 
     def to_json(self):
@@ -255,9 +296,12 @@ def parse(lines, at='last'):
         if len(data) != n or zlib.crc32(data) != int(crc, 16):
             continue   # cut or edited: an older snapshot and the changes after it stand in
         try:
-            raw = zlib.decompress(data, -15)
+            packed = zlib.decompressobj(-15)
+            raw = packed.decompress(data, PAYLOAD_MAX)
         except zlib.error:
             continue
+        if not packed.eof:
+            continue   # cut short, or larger than any snapshot
         if raw[:4] != MAGIC or len(raw) < 8:
             others.add('payload ' + raw[:4].decode('ascii', 'replace'))
             continue
@@ -292,6 +336,8 @@ def parse(lines, at='last'):
                 if b in WIDTH_BASE:
                     st.set(b, idx, new)
                     st.changes.append((ct, b, idx, old, new))
+                    if len(st.changes) > CHANGES_MAX:
+                        raise Refused(LARGER)
             if done:
                 break
         return st

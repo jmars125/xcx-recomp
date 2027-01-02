@@ -14,6 +14,7 @@
 
 #include "cfg.h"
 #include "cheats.h"
+#include "cursor_idle.h"
 #include "gfx.h"
 #include "host.h"
 #include "input.h"
@@ -545,6 +546,29 @@ static char chosen[2][PAD_CHOICE_MAX];   // input_pad_choose: this game's contro
 static int32_t keys_off;   // atomic: read at every poll
 int input_keys_off(void) { return __atomic_load_n(&keys_off, __ATOMIC_RELAXED); }
 
+// The cursor over the window while the player is on a controller (cursor_idle.h). Atomics: the poll hides it, the window
+// thread shows it.
+static int32_t cursor_hidden, cursor_kept;   // kept: split screen, the other half's player has the mouse and may cross this one
+static uint64_t cursor_mouse_at;
+
+int input_cursor_hidden(void) {
+    return __atomic_load_n(&cursor_hidden, __ATOMIC_RELAXED) && !__atomic_load_n(&cursor_kept, __ATOMIC_RELAXED);
+}
+
+static void cursor_hide(int on) {
+    if (__atomic_exchange_n(&cursor_hidden, on, __ATOMIC_RELAXED) != on) ikb_cursor_refresh();
+}
+
+void input_cursor_used(void) {
+    __atomic_store_n(&cursor_mouse_at, plat_now_ns(), __ATOMIC_RELAXED);
+    cursor_hide(0);
+}
+
+void input_cursor_at(int x, int y) {
+    static CursorRest rest;
+    if (cursor_rest_left(&rest, x, y)) input_cursor_used();
+}
+
 static int32_t pad_here;   // atomic: a gamepad is open
 
 int input_pad_here(void) { return __atomic_load_n(&pad_here, __ATOMIC_RELAXED); }
@@ -747,6 +771,13 @@ static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx
     if (state > 0) {
         binds_refresh();
         if (state == 1) pad_read(&b, sl, sr);
+        // A click or key between this check and the hide loses its half second; the next mouse move shows the cursor.
+        // XCX_FAKE_PAD: a test's controller never hides the person's cursor
+        static CursorPad cursor_pad;   // under lock
+        const uint64_t now = plat_now_ns();
+        if (cursor_idle_hides(cursor_pad_used(&cursor_pad, glyph_sample.device, now, glyph_sample.buttons, glyph_sample.axes), now,
+                              __atomic_load_n(&cursor_mouse_at, __ATOMIC_RELAXED)) &&
+            !(TEST_HOOKS_ON() && input_fake_pad_on())) cursor_hide(1);
         if (ikb_foreground() && !input_keys_off() && !(TEST_HOOKS_ON() && fake_state == 1)) {   // not under XCX_FAKE_PAD
             uint8_t down[KEY_COUNT] = {0};
             // Mouse buttons count only while the cursor is captured, and a button already held when the capture began
@@ -859,6 +890,7 @@ void input_pad_choose(const char *mine, const char *other) {
     const int changed = strcmp(chosen[0], mine) || strcmp(chosen[1], other);
     if (changed) {
         __atomic_store_n(&keys_off, !pad_choice_keys(mine), __ATOMIC_RELAXED);
+        __atomic_store_n(&cursor_kept, pad_choice_gives_focus(mine, other), __ATOMIC_RELAXED);
         snprintf(chosen[0], sizeof chosen[0], "%s", mine);
         snprintf(chosen[1], sizeof chosen[1], "%s", other);
         rt_log("input: this game's controller: %s", mine[0] ? mine : "the first one");
@@ -871,6 +903,7 @@ void input_pad_choose(const char *mine, const char *other) {
     if (!changed) return;
     if (!strcmp(mine, PAD_CHOICE_KEYBOARD)) ikb_cursor_claim();
     ikb_cursor_update();   // the cursor and the focus follow the choice
+    ikb_cursor_refresh();
 }
 
 static struct { SDL_JoystickID id; SDL_Gamepad *g; } watched[8];   // input_pads_see's own handles

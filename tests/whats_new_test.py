@@ -75,6 +75,8 @@ class Release:
         self.notes = self.base / 'release-notes.json'
         self.mods = self.base / 'mods'
         self.mods.mkdir()
+        self.able = self.base / 'mod-capabilities.json'
+        self.able.write_text('{"format": 1, "names": []}', encoding='utf-8')
 
     def mod(self, id, name='A Mod', card=None, **more):
         """A mod that ships with the release, as tools/data/builtin-mods has them."""
@@ -88,7 +90,8 @@ class Release:
         err = out if out is not None else io.StringIO()
         with redirect_stdout(io.StringIO()), redirect_stderr(err):
             return gc.main(['--release', version, '--dir', str(self.dir), '--changelog', str(self.base / 'CHANGELOG.md'),
-                            '--notes', str(self.notes), '--mods', str(self.mods)])
+                            '--notes', str(self.notes), '--mods', str(self.mods),
+                            '--capabilities', str(self.able), '--capability-table', str(self.base / 'mod-capability-list.md')])
 
     def install(self, release='0.2.1+973c626', dev=False, carry=True):
         """Setup on a folder: the release folder holds the notes when carry, the game folder is returned."""

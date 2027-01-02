@@ -3,7 +3,7 @@
 #include "mod_api.h"
 #include "squad_choice.h"
 
-// Repair, Astral Heal, Recuperate, Smooth Recovery, Astral Purge. To the game they are buffs like any other, so they go by their numbers.
+// Repair, Astral Heal, Recuperate, Smooth Recovery, Astral Purge. To the game they are buffs or auras like any other, so they go by their numbers.
 static int heals(int art) { return art == 97 || art == 114 || art == 102 || art == 152 || art == 111; }
 
 void MOD_EXPORT(choose_squad)(void) {

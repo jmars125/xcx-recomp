@@ -2153,6 +2153,7 @@ int vk_exec_guest_hash(const prog_t *p, int nvn_stage, uint64_t *h, uint32_t *le
 //   whose [7] changes with the hour, and is left as the game's.
 // - Bloom (bloom_copy): the sum of the bloom's three blur levels (into the 640x360 bloom image at 1440p, before the draw
 //   that adds it to the scene).
+// - The bloom's bright pass (bright_copy, vk_bloom.c), which shrinks the scene for the blurs.
 // The one rule for whether the Effects rows apply on this game build: only the 2.0.0 update was checked, and a build
 // with any of its world-detail sites is taken for it. The menu grays the rows by it; the draws above also need their
 // programs' hashes, which another build would not match, but the depth of field finds its draws by their targets and the
@@ -2170,6 +2171,7 @@ static const struct { uint64_t fs; uint32_t len; uint64_t vs; } FX_PROG[] = {
     {0x573ce30d9479469aull, 1024, FX_AO_VS},      // FX_AO_BLUR1: the blur across
     {0xb5cc3a5222c072b1ull, 768, FX_AO_VS},       // FX_AO_BLUR2: the blur down
     {0x6dd829724a6c17f2ull, 512, FX_BLOOM_VS},    // FX_BLOOM: the bloom sum
+    {0x32a9540ecb3e0332ull, 1280, FX_BLOOM_VS},   // FX_BRIGHT: the bloom's bright pass
     {0x725cff79c5ea7637ull, 3328, FX_LIGHT_VS},   // FX_LIGHT..: the lighting programs, the day set
     {0xd9b93f8264728846ull, 3584, FX_LIGHT_VS},
     {0x9a2faefe74f5b3dcull, 3584, FX_LIGHT_VS},
@@ -2180,7 +2182,7 @@ static const struct { uint64_t fs; uint32_t len; uint64_t vs; } FX_PROG[] = {
     {0x70a51d62960a0834ull, 3584, FX_NIGHT_VS},
     {0x3d261aac23257586ull, 3584, FX_NIGHT_VS},
 };
-enum { FX_NONE, FX_RAIN, FX_CLOUDS, FX_AO, FX_AO_BLUR1, FX_AO_BLUR2, FX_BLOOM, FX_LIGHT };   // FX_LIGHT and up: lighting
+enum { FX_NONE, FX_RAIN, FX_CLOUDS, FX_AO, FX_AO_BLUR1, FX_AO_BLUR2, FX_BLOOM, FX_BRIGHT, FX_LIGHT };   // FX_LIGHT and up: lighting
 
 static int fx_program(VkExec *ex) {   // FX_*; kept per program serial
     static struct { uint64_t serial; int8_t kind; } memo[4096];
@@ -2319,6 +2321,19 @@ static float bloom_scale(void) {
     return scale;
 }
 
+// The bright pass's four samples lie at the texel's center plus c3[3].xy, c3[3].zw, c3[4].xy and c3[4].zw (texture
+// coordinates; c3[0].zw is one scene pixel): a copy of c3 with them moved by the offset j the scene was drawn with.
+static int bright_copy(VkExec *ex, const float j[2], VkDescriptorBufferInfo *out) {
+    float c3[5 * 4];
+    if (ex->ubo[NVN_STAGE_FS][0].size != sizeof c3 || !fs_c3_read(ex, c3, sizeof c3)) return 0;
+    for (int i = 3 * 4; i < 5 * 4; i++) c3[i] += j[i & 1] * c3[2 + (i & 1)];
+    VkBuffer b;
+    VkDeviceSize o;
+    memcpy(scratch(ex, sizeof c3, &b, &o), c3, sizeof c3);
+    *out = (VkDescriptorBufferInfo){b, o, sizeof c3};
+    return 1;
+}
+
 // The weights are c3[1].xyz of the first 32 bytes, read as they always were. The copy is as big as the game's binding
 // (u->size; 2.0.0 binds 32 bytes, the two vectors its shader reads), so a program that reads more of the block still
 // finds the game's values there: the rest comes from a read of the whole binding. When that read fails, or the binding
@@ -2451,16 +2466,22 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart, uint32
     }
     if (vk_lines_on) vk_lines_draw(ex);   // Target lines: under the game's interface (vk_lines.c)
     int fx_ovr = 0;   // the Effects rows: a c3 copy bound for this draw (Bloom's, the lighting's floor)
+    int bright = 0;   // the bloom's bright pass with its samples moved (vk_bloom.c)
     VkDescriptorBufferInfo fx_info = {0};
     if (has_fs) {
         float bs = bloom_scale();
-        if (bs != 1 || vk_ao_active()) {
+        float jit[2];
+        // the upscaler moved this frame's scene, and the draw is in a pass like the bright pass's: one target, no depth
+        int steady = bs != 0 && ex->pass_ncolor == 1 && !ex->depth.image && vk_bloom_offset(jit);
+        if (bs != 1 || steady || vk_ao_active()) {
             int k = fx_program(ex);
             if (k == FX_AO) {
                 float proj[4] = {0};
                 if (ao_projection(ex, proj) && vk_ao_draw(ex, 1, proj)) return 0;
             } else if (k == FX_AO_BLUR1 || k == FX_AO_BLUR2) {
                 if (vk_ao_draw(ex, k == FX_AO_BLUR1 ? 2 : 3, NULL)) return 0;
+            } else if (k == FX_BRIGHT && steady) {
+                fx_ovr = bright = bright_copy(ex, jit, &fx_info);
             } else if (k == FX_BLOOM && bs != 1) {
                 fx_ovr = bloom_copy(ex, bs, &fx_info);
             } else if (k >= FX_LIGHT) {
@@ -2590,6 +2611,7 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart, uint32
     if (vk_dump_armed) vk_dump_draw(ex, &s, p, info, (uint32_t)count, inst, ind);
     if (vk_hdr_track) vk_hdr_draw(ex, info);
     vk_exec_oq_draw(ex);
+    if (bright) vk_bloom_drawn(ex);
     return 1;
 }
 

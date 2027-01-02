@@ -80,7 +80,7 @@ More: [Mod catalog cards](mod-catalog-cards.md).
 | `game_versions` | up to 8 versions, such as `["2.0.0"]` | any version | the mod is left out |
 | `all_or_nothing` | `true`, `false` | `false`: what fits is used | the mod is left out |
 
-`mods/capabilities.txt` lists the capabilities your build has.
+`mods/capabilities.txt` lists the capabilities your build has, and [this table](mod-capability-list.md) all there are.
 
 More: [All or nothing](mod-all-or-nothing.md) and [Mod state](mod-state.md), "Mods that need a capability".
 

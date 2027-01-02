@@ -13,7 +13,7 @@ typedef struct {
     int tp_cost, power[5], recharge[5]; // by level from 1; the power in percent, the recharge in 1/30 s
     uint16_t buff;                      // the status it puts on (a row of BTL_BuffList)
     uint8_t weapon;                     // the type it needs: 1 to 6 and 13 ranged, 7 to 12 melee, others of a class. 0: the game has no such art
-    uint8_t kind;                       // 1 melee, 2 ranged, 3 debuff, 4 heal, 5 buff, 6 aura
+    uint8_t kind;                       // 1 melee, 2 ranged, 3 debuff, 5 buff or healing, 6 aura, healing ones too (there is no 4)
     uint8_t element;
     int16_t cell;                       // its picture in the sheet icon_arts_inner, 12 a row; -1 none
     uint8_t ring;                       // the one of its weapon in icon_arts_base: 0 melee, 1 ranged, 2 a class's

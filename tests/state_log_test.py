@@ -14,12 +14,15 @@ XCX_DEV_STATE file. No game files.
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
+import zlib
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -336,6 +339,76 @@ class StateLog(unittest.TestCase):
             self.assertIn('"story": %s' % self.expect['story_after'][0], js.read_text(encoding='utf-8'))
         # dev_state.c takes every 2-bit value and a full accepted list: --dev-state never runs out of room
         self.assertGreaterEqual(state_log.dev_state_max(), 0x2000 + 4000 + 1)
+
+
+def base62(data):
+    digits, out = sorted(state_log.DIGIT, key=state_log.DIGIT.get), ''
+    for (v,) in struct.iter_unpack('<I', data + bytes(-len(data) % 4)):
+        out += ''.join(digits[v // 62 ** k % 62] for k in range(5, -1, -1))
+    return out
+
+
+def snapshot(raw, t):
+    c = zlib.compressobj(9, zlib.DEFLATED, -15)
+    data = c.compress(raw) + c.flush()
+    return 'state-store: v1 %d %08x 1/1 %s (save, t=%d)' % (len(data), zlib.crc32(data), base62(data), t)
+
+
+class ReaderTest(unittest.TestCase):
+    """No compiler needed."""
+
+    def test_a_slots_upper_half_is_no_part_of_the_member(self):
+        cross, empty = [0x1 | 0xE06 << 16, 5], [0, 0]
+        one, two, three = [2 | 11 << 8 | 0x1306 << 16, 10], [2 | 12 << 8, 10], [2 | 5 << 8 | 0xFF00 << 16, 10]
+        for slots, party in ((empty * 3, []), (one + two + empty, [11, 12]), (one + two + three, [11, 12, 5])):
+            records = {state_log.PARTY: struct.pack('<8I', *cross, *slots)}
+            st = state_log.State(bytearray(state_log.STORE_SIZE), records, {}, 'load', 1.0, [])
+            self.assertEqual(st.party(), party)
+
+    def test_what_unpacks_to_too_much(self):
+        """A snapshot line, a file in a zip and the lines of a log, each past its limit."""
+        raw = state_log.MAGIC + struct.pack('<I', state_log.STORE_SIZE) + bytes(state_log.STORE_SIZE)
+        good, huge = snapshot(raw, 1), snapshot(raw + bytes(state_log.PAYLOAD_MAX), 2)
+        self.assertEqual(state_log.parse([good, huge]).t, 1, 'the one before it stands in')
+        with self.assertRaises(SystemExit):
+            state_log.parse([huge])
+        with tempfile.TemporaryDirectory() as d:
+            log, z = Path(d) / 'xcx.log', Path(d) / 'r.zip'
+            text = 'other\n' * 50 + good + '\n'
+            log.write_text(text, encoding='utf-8')
+            with zipfile.ZipFile(z, 'w') as f:
+                f.writestr('logs/xcx.log', text)
+            for path in log, z:
+                self.assertEqual(state_log.read_inputs(path, 'last')[0][0], [good], 'only the lines of the state')
+                with mock.patch.object(state_log, 'KEPT_MAX', len(good)), self.assertRaises(state_log.Refused):
+                    state_log.read_inputs(path, 'last')
+            with mock.patch.object(state_log, 'FILE_MAX', len(text) - 1), self.assertRaises(state_log.Refused):
+                state_log.read_inputs(z, 'last')
+            with zipfile.ZipFile(z, 'w', zipfile.ZIP_BZIP2) as f:
+                f.writestr('logs/xcx.log', text)
+            with self.assertRaises(state_log.Refused):
+                state_log.read_inputs(z, 'last')
+            log.write_text('state-change: t=2.0' + ' 1:1 0>1' * 5000, encoding='utf-8')
+            self.assertLessEqual(max(map(len, state_log.read_inputs(log, 'last')[0][0])), state_log.LINE_MAX)
+        changes = ['state-change: t=%d.0 1:5 0>1 1:6 0>1' % t for t in (2, 3)]
+        with mock.patch.object(state_log, 'CHANGES_MAX', 4):
+            self.assertEqual(len(state_log.parse([good, *changes]).changes), 4)
+        with mock.patch.object(state_log, 'CHANGES_MAX', 3), self.assertRaises(state_log.Refused):
+            state_log.parse([good, *changes])
+
+    def test_a_crash_read_from_a_file(self):
+        """The lines that say where a crash is are kept too: nothing after FATAL, and a crash.txt's block alone."""
+        raw = state_log.MAGIC + struct.pack('<I', state_log.STORE_SIZE) + bytes(state_log.STORE_SIZE)
+        good, change = snapshot(raw, 1), 'state-change: t=%d.0 1:%d 0>1'
+        with tempfile.TemporaryDirectory() as d:
+            for name, lines, found in (
+                    ('xcx.log', [good, change % (2, 5), 'FATAL: stop', change % (3, 6)], [5]),
+                    ('crash.txt', [good, change % (2, 8), 'FATAL: stop', 'Game state (state_log)', good,
+                                   change % (3, 9)], [9])):
+                path = Path(d) / name
+                path.write_text('\n'.join(lines), encoding='utf-8')
+                st = state_log.parse(state_log.read_inputs(path, 'crash')[0][0], 'crash')
+                self.assertEqual([c[2] for c in st.changes], found, name)
 
 
 if __name__ == '__main__':

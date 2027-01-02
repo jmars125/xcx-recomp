@@ -18,6 +18,10 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import gather_changelog as gc  # noqa: E402
 
 
+ABLE = ('{"format": 1, "names": [\n  {"name": "old", "kind": "capability", "since": "0.1.0", "what": "Old.", "docs": "docs/mod-state.md"},\n'
+        '  {"name": "new", "kind": "capability", "since": null, "what": "New.", "docs": "docs/mod-state.md"}\n]}\n')
+
+
 class Folder:
     """A temporary changelog folder with the given {file name: text}."""
 
@@ -30,12 +34,15 @@ class Folder:
             (self.dir / name).write_text(text, encoding='utf-8')
         self.changelog = Path(self.tmp.name) / 'CHANGELOG.md'
         self.mods = Path(self.tmp.name) / 'mods'   # none: the shipped ones have their own test below
+        self.able, self.table = Path(self.tmp.name) / 'mod-capabilities.json', Path(self.tmp.name) / 'mod-capability-list.md'
+        self.able.write_text(ABLE, encoding='utf-8', newline='\n')
+        self.only = ['--capabilities', str(self.able), '--capability-table', str(self.table)]
 
     def run(self, *args):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             code = gc.main(['--dir', str(self.dir), '--changelog', str(self.changelog), '--mods', str(self.mods),
-                            '--notes', str(self.changelog.with_name('release-notes.json')), *args])
+                            '--notes', str(self.changelog.with_name('release-notes.json')), *self.only, *args])
         return code, out.getvalue(), err.getvalue()
 
     def __enter__(self):
@@ -229,6 +236,26 @@ class GatherTest(unittest.TestCase):
         self.assertIn('**Documentation**\n- The Bloom page shows each amount (#280, by A)\n\n'
                       '**Internal**\n- A dev-only state setter (XCX_DEV_STATE) (#276)\n', text)
         self.assertNotIn('<!--', text)
+
+    def test_release_fills_in_what_mods_can_ask_for(self):
+        with Folder({'5.md': 'area: Mods\n- Five (#5)\n'}) as f:
+            code, _, err = f.run('--release', '0.2.0-rc1')
+            self.assertEqual((code, f.able.read_text(encoding='utf-8')), (0, ABLE))   # a candidate fills in nothing
+            self.assertIn('New for mods in 0.2.0: new.', err)
+            self.assertFalse(f.table.exists())
+            code, _, err = f.run('--release', '0.2.0')
+            self.assertEqual((code, f.able.read_text(encoding='utf-8')), (0, ABLE.replace('null', '"0.2.0"')))
+            self.assertIn('New for mods in 0.2.0: new.', err)
+            self.assertIn('| [`new`](mod-state.md) | New. | 0.2.0 |', f.table.read_text(encoding='utf-8'))
+
+    def test_a_wrong_list_stops_release_before_any_change(self):
+        with Folder({'5.md': 'area: Mods\n- Five (#5)\n'}) as f:
+            guessed = ABLE.replace('null', '"0.3.0"')
+            f.able.write_text(guessed, encoding='utf-8', newline='\n')
+            code, _, err = f.run('--release', '0.2.0')
+            self.assertEqual((code, f.changelog.exists(), (f.dir / '5.md').exists(), f.table.exists()), (1, False, True, False))
+            self.assertEqual(f.able.read_text(encoding='utf-8'), guessed)
+            self.assertIn('capability new: since is 0.3.0, and this is 0.2.0', err)
 
     def test_release_creates_changelog(self):
         with Folder({'5.md': 'area: Mods\n- Five (#5)\n'}) as f:

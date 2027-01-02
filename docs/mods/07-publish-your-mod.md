@@ -190,6 +190,16 @@ be downloaded from its own page waits for the player to fetch the new file.
 [What decides that](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-catalog/installing.md#updates).
 Settings and saves are kept.
 
+## When players see it
+
+A mod that only needs what the newest release has is in the Mod Catalog once its pull request is merged. If it needs something that is
+in no release yet, the library takes it and holds it back. It appears by itself with the first release that has everything
+it needs, so you don't have to wait with a new mod, nor come back later. An update of a mod that is listed already is different: its pull
+request stays open until a release has what the update needs, so that players keep the version they can use.
+
+The library goes by the names in `requires`, `features` and `build`, and by your files.
+[Name what your mod needs](04-compatibility.md#name-what-your-mod-needs) has the table of names, and what it means when one is deprecated.
+
 ## Players on an older version
 
 The library keeps older lists for XCX Recomp before 0.3.0, and leaves out of them what those versions can't install. They still get:

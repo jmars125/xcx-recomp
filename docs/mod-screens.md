@@ -141,7 +141,7 @@ Facts, the game's names and its pictures are newer than pages: a mod that uses t
 | `PC_ART` | a character | a place, from 0 | the learned art there; 0 past the last |
 | `PC_ART_LEVEL` | a character | an art | 0 when it is not learned |
 | `PC_PALETTE` | a character | a slot, 0 to 7 | its art, 0 for an empty slot |
-| `ART_KIND` | an art | | 1 melee, 2 ranged, 3 debuff, 4 heal, 5 buff, 6 aura |
+| `ART_KIND` | an art | | 1 melee, 2 ranged, 3 debuff, 5 buff or healing, 6 aura, healing ones too (there is no 4) |
 | `ART_BUFF`, `ART_ELEMENT`, `ART_TP_COST` | an art | | the status it puts on, its element, the TP it costs |
 | `ART_WEAPON` | an art | | the weapon type it needs: 1 to 6 and 13 are ranged, 7 to 12 melee, others a class's own; 0 for an art the game does not have |
 | `ART_POWER`, `ART_RECHARGE` | an art | a level, 1 to 5 | percent, and thirtieths of a second |

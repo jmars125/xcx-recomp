@@ -86,8 +86,8 @@ void vk_upscale_init(void) {
 // So: the G-buffer arms the frame with the light target and the scene depth; the scene's draws (with that depth) are
 // jittered until the first light-only pass; the upscaler runs when the scaling pass begins, on the post-processed light
 // target (LDR), writes the output-sized picture into the pass's target, and the pass's first draw, the FXAA, is
-// skipped. The interface is never jittered nor passed through the upscaler. Bloom and the tonemap take the jittered
-// picture as it is.
+// skipped. The interface is never jittered nor passed through the upscaler. The tonemap takes the jittered picture as it
+// is; the bloom would flicker with the offset and is held steady (vk_bloom.c).
 #define SCENE_MIN_W 320u
 #define CAM_SIZE 0x300u   // the scene camera block, vertex stage c3
 #define CAM_VP 0x70u      // its rows 7-10: the view-projection (rows 3-6 the projection, rows 0-2 the view)
@@ -109,12 +109,12 @@ static struct {
     uint64_t evals, frames_missed, mv_frames, no_cam, holds;
     // jitter
     float jx, jy, ux, uy;        // the offset the next scene draws take / this frame's took (render pixels)
-    uint32_t jframe;
+    uint32_t jframe, phases;     // phases: the offsets' cycle, in frames
     int jit_ok, jit_used, want;
     uint64_t hold_until_ns;      // wall-clock expiry of a missed-upscaler jitter hold (1 s)
     // camera
     double cam[16], cam_prev[16];   // this and last frame's view-projection, rows
-    float znear, zfar, fovy;     // from this frame's projection (with cam_ok), for VkUpscaleEval
+    float znear, zfar, fovy;     // from this frame's projection (with cam_ok)
     int cam_ok, prev_ok;
     uint64_t cam_addr;           // this frame's scene camera block (vertex c3), 0: none seen
     VkBuffer camb;               // two CAM_SIZE slots: this frame's camera block and last frame's (per-object motion)
@@ -416,6 +416,28 @@ static int inv4(const double m[16], double o[16]) {
     return 1;
 }
 
+int vk_upscale_camera_still(void) {
+    double ci[16];
+    if (!D.cam_ok || !D.prev_ok || D.znear <= 0 || D.zfar <= D.znear || !inv4(D.cam, ci)) return 0;
+    const double n = D.znear, f = D.zfar, limit = 0.25;
+    for (int i = 0; i < 10; i++) {   // the middle and the corners of the picture, at each distance
+        double d = i < 5 ? 10.0 : f < 1e5 ? f : 1e5;
+        int c = i % 5;
+        double p[4] = {c ? (c & 1 ? 1 : -1) : 0, c ? (c & 2 ? 1 : -1) : 0,
+                       (f + n) / (f - n) - 2 * n * (f / (f - n)) / d, 1};
+        double w[4] = {0}, q[4] = {0};
+        for (int r = 0; r < 4; r++)
+            for (int k = 0; k < 4; k++) w[r] += ci[r * 4 + k] * p[k];
+        for (int r = 0; r < 4; r++)
+            for (int k = 0; k < 4; k++) q[r] += D.cam_prev[r * 4 + k] * w[k];
+        if (q[3] / w[3] <= 0) return 0;
+        if (fabs(q[0] / q[3] - p[0]) * 0.5 * D.color.width > limit ||
+            fabs(q[1] / q[3] - p[1]) * 0.5 * D.color.height > limit)
+            return 0;
+    }
+    return 1;
+}
+
 // 0: no motion this frame (no camera, or none last frame; when wants_r32_depth is set, mv_pass still runs to zero
 // motion and export R32F depth so the caller skips the clear).
 static void camera_history(VkCommandBuffer cb);
@@ -529,6 +551,7 @@ static void next_jitter(uint32_t w, uint32_t ow) {
     if (phases < 16) phases = 16;
     if (phases > 72) phases = 72;
     uint32_t i = D.jframe++ % phases + 1;
+    D.phases = phases;
     D.jx = halton(i, 2) - 0.5f, D.jy = halton(i, 3) - 0.5f;
     D.jit_ok = (!D.hold_until_ns || plat_now_ns() >= D.hold_until_ns) && !nj;
 }
@@ -539,11 +562,18 @@ void vk_upscale_viewport(VkViewport *v) {
     D.ux = D.jx, D.uy = D.jy, D.jit_used = 1;
 }
 
+int vk_upscale_jitter(float j[2], uint32_t *phases) {
+    if (!dl_active() || !D.jit_used || D.done) return 0;
+    j[0] = D.ux, j[1] = D.uy, *phases = D.phases;
+    return 1;
+}
+
 static int depth32(VkFormat f) { return f == VK_FORMAT_D32_SFLOAT || f == VK_FORMAT_D32_SFLOAT_S8_UINT; }
 
 // The near and far planes and the vertical field of view of the camera block's OpenGL projection (rows 3-6, p its first
 // float): row 4 is (0, 1 / tan(fovy / 2), cy, 0), row 5 (0, 0, a, b) with a = -(f + n) / (f - n), b = -2fn / (f - n),
-// so n = b / (a - 1) and f = b / (a + 1), infinite (FLT_MAX) when a is -1. Only a backend reads them (VkUpscaleEval).
+// so n = b / (a - 1) and f = b / (a + 1), infinite (FLT_MAX) when a is -1. For a backend
+// (VkUpscaleEval) and vk_upscale_camera_still.
 static void cam_planes(const float *p) {
     float sy = p[4 + 1], a = p[8 + 2], b = p[8 + 3];
     D.fovy = sy > 0 ? 2.0f * atanf(1.0f / sy) : 0.0f;

@@ -6,7 +6,7 @@
 
 enum { ROWS = 11, ARTS = 170, KINDS = 7, SORTS = 3, WHITE = 0xf0f4faff, SOFT = 0xa8b4c4ff, CYAN = 0x90e0f0ff, GOLD = 0xf0c85aff };
 enum { BY_GAME, BY_POWER, BY_COOLDOWN };
-static const char *const kind_name[KINDS] = {"{kind-all}", "{kind-melee}", "{kind-ranged}", "{kind-debuff}", "{kind-heal}", "{kind-buff}", "{kind-aura}"};
+static const char *const kind_name[KINDS] = {"{kind-all}", "{kind-melee}", "{kind-ranged}", "{kind-debuff}", "" /* no art has 4 */, "{kind-buff}", "{kind-aura}"};
 static const char *const sort_name[SORTS] = {"{sort-game}", "{sort-power}", "{sort-cooldown}"};
 
 static uint32_t member, kind, sort, at, top, popup;   // what the player has chosen
@@ -73,7 +73,7 @@ void MOD_EXPORT(screen_input)(uint32_t down, uint32_t held) {
     }
     if (down & PAD_B) screen_close();
     if (down & (PAD_L | PAD_R) && all) member = (member + (down & PAD_R ? 1 : all - 1)) % all, stale = 1;
-    if (down & PAD_X) kind = (kind + 1) % KINDS, stale = 1;
+    if (down & PAD_X) kind = kind == 3 ? 5 : (kind + 1) % KINDS, stale = 1;
     if (down & PAD_Y) sort = (sort + 1) % SORTS, stale = 1;
     if (stale) return;   // the list on the screen is no longer the one meant
     if (down & PAD_A && n) popup = 1;

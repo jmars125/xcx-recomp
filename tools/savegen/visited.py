@@ -15,7 +15,8 @@ The rules, checked against 77 real saves of 8 players, given only the missions a
   A step before it can lead there too, and leaves it closed. None of these seven boxes has a segment of the map.
 - whoever opened a box was there too.
 - a segment a mission clears is cleared exactly when that mission is finished (world.py).
-FrontierNav sites are left out: they are found with their probe, which world.py writes.
+FrontierNav sites are left out: they are found with their probe, which world.py writes. On a typical map (`--map
+typical`) whoever placed a probe was at its site too: so it is in 2,079 of 2,095 cases in those saves.
 """
 import math
 import struct
@@ -72,9 +73,13 @@ class Visited:
         self.ms, t = ms, ms.g.t
         flag = {r[TEXT_COL].upper(): r['flg'] for r in places.places(t) if r[places.KIND] != SITE_PLACE and r[TEXT_COL]}
         box = {r[TEXT_COL].upper(): i for i, r in t.by_id(BOXES, [TEXT_COL]).items() if r[TEXT_COL]}
-        self.areas, self.boxes = {}, {}         # map -> [(place flag, Area)]; treasure box -> (map, position)
+        site = {r[TEXT_COL].upper(): r['flg'] for r in places.places(t) if r[places.KIND] == SITE_PLACE and r[TEXT_COL]}
+        # map -> [(place flag, Area)]; treasure box -> (map, position); a FrontierNav site's place flag -> the same
+        self.areas, self.boxes, self.sites = {}, {}, {}
         for m in MAPS.values():
-            self.areas[m] = [(flag[name], Area(*where)) for name, *where in self._file(m, 'location') if name in flag]
+            located = self._file(m, 'location')
+            self.areas[m] = [(flag[name], Area(*where)) for name, *where in located if name in flag]
+            self.sites.update({site[name]: (m, at) for name, at, _, _ in located if name in site})
             self.boxes.update({box[name]: (m, at) for name, at, _, _ in self._file(m, 'tboxpop') if name in box})
 
     def _file(self, m, kind):
@@ -103,7 +108,8 @@ class Visited:
 
 
 def apply(st, ms):
-    """Write what follows from the state's finished missions and steps, and from the treasure boxes it has opened."""
+    """Write what follows from the state's finished missions and steps, from the treasure boxes it has opened, and on a
+    typical map from its probes."""
     v, g = Visited(ms), st.g
     found, opened, segments = set(), set(), 0
     for row, r in g.q.items():
@@ -116,6 +122,9 @@ def apply(st, ms):
     st.flags.update({(1, BOX_OPENED + b): 1 for b in opened})
     for b, (m, at) in v.boxes.items():
         if st.flags.get((1, BOX_OPENED + b)):
+            found |= v.at(m, at)
+    for f, (m, at) in v.sites.items():      # whoever placed a probe was there; only told of a typical map
+        if m in [MAPS[z] for z in st.typical] and st.flags.get((1, f)):
             found |= v.at(m, at)
     new = [f for f in found if not st.flags.get((1, f))]
     st.flags.update({(1, f): 1 for f in new})

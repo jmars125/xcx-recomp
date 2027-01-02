@@ -1,10 +1,65 @@
 # 04 · Compatibility and troubleshooting
 
-## Versions and capabilities
+## Name what your mod needs
+
+Your mod says in `requires` what it needs from the game, and the game leaves it out when something is missing. You name what your mod
+uses, never a release:
+
+```json
+{"id": "my-mod", "version": "1.0.0", "requires": ["mod-rules", "settings-pages"]}
+```
+
+[What a mod can ask of the game](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-capability-list.md) has every
+name, what it gives you, and the first release that has it. That page is always the newest, so it also has names that aren't in
+any release yet.
+
+[`--check-mod`](06-test-your-mod.md#check-the-files) finds a name the game doesn't have, and some of those you left out. It can't see all that a script
+uses, so go through the table once yourself. Without the name, players with an older game get a mod that loads and then doesn't
+work.
+
+`features` and `build` aren't enough for that: a game that doesn't know a feature ignores it, and your mod does nothing. Where
+the table has a capability of the same name, put it in `requires` too, and for `build` always `mod-builds`.
+
+`requires` in a `mod.ini` is something else: it names other Lua mods. A mod that needs names from the table has a `mod.json` and
+[no `mod.ini`](07-publish-your-mod.md#a-modjson-instead-of-a-modini).
+
+### When players see your mod
+
+For a new mod in the [library](07-publish-your-mod.md), the names decide:
+
+| What your mod needs is | Players |
+|---|---|
+| in their game | can install it |
+| in a newer release than theirs | see it grayed, with the note that it needs a newer XCX Recomp. Updating the game is enough. Releases before 0.3.0 don't show it. |
+| in no release yet | don't see it. The library can have it already, and it appears by itself once a release has everything it needs. |
+
+You don't have to do anything for that release, nor know which one it will be. To try such a mod before, you need a release
+candidate that has the name or a game built from `master`.
+
+An **update** of a mod that is in the library already can't wait there, since players would lose the version they can install. Its pull
+request stays open until a release has what the update needs.
+
+### When a name is deprecated or removed
+
+Now and then something is replaced by a better way. You get time to change your mod:
+
+1. **Deprecated:** everything works as before. The table says what to use instead, links a guide that shows a mod before
+   and after, and names the earliest release that can be without it. That is at least one minor later than the first
+   release that calls it deprecated, such as 0.9.0 for a name deprecated in 0.8.0.
+2. **Removed:** a game without the name leaves out a mod that still requires it. Your players keep their settings and what your mod saved,
+   and have both again with a version that uses the replacement.
+
+To move, follow the guide, change the names in `requires`, [test your mod](06-test-your-mod.md) and publish it as an
+update. Keep your mod's id and the names of its settings and values.
+
+A removed name never comes back with another meaning, and a name that is there doesn't change what it does in a way that breaks your
+mod. The one exception to the notice is something that damages saves or is a security hole: that goes at once, and the table says why.
+
+## Versions and interfaces
 
 The package manifest requires `api=1` or `api=2` (game events and actions, [lua-mods.md](../lua-mods.md); releases 0.2.0 and 0.2.1 accept only `api=1`), `language=lua55-basic-v1` and a three-component numeric package version. Settings schema 1 and optional action declarations use the existing Lua API 1. Menu registration has its own explicit version 1 and location `online`. Native lifecycle ABI 1.0 and command/status ABI 2.0 are distinct exact-version C interfaces; neither silently falls back. Provider manifest schema 2 requires the generic host-service and actual game version when you select that schema. Schema 1 does not carry those compatibility fields. Source-only packages have no native ABI/build requirement.
 
-| Capability | Status | Boundary |
+| Part | Status | Boundary |
 | --- | --- | --- |
 | Source package discovery/activation, bounded Lua startup/events and shutdown | Implemented; experimental API | Restricted per-owner state, startup loading |
 | Typed settings, Retry save, copied action/status pages | Implemented; experimental API | The **Settings** tab of the mod's page in the Mod Catalog; eight fields/eight actions |

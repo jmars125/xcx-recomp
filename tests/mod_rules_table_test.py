@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RT = ROOT / 'runtime'
 sys.path.insert(0, str(ROOT / 'tools'))
 import gen_mod_rules   # noqa: E402
+import mod_capabilities   # noqa: E402
 
 RULES = gen_mod_rules.read()
 TYPES = RULES['types']
@@ -106,9 +107,9 @@ class RulesTableTest(unittest.TestCase):
         # no other file registers any; mod_state.c has the build's own, mod_rules.c one for each question
         self.assertEqual({p.name for p in RT.glob('*.c') if re.search(r'^\s+mod_capability_set\(', p.read_text(encoding='utf-8'), re.M)},
                          {*names, 'mod_state.c', 'mod_rules.c'})
-        questions = re.search(r'\bquestions\[.*?\] = \{(.*?)\n\};', code('mod_rules.c'), re.S)[1]
-        every = names['boot.c'] | {n for n, _ in call.findall(code('mod_state.c')) if n} | {
-            f'{kind}-{q}' for q in re.findall(r'\] = \{"([a-z-]+)"', questions) for kind in ('answer', 'ask')}
+        # the list has what mod_check.c registers when it runs (mod_check_test.py)
+        every = {e['name'] for e in mod_capabilities.parse(mod_capabilities.SOURCE.read_text(encoding='utf-8'))['names']
+                 if e['kind'] == 'capability' and 'removed' not in e}
         good = json.loads((ROOT / 'tools/data/mod-check/cases/good-requires/mod/mod.json').read_text(encoding='utf-8'))
         self.assertEqual(set(good['requires']), every)
 

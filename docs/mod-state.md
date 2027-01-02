@@ -266,9 +266,8 @@ that a player turns off like any other:
   priority list owns it (`mod_state_feature` in `runtime/mod_state.h`). The mod needs no game files, and without any it switches while the
   game runs, whoever made it; one whose files the game makes ([mod-builds.md](mod-builds.md)) is used from the next start after they are made. A
   feature's choices come from that mod's settings page. To tune the feature, it can change the game tables the feature reads, which the bdat merge combines like any other change
-  ([bdat-merge.md](bdat-merge.md)). The runtime's are in `runtime/mod_features.h`, each with whether it follows the switch at once; among
-  them are `enemy-index-stages` ([enemy-index-stages.md](enemy-index-stages.md)), `creator-hairstyles`
-  ([character-creator.md](character-creator.md)) and `creator-facial-hair` ([character-creator-beards.md](character-creator-beards.md)).
+  ([bdat-merge.md](bdat-merge.md)). [The table](mod-capability-list.md#features) has the
+  runtime's; `runtime/mod_features.h` says of each whether it follows the switch at once.
   A mod that names one the game doesn't have waits for the next start, and the log says so; `requires` is what keeps it off.
 - **Options and answered flags.** A mod can give the features it names numbers in `mod.json` (`"options"`), and the
   feature can answer the mod's flags and hear them being set, so the mod's tables and scripts talk with it through the
@@ -299,16 +298,10 @@ may lack, or has switched off. Such a mod says so in its `mod.json`:
 - **Capabilities** are names the runtime's own code registers, on or off (`mod_capability_set` in
   `runtime/mod_state.h`); a name follows the mod id rule, and a build has at most 32. Which ones a build has, and when
   each is on, is up to the code that registers it, at boot before the game opens its first file (`runtime/boot.c` is
-  the place). The mod loader keeps no list of its own. This build registers these, always on: `row-keys`
-  ([mod-ids.md](mod-ids.md), "Row keys"), `row-like` ([bdat-merge.md](bdat-merge.md), "Tables of only some rows"),
-  `row-remove` (the same, "Removed rows"), `flag-answers` ([mod-flag-answers.md](mod-flag-answers.md)),
-  `settings-pages`, `setting-flags` and `setting-variants` ([mod-settings.md](mod-settings.md)), `saved-names`
-  ("Renaming a saved value" above), `patch-names`
-  ([file-patches.md](file-patches.md), "Numbers of the mod's own flags"), and `wasm-mods` and `wasm-draw` ([wasm-mods.md](wasm-mods.md));
-  and `mod-tutorials` ([tutorials.md](tutorials.md#from-any-mod)), `game-events`, `chest-events`, `mod-rules`, `answer-chest-bonus`
-  and `ask-chest-bonus` ([mod-logic.md](mod-logic.md)), `mod-screens`, `page-closed`, `game-facts` and `party-list` ([mod-screens.md](mod-screens.md)), `mod-choices` ([mod-choices.md](mod-choices.md)),
-  `creator-hairstyles` ([character-creator.md](character-creator.md)) and `creator-facial-hair`
-  ([character-creator-beards.md](character-creator-beards.md)), on for the 2.0.0 game only. Capabilities are not other mods:
+  the place). The mod loader keeps no list of its own. [What a mod can ask of the game](mod-capability-list.md) has every
+  name with the first release that has it, and [Capabilities](mod-capabilities.md) says how one is added, deprecated and
+  removed. Those registered in `mod_capabilities_builtin` are always on; the others need the 2.0.0 game or a build with the
+  hooks they use. Capabilities are not other mods:
   `requires` here names no mod (unlike `requires=` in a Lua mod's `mod.ini`, which lists the mods it needs), and a mod
   id written there is a capability no build has, so the mod is never loaded.
 - **A mod whose requirement is unknown to this build, or off, is left out as if it were turned off.** Each time

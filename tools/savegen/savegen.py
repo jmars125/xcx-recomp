@@ -150,6 +150,7 @@ class State:
         self.mission_items = {}    # (item type, id) -> count granted for it
         self.party_level = None    # the level the map goes by (set_levels)
         self.map = {}              # the report's `map` (world.apply)
+        self.typical = []          # the continents `--map typical` filled
 
     def set_mission(self, mid, value, why):
         r = self.g.q[mid]
@@ -679,7 +680,7 @@ def make_state(game, a):
         asks = [*st.map_asks, *world.finished_asks(st, left.task)]
         met = {(why, COND_TYPES[ty]) for why, ty, _ in st.map_asks}         # what can't be met is reported again
         st.bypassed = [b for b in st.bypassed if b not in met]
-    st.map = world.apply(st, {k: getattr(a, k) for k in world.KEYS}, game.t, asks, difficulty.sites)
+    st.map = world.apply(st, {k: getattr(a, k) for k in world.KEYS}, game.t, asks, difficulty)
     if a.learned != 'off' and a.game:
         visited.apply(st, missions.Missions(game, a.game))      # after the map options: they open boxes too
     for key in st.started:

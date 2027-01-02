@@ -43,6 +43,8 @@ goes on while the top one asks. A controller that is turned off comes back to th
 controllers of the same model can't be told apart after both were off: choose again if they come back swapped.
 
 The keyboard and mouse belong to the half that chose them, also after a change; the half on a controller ignores them.
+The mouse cursor hides over a half while its player uses a controller, but not when the other half has the keyboard and
+mouse: the controller then never hides that player's cursor, wherever it is. The mouse camera still does.
 The player on the controller opens their own F1 menu with View and Menu (Minus and Plus) together.
 
 ## The second player's save

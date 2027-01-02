@@ -9,7 +9,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNTIME = ROOT / 'runtime'
-SKIP = {'mod_state.c', 'mod_state.h', 'mod_switch.c', 'mod_switch.h'}   # the calls themselves
 
 
 def listed():
@@ -17,33 +16,53 @@ def listed():
     return dict(re.findall(r'\{"([a-z][a-z0-9._-]*)", ([01])\}', text))
 
 
-def asked():
-    """The names in ModSwitch's .feature and in the calls of mod_state_feature, a macro's name looked up."""
-    files = {p.relative_to(RUNTIME).as_posix(): p.read_text(encoding='utf-8') for p in RUNTIME.rglob('*')
-             if p.suffix in ('.c', '.h', '.cpp', '.inc') and p.name not in SKIP}
-    macros = {name: value for text in files.values() for name, value in re.findall(r'#define (\w+) +"([^"]*)"', text)}
-    found, unread = {}, []
-    for path, text in files.items():
-        text = re.sub(r'//[^\n]*', '', text)
-        asks = re.findall(r'\bmod_state_feature\(\s*([^,)]+)', text)
-        switches = re.findall(r'\bModSwitch\s+\w+(?:\[\w*\])?\s*=\s*\{([^}]*)\}', text)
-        for body in switches:
-            named = re.search(r'\.feature\s*=\s*([^,]+)', body)
-            asks.append(named[1] if named else body.split(',')[0])
-        for what in map(str.strip, asks):
-            name = what[1:-1] if re.fullmatch(r'"[^"]*"', what) else macros.get(what)
-            if name is None:
-                unread.append((path, what))
-            else:
-                found.setdefault(name, path)
-    return found, unread
+def without_comments(text):
+    return re.sub(r'"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*.*?\*/', lambda m: m[0] if m[0][0] == '"' else ' ', text, flags=re.S)
+
+
+def features_asked(files):
+    """The features the runtime's code asks for, read from the calls. files: {name: text}. An argument it
+    can't read is an error, so that a new way to ask doesn't go unseen."""
+    files = {name: without_comments(text) for name, text in files.items()}
+    words, found = {}, set()
+    for text in files.values():
+        for word, value in re.findall(r'^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+"([^"]*)"', text, re.M):
+            words.setdefault(word, set()).add(value)
+
+    def take(name, said):
+        said = said.strip()
+        word = re.fullmatch(r'"([^"]*)"', said)
+        if not word and len(words.get(said, ())) != 1:
+            raise AssertionError(f'{name}: which feature is {said}? Name it with a text or a #define of one, the same everywhere')
+        found.add(word[1] if word else next(iter(words[said])))
+
+    for name, text in files.items():
+        for said in re.findall(r'(?<!int )\bmod_state_(?:feature(?!s)|option)\w*\s*\(([^,)]*)', text):
+            if not (name == 'mod_switch.c' and said == 's->feature'):   # the features of the ModSwitch below
+                take(name, said)
+        for m in re.finditer(r'\bModSwitch\s+\w+\s*(?:\[[^\]]*\])?\s*([=;][^;]*)', text):   # a variable, not a pointer
+            said = re.findall(r'\.feature\s*=\s*([^,}]+)', m[1])
+            if not said:
+                raise AssertionError(f'{name}: a ModSwitch without .feature = ...')
+            for one in said:
+                take(name, one)
+    return found
 
 
 class ModFeaturesTest(unittest.TestCase):
     def test_the_list_is_what_the_code_asks_for(self):
-        found, unread = asked()
-        self.assertEqual(unread, [])   # write the name out, or as a #define of its own, so it is found here
-        self.assertEqual(sorted(listed()), sorted(found), 'runtime/mod_features.h and the code differ')
+        code = {p.relative_to(RUNTIME).as_posix(): p.read_text(encoding='utf-8') for p in sorted(RUNTIME.rglob('*')) if p.suffix in ('.c', '.cpp', '.h', '.inc')}
+        self.assertEqual(sorted(listed()), sorted(features_asked(code)), 'runtime/mod_features.h and the code differ')
+
+    def test_the_search(self):
+        self.assertEqual(features_asked({
+            'a.c': '#define A_FEATURE "a"   // one\nint x(void) { return mod_state_feature(A_FEATURE, NULL, 0) /* mod_state_feature(gone) */; }',
+            'b.c': 'static ModSwitch mod = {.feature = "b", .env = "X"};\nint y(ModSwitch *s);', 'mod_switch.c': 'mod_state_feature(s->feature, NULL, 0)',
+            'c.c': 'mod_state_option("c", key, &v, 1); mod_state_features(all); mod_state_feature_folder("d", at, 9);', 'mod_state.h': 'int mod_state_feature(const char *feature, char *owner, size_t cap);'}), {'a', 'b', 'c', 'd'})
+        for text in ('mod_state_feature(which, NULL, 0)', 'static ModSwitch mod = {name};', 'static ModSwitch mod;', 'static ModSwitch m[2] = {{.feature = which}};',
+                     '#define F "a"\n#define F "b"\nmod_state_feature (F, NULL, 0)'):
+            with self.subTest(text), self.assertRaises(AssertionError):
+                features_asked({'a.c': text})
 
     def test_our_folders_name_known_features(self):
         for path in sorted((ROOT / 'tools/data/builtin-mods').glob('*/mod.json')):

@@ -57,6 +57,7 @@ TESTS = [
     (['tests/savegen_accepted_test.py', '-v'], BOTH, [], 'the accepted missions ahead of the long blocks of a state'),
     (['tests/savegen_classes_test.py', '-v'], BOTH, [], 'what a class teaches by rank on invented tables'),
     (['tests/savegen_compare_test.py', '-v'], BOTH, [], 'a made save read back and checked against what was asked'),
+    (['tests/savegen_describe_test.py', '-v'], BOTH, [], 'a save or a log described as a recipe, on invented tables'),
     (['tests/hide_malware_comments_test.py', '-v'], BOTH, [],
      'tools/hide_malware_comments.py: which comments it hides, its calls to GitHub, what its workflow may do'),
     (['tests/discord_feed_test.py', '-v'], BOTH, [],
@@ -168,6 +169,7 @@ TESTS = [
     (['tests/plan_cond_test.py', '-v'], BOTH, [], "the test plan's conditions on made-up game values (needs clang)"),
     (['tests/clipboard_text_test.py', '-v'], BOTH, [], "the menu's clipboard text: cut at the size and after a whole character, kept until the next call"),
     (['tests/pad_choice_test.py', '-v'], BOTH, [], "which controller each of two games on one computer uses"),
+    (['tests/cursor_idle_test.py', '-v'], BOTH, [], "when the mouse cursor hides for a player on a controller (needs clang), and on Windows the window's messages"),
     (['tests/start_copy_test.py', '-v'], BOTH, [], "the environment a restarted game gets, and on Linux the same process again"),
     (['tests/coop_wire_test.py', '-v'], BOTH, [], "the co-op datagram's header, and splitting and joining messages"),
     (['tests/coop_hub_test.py', '-v'], BOTH, [], "the co-op hub: a room's members and the forwarding between them"),
@@ -220,6 +222,7 @@ TESTS = [
     (['tests/mod_notes_test.py', '-v'], BOTH, [], "notes for a mod's author: what is wrong in mod.json, mod.ini or the script, "
      'where, and what the game does; against the readers of the card and the settings page'),
     (['tests/mod_rules_table_test.py', '-v'], BOTH, [], "the rules of a mod's files: the game's table is current, and the numbers and names are the readers'"),
+    (['tests/mod_capabilities_test.py', '-v'], BOTH, [], "what mods can ask of the game: the rules for the life of a name, the table for authors, features and install ways"),
     (['tests/mod_check_test.py', '-v'], BOTH, [r'links to files need a privilege on Windows'], "example mods: what the game and Setup do with each, and that the author's notes tell of every loss"),
     (['tests/wasm2c_test.py', '-v'], BOTH, [], "tools/build_wasm2c.py: WABT's files against their pins, and that the built wasm2c needs nothing beside it"),
     (['tests/kill_chain_test.py', '-v'], BOTH, [r'no zig'], "Kill Chain: main.wasm is the one made of its main.c, the game takes it, what it needs"),
@@ -287,6 +290,7 @@ TESTS = [
     (['tests/mod_catalog_docs_test.py', '-v'], BOTH, [], "a mod's README and CHANGELOG as safe Markdown"),
     (['tests/mod_catalog_news_test.py', '-v'], BOTH, [], "what's new in a mod's update, read from the library before it is installed"),
     (['tests/mod_auto_update_test.py', '-v'], BOTH, [r'Windows downloads without curl'], "mods that update by themselves: what is left to the player, failures, a kill, the player in between"),
+    (['tests/mod_withdrawn_test.py', '-v'], BOTH, [], "mods the library withdrew: the records, what is remembered of them and which installed mods they are about"),
     (['tests/mod_catalog_queue_test.py', '-v'], BOTH, [], 'a mod installed with everything it needs, one install after the other'),
     (['tests/mod_catalog_collections_test.py', '-v'], BOTH, [], "the mod catalog's collections: reading them, and what turning one on does"),
     (['tests/mod_catalog_collection_off_test.py', '-v'], BOTH, [], 'which mods a collection turned on, which go off with it, and what the catalog says after'),
@@ -388,6 +392,7 @@ TOGETHER = ['tests/diff/simd.py', 'tests/coop_link_test.py', 'tests/hide_malware
 OTHER_SECONDS = 2
 SECONDS = {
     'tests/mod_archive_test.py': (46, 99),
+    'tests/savegen_describe_test.py': (37, 45),
     'tests/wasm_mod_build_test.py': (24, 70),
     'tests/coop_transport_test.py': (64, 70),
     'tests/mod_journal_test.py': (14, 68),
