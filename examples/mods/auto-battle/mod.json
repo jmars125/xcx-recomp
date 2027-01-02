@@ -1,0 +1,15 @@
+{
+  "id": "auto-battle",
+  "name": "Auto-Battle",
+  "version": "1.0.0",
+  "card": {
+    "author": "TechnoOerba",
+    "tagline": "Hold Minus, and the game fights for you.",
+    "points": ["Hold Minus again to stop.", "The left stick, an art and a foe you pick go first."]
+  },
+  "scope": "save",
+  "coop": "local",
+  "requires": ["game-events", "minus-held", "wasm-mods", "mod-choices"],
+  "script": "main.wasm",
+  "decide": "main.wasm"
+}

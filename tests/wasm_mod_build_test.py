@@ -544,7 +544,7 @@ class Build(unittest.TestCase):
             out[0] = answer
             return says
         self.host = ANSWER(host)   # kept: the library has only its address
-        self.assertEqual((api.abi, api.size), (9, ctypes.sizeof(Api)))
+        self.assertEqual((api.abi, api.size), (10, ctypes.sizeof(Api)))
         api.host(self.host, 77)
         return api
 
@@ -830,7 +830,7 @@ class Build(unittest.TestCase):
 
     def test_what_only_a_decision_may_ask(self):
         own = ('ask_key', 'ask_block', 'answer_block', 'pass')
-        others = [c for c in TABLE['calls'] if c['name'] not in own]
+        others = [c for c in TABLE['calls'] if c['name'] not in (*own, 'shared')]
         body = b''   # choose_squad makes the call the question's key names
         for k, c in enumerate(others):
             args = [z for x in c.get('in', []) for z in {'i32': [0], 'f32': [0.0]}.get(x.split()[0], [0, 0])]
@@ -842,6 +842,11 @@ class Build(unittest.TestCase):
             self.assertEqual(api.start_side(DECIDES, 1000), OK)
             self.assertEqual(api.decide(0, Question(key=k), 10000), WRONG_PLACE, c['name'])
         self.assertEqual(self.asked, [])
+        read = self.shape_calls(('shared', 0, 1, 0, 1)) + b'\x1a'   # in a question, and not as its module starts
+        api = self.load(module(None, more_handlers=[('choose_squad', read)], imports=self.EVERY))
+        self.assertEqual((api.start_side(DECIDES, 1000), api.decide(0, Question(key=1), 10000)), (OK, OK))
+        api = self.load(module(more_handlers=[('choose_squad', b'')], more=[func(read)], start=2, imports=self.EVERY))
+        self.assertEqual((api.start(1000), api.start_side(DECIDES, 1000)), (OK, WRONG_PLACE))
         for name in own:
             args = {'ask_block': (0, 0, 0), 'answer_block': (0, 0)}.get(name, ())
             call = self.shape_calls((name, *args)) + b'\x1a' * (name != 'pass')

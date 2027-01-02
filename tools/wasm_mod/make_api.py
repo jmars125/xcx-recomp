@@ -26,7 +26,7 @@ HEAD = '''// Made by make_api.py from tools/data/mod_calls.json: change it there
 // pixels of the 1280 x 720 page; at most 1024 shapes and 32 KB of text a frame, 512 bytes a text. The game draws the backdrop and reads the pad.
 //
 // A module that decides ("decide" in mod.json, docs/mod-choices.md) exports void f(void) for each question it answers: @asked@. The game
-// asks in the middle of a frame and does what the answer says. "decide" calls are for these. It keeps nothing: every question finds the memory
+// asks in the middle of a frame and does what the answer says. "decide" calls are for these, and shared. It keeps nothing: every question finds the memory
 // as the module's start left it, at most 256 KB, which can't grow. 10,000 steps a question.
 //
 // Each call has a limit of steps. A step is a loop turn or a function call, one more for every 32 lines of C in it; a call here is 32.

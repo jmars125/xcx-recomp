@@ -3,12 +3,14 @@
 // Who may touch what. The modules are loaded and let go on the overlay's thread; a question comes on the game's. The lock is held for a question
 // (bounded by its steps) and here only to put another list in the old one's place, never while a library loads or a line is logged, so the game
 // never waits for a disk. A module that broke in a question says so at the next update: a line in the log costs the game's call more than it.
+// One exception, once a mod: mod_store.c logs a `shared` with a name that can't be one.
 #include "mod_choice.h"
 #include "host.h"
 #include "mod_ids.h"
 #include "mod_json.h"
 #include "mod_state.h"
 #include "mod_status.h"
+#include "mod_store.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
 #include "wasm_kit.h"
@@ -25,6 +27,7 @@ typedef struct {
     char id[64], folder[65], sha[65];   // sha: of its .wasm
     void *lib;
     const WasmModApi *api;
+    ModStore *store;                    // what the mod's parts share: a question may read it
     int8_t place[MOD_CHOICE_KINDS];     // of the question among those its module answers, -1 none
     uint8_t number;                     // mod_choice_ask's
     // under the lock
@@ -33,7 +36,7 @@ typedef struct {
     int tell;                           // it stopped, and nobody was told
 } Decider;
 
-static const char *const names[MOD_CHOICE_KINDS] = {[MOD_CHOICE_SQUAD] = "choose_squad"};
+static const char *const names[MOD_CHOICE_KINDS] = {[MOD_CHOICE_SQUAD] = "choose_squad", [MOD_CHOICE_PLAYER] = "choose_player"};
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static Decider deciders[MOD_CHOICE_MAX];
 static int ndeciders;
@@ -46,13 +49,18 @@ static int noff;
 
 void mod_choice_listen(int kind, void (*changed)(int any)) { listeners[kind] = changed; }
 
-// lock held. gone: one of them stopped or was taken out.
+// lock held. gone: the kinds, a bit each, for which one stopped or was taken out.
+static int kinds_of(const Decider *d) {
+    int all = 0;
+    for (int k = 0; k < MOD_CHOICE_KINDS; k++) all |= (d->place[k] >= 0) << k;
+    return all;
+}
 static void count_live(int gone) {
     for (int k = 0; k < MOD_CHOICE_KINDS; k++) {
         int n = 0;
         for (int i = 0; i < ndeciders; i++) n += deciders[i].live && deciders[i].place[k] >= 0;
         const int was = __atomic_exchange_n(&any[k], n > 0, __ATOMIC_ACQ_REL);
-        if (listeners[k] && (was != (n > 0) || (gone && n))) listeners[k](n > 0);
+        if (listeners[k] && (was != (n > 0) || ((gone >> k & 1) && n))) listeners[k](n > 0);
     }
 }
 
@@ -85,7 +93,7 @@ int mod_choice_ask(int kind, WasmQuestion *q, void (*to)(int who, void *arg), vo
         if (code) {
             d->live = 0, d->code = code, d->steps = steps, d->tell = 1;
             __atomic_store_n(&news, 1, __ATOMIC_RELEASE);
-            count_live(1);
+            count_live(kinds_of(d));
             break;   // the next one in line is asked at the next question, when what this one held is gone
         }
         if (!q->n) continue;
@@ -140,6 +148,7 @@ static void let_go(Decider *d) {
     if (d->tell) rt_log(LOG "%s: stopped: it %s (%u steps)", d->id, wasm_stop_text(d->code, text, sizeof text), d->steps);
     if (d->api) d->api->end(WASM_MOD_DECIDES);
     wasm_lib_close(d->lib, d->id);
+    mod_store_close(d->store);
     rt_log(LOG "%s: off (at most %u steps a question)", d->id, d->most);
 }
 
@@ -154,7 +163,9 @@ static int open_module(Decider *d) {
         for (int i = 0; d->api->questions && d->api->questions[i]; i++)
             if (!strcmp(d->api->questions[i], names[k])) d->place[k] = (int8_t)i, kinds++;
     }
-    if (!kinds) return wasm_lib_close(d->lib, d->id), d->lib = NULL, left_out(d->folder, "its module answers no question the game asks (choose_squad)"), 0;
+    if (!kinds) return wasm_lib_close(d->lib, d->id), d->lib = NULL, left_out(d->folder, "its module answers no question the game asks (choose_squad, choose_player)"), 0;
+    d->store = mod_store_open(d->id);
+    d->api->keep_host(WASM_MOD_DECIDES, mod_store_answer, d->store);
     if (!++number) number = 1;
     d->number = number;
     d->live = start(d);
@@ -181,15 +192,15 @@ static void read_mods(void) {
     }
     // Out with the ones that left, for the game first: whoever stays keeps its library.
     plat_mutex_lock(&lock);
-    int stay = 0;
+    int stay = 0, left = 0;
     for (int i = 0; i < ndeciders; i++) {
         int k = 0;
         while (k < count && (strcmp(next[k].id, deciders[i].id) || strcmp(next[k].sha, deciders[i].sha))) k++;
         if (k < count) deciders[stay++] = deciders[i];
-        else gone[ngone++] = deciders[i];
+        else gone[ngone++] = deciders[i], left |= kinds_of(&deciders[i]);
     }
     ndeciders = stay;
-    if (ngone) count_live(1);
+    if (ngone) count_live(left);
     plat_mutex_unlock(&lock);
     for (int i = 0; i < ngone; i++) let_go(&gone[i]);
     // Then the new ones are loaded, and all are put in load order.

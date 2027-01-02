@@ -30,7 +30,7 @@ class ModChoice(unittest.TestCase):
         own_key(type(self))
         env = dict(os.environ, PATH=str(Path(CC).parent) + os.pathsep + os.environ['PATH'])
         wasm2c = os.environ.get('XCX_WASM2C') or build_wasm2c.build(Path(CC).with_name('clang++' + build_wasm2c.EXE), root / ('wasm2c' + build_wasm2c.EXE))
-        sources = {name: (ROOT / 'examples' / 'mods' / name / 'main.c', ()) for name in ('heal-first', 'focus-fire')}
+        sources = {name: (ROOT / 'examples' / 'mods' / name / 'main.c', ()) for name in ('heal-first', 'focus-fire', 'auto-battle')}
         sources |= {f'odd{k}': (ROOT / 'tests' / 'mod_choice' / 'odd.c', (f'-DODD={k}',)) for k in range(12)}
 
         def mod(name, wasm=None, **more):
@@ -49,7 +49,7 @@ class ModChoice(unittest.TestCase):
         exe = root / 'check.exe'
         with ThreadPoolExecutor(4) as pool:
             host = pool.submit(subprocess.run, [CC, '-O2', '-std=gnu11', '-Wall', '-Wextra', '-Wno-sign-compare', '-Wno-missing-field-initializers', '-I', R, '-I', ROOT / 'tools' / 'wasm_mod',
-                                                ROOT / 'tests' / 'mod_choice' / 'check.c', *(R / f'{n}.c' for n in ('wasm_lib', 'wasm_key', 'wasm_kit', 'sha256', 'platform/common',
+                                                ROOT / 'tests' / 'mod_choice' / 'check.c', *(R / f'{n}.c' for n in ('mod_store', 'wasm_lib', 'wasm_key', 'wasm_kit', 'sha256', 'platform/common',
                                                                                                                     'platform/win32' if WIN else 'platform/linux')), '-o', exe,
                                                 *(['-static', '-lbcrypt', '-lwinmm'] if WIN else ['-lm', '-lpthread', '-ldl'])], check=True, env=env)
             list(pool.map(built, sources))

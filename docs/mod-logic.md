@@ -17,11 +17,11 @@ What a mod may rely on, and what it may not, is in [lua-mods.md](lua-mods.md), "
 
 Code: `runtime/mod_events.c` (events and the action queue), `runtime/mod_rules.c` (rules and answers), `runtime/chest_roll.c`
 (the chest rank roll, which asks for an answer), `runtime/game_watch.c`
-(fast travel, party wipe, zone moves and coming into New LA, noticed while a mod listens, and a defeat's family),
+(fast travel, party wipe, zone moves and coming into New LA, noticed while a mod listens, and a defeat's family), `runtime/pad_step.c` (Minus held),
 `runtime/game_field.c` (the defeat report and the field's HUD state), `runtime/mod_feats.c` (mods' feats),
 `runtime/mod_game.c` (the Lua side). Tests:
 `tests/mod_events_test.py`,
-`tests/mod_rules_test.py`, `tests/chest_roll_test.py`, `tests/game_watch_test.py`, `tests/game_field_test.py`,
+`tests/mod_rules_test.py`, `tests/chest_roll_test.py`, `tests/game_watch_test.py`, `tests/game_field_test.py`, `tests/squad_exec_test.py` (Minus held),
 `tests/feats_test.py`, `tests/mods/test_game.py`.
 
 ## Events
@@ -36,6 +36,7 @@ Code: `runtime/mod_events.c` (events and the action queue), `runtime/mod_rules.c
 | `city.entered` | `zone`, `from` |
 | `fast.traveled` | |
 | `party.wiped` | |
+| `minus.held` | |
 
 - `enemy.defeated` comes from the game's own defeat report, the one its squad tasks hear, so every defeat counts the
   same way whoever landed the blow. `family` is the enemy's family as the game counts it for its statistics (0 for an
@@ -57,6 +58,9 @@ Code: `runtime/mod_events.c` (events and the action queue), `runtime/mod_rules.c
   started in, so walking across a border is not a move.
 - `city.entered` fires when the party comes into New LA from the field, on foot, by Skell or flying; moving between
   its districts or out of it is no entry.
+- `minus.held` fires when the player holds the Minus button alone for half a second in the field, on foot or in a Skell, or in a fight. During Overdrive the game
+  shows its Overdrive guidance on Minus as well; else it has no use for the button there. A tap, a hold on the map, in a menu or in Battle Commands, and Plus + Minus fire nothing. Every mod that listens hears it, so say in your description what yours does with it.
+  It came after the rest: a mod that uses it names the capability `minus-held` in `"requires"`.
 
 The game watch notices `fast.traveled`, `party.wiped`, `zone.moved` and `city.entered` only while a mod listens for one of them. The events need the game's 2.0.0 update,
 where the hooks they come from were checked; on another build none fire. That build registers the capability

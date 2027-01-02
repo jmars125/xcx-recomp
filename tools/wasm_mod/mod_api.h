@@ -3,7 +3,8 @@
 //
 // The module exports a function for each thing it wants to hear, all void f(void): init, on_started, on_settings_changed,
 // on_page_closed, on_enemy_defeated, on_save_loaded, on_zone_entered, on_fast_traveled, on_party_wiped, on_zone_moved,
-// on_city_entered, on_chest_dropped. The game calls them a moment after the event, as it does a Lua script's (docs/lua-mods.md).
+// on_city_entered, on_chest_dropped, on_minus_held. The game calls them a moment after the event, as it does a Lua script's
+// (docs/lua-mods.md).
 //
 // A module that draws exports uint32_t draw(uint32_t ms), called every frame while its box is up: 1 to stay up, 0 when there is nothing to
 // show; the game then asks again when a value or setting of the mod changes, its script shows or shares something else or a save loads. A call whose
@@ -15,8 +16,8 @@
 // and void screen_draw(uint32_t ms), with a memory of their own that is new each time the page opens. "screen" calls are for these. Places are
 // pixels of the 1280 x 720 page; at most 1024 shapes and 32 KB of text a frame, 512 bytes a text. The game draws the backdrop and reads the pad.
 //
-// A module that decides ("decide" in mod.json, docs/mod-choices.md) exports void f(void) for each question it answers: choose_squad. The game
-// asks in the middle of a frame and does what the answer says. "decide" calls are for these. It keeps nothing: every question finds the memory
+// A module that decides ("decide" in mod.json, docs/mod-choices.md) exports void f(void) for each question it answers: choose_squad, choose_player. The game
+// asks in the middle of a frame and does what the answer says. "decide" calls are for these, and shared. It keeps nothing: every question finds the memory
 // as the module's start left it, at most 256 KB, which can't grow. 10,000 steps a question.
 //
 // Each call has a limit of steps. A step is a loop turn or a function call, one more for every 32 lines of C in it; a call here is 32.
@@ -89,7 +90,7 @@ static inline uint32_t store_set(const char *key, uint32_t value) { return store
 // gives every part of the mod these bytes under a name, until other bytes, none (len 0) or a save load: 1 done, 0 refused. At most 8 names, as a key's, and 4,096 bytes each
 MOD_IMPORT(share) uint32_t share_n(const char *name, uint32_t name_len, const void *from, uint32_t len);
 static inline uint32_t share(const char *name, const void *from, uint32_t len) { return share_n(name, mod_length(name), from, len); }
-// the bytes a part of the mod shared under that name, into your memory: how many, never more than len; 0 when there are none
+// the bytes a part of the mod shared under that name, into your memory: how many, never more than len; 0 when there are none. A module that decides may ask this too
 MOD_IMPORT(shared) uint32_t shared_n(const char *name, uint32_t name_len, void *to, uint32_t len);
 static inline uint32_t shared(const char *name, void *to, uint32_t len) { return shared_n(name, mod_length(name), to, len); }
 // script, screen: a fact about the party, an art or a class (PARTY and the others below) of that row; i is 0 where none is named. 0 when there is none. 96 steps
@@ -128,7 +129,7 @@ MOD_IMPORT(note) void note_n(const char *s, uint32_t len);
 static inline void note(const char *s) { note_n(s, mod_length(s)); }
 // screen: closes the page
 MOD_IMPORT(screen_close) void screen_close(void);
-// decide: which of its kind the question is about: choose_squad: the member's place in the party, 1 to 3
+// decide: which of its kind the question is about: choose_squad: the member's place in the party, 1 to 3; choose_player: 0
 MOD_IMPORT(ask_key) uint32_t ask_key(void);
 // decide: a block of the question into your memory: its size, 0 when there is none; larger than len: only len bytes of it came
 MOD_IMPORT(ask_block) uint32_t ask_block(uint32_t which, void *to, uint32_t len);

@@ -27,6 +27,7 @@ For `requires`: what the game has to have for your mod to work.
 | [`saved-names`](mod-state.md#renaming-a-saved-value) | `was`: a new name for something a save keeps, without losing it. | Not released yet |
 | [`game-events`](mod-logic.md#events) | Game events and actions for scripts. | 0.3.0 |
 | [`chest-events`](mod-logic.md#events) | The event `chest.dropped`, and `own` in `enemy.defeated`. | 0.3.0 |
+| [`minus-held`](mod-logic.md#events) | The event `minus.held`: the player held the Minus button. | Not released yet |
 | [`mod-rules`](mod-logic.md#rules) | Rules in `logic`: what happens at a game event, without a script. | 0.3.0 |
 | [`answer-chest-bonus`](mod-logic.md#answers) | Answers to the question `chest-bonus`. | 0.3.0 |
 | [`ask-chest-bonus`](mod-logic.md#sums) | Answers to `chest-bonus` that count with what the game gives along with the question. | 0.3.0 |

@@ -25,10 +25,11 @@ static void did(const char *owner, const char *what, uint32_t a, uint32_t b) {
 }
 
 // ---- The game side (mod_game.h)
-static const char *const kinds[] = {"", "enemy.defeated", "save.loaded", "zone.entered", "fast.traveled", "party.wiped", "zone.moved", "city.entered", "chest.dropped"};
-enum { DEFEAT = 1, LOAD, ZONE, TRAVEL, WIPE, CHEST = 8, KINDS };
+static const char *const kinds[] = {"", "enemy.defeated", "save.loaded", "zone.entered", "fast.traveled", "party.wiped", "zone.moved", "city.entered", "chest.dropped", "minus.held"};
+enum { DEFEAT = 1, LOAD, ZONE, TRAVEL, WIPE, CHEST = 8, MINUS, KINDS };
 static uint32_t rng, seqs[KINDS], clock_ms;
 static long left;
+static int only;   // events of this kind, not a mix
 int mod_game_kind(const char *name) {
     for (int i = 1; i < KINDS; i++) if (!strcmp(kinds[i], name)) return i;
     return 0;
@@ -49,7 +50,7 @@ int mod_game_take(ModGameEvent *e) {
     rng ^= rng << 13, rng ^= rng >> 17, rng ^= rng << 5;
     const uint32_t r = rng % 1000;
     memset(e, 0, sizeof *e);
-    e->kind = r < 800 ? DEFEAT : r < 900 ? CHEST : r < 960 ? TRAVEL : r < 975 ? ZONE : r < 990 ? WIPE : LOAD;
+    e->kind = only ? (uint32_t)only : r < 800 ? DEFEAT : r < 900 ? CHEST : r < 960 ? TRAVEL : r < 975 ? ZONE : r < 990 ? WIPE : LOAD;
     snprintf(e->name, sizeof e->name, "%s", kinds[e->kind]);
     e->seq = ++seqs[e->kind], e->fired_ns = (uint64_t)(clock_ms += 10) * 1000000u;
     if (e->kind == DEFEAT) e->n = 4, strcpy(e->field[3], "own"), e->value[3] = r % 9 != 0, strcpy(e->field[0], "row"), strcpy(e->field[1], "family"), strcpy(e->field[2], "kind"), e->value[0] = 2000 + r, e->value[1] = 600 + r % 40, e->value[2] = 700 + r % 37;
@@ -296,6 +297,15 @@ int main(int argc, char **argv) {
     for (int i = 0; i < MOD_LIMIT && done[i].id[0]; i++)
         printf("did: %s %u calls %016llx\n", done[i].id, done[i].calls, (unsigned long long)done[i].hash);
     if (getenv("PAGES")) page_picks(rt);
+    for (int i = 0; getenv("MINUS") && i < 3; i++) {   // the button held, and what that mod's question can read then
+        only = MINUS, left = 1;
+        while (mod_runtime_actions(rt, never)) {}
+        uint8_t on = 9;
+        uint32_t size = 0;
+        ModStore *s = mod_store_open(getenv("MINUS"));
+        mod_store_answer(s, &(WasmKeepAsk){.what = WASM_ASK_SHARED, .side = WASM_MOD_DECIDES, .len = 2, .name = "on", .to = &on, .n = 1}, &size);
+        printf("minus: %u %u\n", size, on), mod_store_close(s), only = 0;
+    }
     if (getenv("SWITCHES")) switches(rt, argv[1], atoi(getenv("SWITCHES")));
     for (int i = 0; i < nheld; i++) printf("held: %s %s %u\n", held[i].owner, held[i].name, held[i].v);
     for (int off = 0; off < 2; off++) {   // what a script showed last, as mod_draw.c asks for it; then with the scripts gone

@@ -172,9 +172,10 @@ static void add_shape(Side *s, const WasmShape *k, u32 p, u32 n) {
     to->len = n;
     memcpy(to->text, from, n < WASM_MOD_TEXT ? n : WASM_MOD_TEXT);
 }
-// What the mod keeps and shares, from any side but the one that decides: its answers depend on the question alone. size: the bytes that change hands.
+// What the mod keeps and shares, from any side; the one that decides only reads what another shared, and in a question. size: the bytes that change hands.
 static u32 keep(Side *s, WasmKeepAsk k, u32 p, u32 n, u32 size) {
-    not_deciding(s), cost(s, (uint64_t)n + (size >> 6));
+    if (k.what != WASM_ASK_SHARED || !s->live) not_deciding(s);
+    cost(s, (uint64_t)n + (size >> 6));
     k.side = (uint32_t)s->side, k.name = (const char *)bytes(s, p, n), k.len = n;
     uint32_t out = k.what == WASM_ASK_STORE_GET ? k.value : 0;
     if (s->keep) s->keep(s->keeper, &k, &out);

@@ -78,6 +78,7 @@ int mod_check_run(const char *folder) {
     mod_capabilities_builtin();
     mod_capability_set("game-events", 1);
     mod_capability_set("chest-events", 1);
+    mod_capability_set("minus-held", 1);
     mod_capability_set("mod-tutorials", 1);
     mod_capability_set("mod-rules", 1);
     mod_capability_set("mod-screens", rt_mod_menu_capable());

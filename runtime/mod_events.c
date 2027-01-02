@@ -37,6 +37,7 @@ static const char *const names[MOD_EV_KINDS] = {
     [MOD_EV_ZONE_MOVED] = "zone.moved",
     [MOD_EV_CITY_ENTERED] = "city.entered",
     [MOD_EV_CHEST_DROPPED] = "chest.dropped",
+    [MOD_EV_MINUS_HELD] = "minus.held",
 };
 static struct { ModEventFn fn; void *user; } listeners[MOD_EV_KINDS][MOD_EV_LISTENERS];
 static atomic_int nlisteners[MOD_EV_KINDS];

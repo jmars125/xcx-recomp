@@ -35,6 +35,7 @@ typedef enum {
     MOD_EV_CHEST_DROPPED,        // "chest.dropped": a defeated enemy leaves a chest: a[0] = the enemy's CHR_EnList row (row),
                                  // a[1] = its rank, 1 gold, 2 silver, 3 bronze (rank). The game thread, as the game rolls the
                                  // chest (recomp/field.py), after that enemy's defeat; an enemy can leave several, one event each
+    MOD_EV_MINUS_HELD,           // "minus.held": the player held MINUS alone for half a second in the field or in a fight (pad_step.c); the game thread
     MOD_EV_KINDS
 } ModEventKind;
 

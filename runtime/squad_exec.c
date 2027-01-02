@@ -11,11 +11,14 @@
 //   for as long as it stands, any other for a second, as some of them last all fight.
 // - The game's own arts are held back for a member who has a chooser, its revives and Overdrive when the answer says so, unless an order leaves
 //   the choice to the game. Everything else stays the game's.
-// Members on foot only, never the character the player controls, nor another game's in co-op.
+// - The character the player controls has a chooser of its own, and is driven until that one passes (squad_control.h), by the same orders: the player's
+//   stick, arts and foe go first.
+// Members on foot only, and never another game's in co-op.
 #include "squad_exec.h"
 #include "cfg.h"
 #include "cpu.h"
 #include "host.h"
+#include "squad_control.h"
 #include "squad_position.h"
 #include "test_hooks.h"
 #include <stdatomic.h>
@@ -26,8 +29,10 @@ int coop_players_elsewhere(uint64_t actor);   // coop_players.h, which needs the
 
 #define MS 1000000ull
 enum { PLACES = 4, FULL_TP = 3000 /* what a revive and Overdrive take */ };
+#define UNHEARD 7                  // about a second of questions that reached no chooser (the frame's budget for them was spent): the player's character is theirs again
 #define ASK_NS (155 * MS)          // ten battle steps at 60 frames a second, five at 30
 #define WAIT_NS (4000 * MS)        // a queued act not begun by then is given up
+#define FIRED_NS (500 * MS)        // an art started through the palette may take this long to show
 #define LEASE_NS (1000 * MS)
 #define WALK_GAIN_NS (1500 * MS)   // a walk goes on while it gains half a meter in this time
 #define WALK_MAX_NS (10000 * MS)
@@ -46,12 +51,15 @@ typedef struct {
     uint64_t ai, actor;
     uint16_t row;
     uint8_t fighting, asked, driven;   // in a fight; asked in it; the chooser took this member at the last question
+    uint8_t unheard;                   // questions in a row without an answer, not even a pass
     uint8_t game, mine;                // the last answer: ORDER_GAME or ORDER_GAME_NO_TP, 0 neither; MINE_*
     uint8_t costs_tp;                  // the palette slots whose arts do, at the last question
     uint8_t weapon[2], owner;          // owner: who chose for it last (SquadChooser)
     uint64_t next_ns, step_ns;         // when the next question is due; the last battle step
     // the act in the game's queue
-    int pend, act, slot, art, tag, walk, recent_at;
+    int pend, act, slot, art, tag, walk, fired, recent_at;   // fired: started through the palette, so it is never in that queue
+    uint32_t named;                    // the foe the order of an art in the queue names, 0 none
+    uint8_t refused;                   // the slots the palette refused in this question
     int again;                         // the act before was the same, and hadn't ended
     uint64_t pend_ns, walk_ns, walk_gain_ns, walk_rest_ns;   // walk_ns: its start, whatever its target since
     float walk_dist, walk_from;
@@ -81,17 +89,23 @@ typedef struct {
     uint64_t aim_ns;
     Recent recent[SQUAD_RECENT];
     int recent_n, used, thrown;
+    uint8_t steered;                   // the player's own character, driven at the last step
 } Drive;
 
 static Drive drives[PLACES];
-static _Atomic(SquadChooser *) chooser;
-static atomic_int ending;
+static _Atomic(SquadChooser *) choosers[2];   // for the squad, for the player's character
+static SquadChooser *chooser_at(int place) { return atomic_load(&choosers[!place]); }
+static int kind_at(int place) { return place ? CHOOSE_SQUAD : CHOOSE_PLAYER; }
+static int anybody(void) { return atomic_load(&choosers[0]) || atomic_load(&choosers[1]); }
+static atomic_int ending;   // CHOOSE_*, whose
 static int follower = -1, busy;
 static struct { uint64_t n, by_request, view_ns, choose_ns, carry_ns, max_ns, over, last_ns; } cost;
 static int counting, tracing;   // XCX_SQUAD_PERF: 1 the cost, 2 each new answer and what the game itself asks for too
 
 static uint32_t rd32(uint64_t a) { return a ? *(volatile uint32_t *)(uintptr_t)a : 0; }
 static uint32_t target_of(const Drive *d) { return rd32(d->actor + 0x138); }
+static int route_of(const Drive *d) { return d == &drives[0] ? squad_control_route() : CONTROL_AI; }
+static uint32_t players_foe(const Drive *d) { return d == &drives[0] ? squad_control_foe() : 0; }
 static double secs(uint64_t ns) { return (double)ns / 1e9; }
 
 // ---- Keeping a member on a foe
@@ -109,7 +123,7 @@ static int commanded(Drive *d, uint64_t now) {
 static int keep_on(Cpu *c, Drive *d, uint32_t foe, int tag, uint64_t now) {
     const int ordered = commanded(d, now);
     if (tracing && ordered != d->cmd_wait) rt_log("squad choice: pc %d tag %d: a battle command %s the target %.3f s", d->row, tag, ordered ? "has" : "gives back", secs(now));
-    if ((d->cmd_wait = ordered)) return let_go(d), 0;
+    if ((d->cmd_wait = ordered) || (players_foe(d) && players_foe(d) != foe)) return let_go(d), 0;
     if (target_of(d) != foe && !squad_ai_set_target(c, d->actor, foe)) return 0;
     if (tracing && d->foe != foe) rt_log("squad choice: pc %d tag %d is kept on foe %08x %.3f s", d->row, tag, foe, secs(now));
     d->foe = foe, d->hold_tag = tag, d->seen = 1, d->lease_ns = now + LEASE_NS;
@@ -119,7 +133,7 @@ static int keep_on(Cpu *c, Drive *d, uint32_t foe, int tag, uint64_t now) {
 // The hold still stands: asked when the game's scripts want another target, and by the battle step before each question.
 static int held(Cpu *c, Drive *d) {
     if (d->foe && commanded(d, kern_now_ns())) d->cmd_wait = 1, let_go(d);
-    if (d->foe && (atomic_load(&ending) || kern_now_ns() >= d->lease_ns || !squad_ai_fighting(d->actor) || !squad_ai_stands(c, d->foe) || squad_ai_down(c, d->actor)))
+    if (d->foe && ((atomic_load(&ending) & kind_at((int)(d - drives))) || kern_now_ns() >= d->lease_ns || !squad_ai_fighting(d->actor) || !squad_ai_stands(c, d->foe) || squad_ai_down(c, d->actor)))
         let_go(d);
     return d->foe != 0;
 }
@@ -132,7 +146,7 @@ static void aim(Cpu *c, Drive *d, int part, uint64_t now) {
 }
 
 static uint32_t on_part(uint64_t actor, uint32_t part) {
-    for (int i = 1; i < PLACES; i++)
+    for (int i = 0; i < PLACES; i++)
         if (drives[i].actor == actor && drives[i].aims)   // (a part's number means nothing on another foe)
             return kern_now_ns() - drives[i].aim_ns < AIM_NS && (!drives[i].part || drives[i].aim_foe == rd32(actor + 0x138)) ? (uint32_t)drives[i].part : part;
     return part;
@@ -143,31 +157,36 @@ static float foe_distance(const Drive *d) { return squad_view_distance(d->actor,
 
 static int is_current(const Drive *d, int act, int slot) { return (int)rd32(d->ai + SQUAD_AI_ACT) == act && (act != SQUAD_ACT_ART || (int)rd32(d->ai + SQUAD_AI_ACT_SLOT) == slot); }
 
-static void queue(Cpu *c, Drive *d, int act, int slot, int art, int tag, int walk, uint64_t now) {
-    d->again = is_current(d, act, slot);
-    squad_ai_queue(c, d->ai, act, (uint32_t)slot, act == SQUAD_ACT_ART ? 90 : 0, 0);
-    d->pend = 1, d->act = act, d->slot = slot, d->art = art, d->tag = tag, d->walk = walk, d->pend_ns = d->walk_ns = now;
+static void queued(Drive *d, int act, int slot, int art, int tag, int walk, int fired, uint64_t now) {
+    d->pend = 1, d->fired = fired, d->act = act, d->slot = slot, d->art = art, d->tag = tag, d->walk = walk, d->named = 0, d->pend_ns = d->walk_ns = now;
     d->walk_dist = 1e9f, d->walk_gain_ns = now, d->walk_foe = target_of(d);
     d->recent_at = d->recent_n++ % SQUAD_RECENT;
     d->recent[d->recent_at] = (Recent){(uint8_t)tag, walk ? SQUAD_WALKED : SQUAD_QUEUED, d->owner, now};
     if (!tracing) return;
     if (walk) d->walk_from = foe_distance(d), rt_log("squad choice: pc %d tag %d walks in for slot %d (art %d) from %.1f m", d->row, tag, slot, art, (double)d->walk_from);
-    else if (act == SQUAD_ACT_ART) rt_log("squad choice: pc %d tag %d queues slot %d (art %d)", d->row, tag, slot, art);
+    else if (act == SQUAD_ACT_ART) rt_log("squad choice: pc %d tag %d %s slot %d (art %d)", d->row, tag, fired ? "starts" : "queues", slot, art);
     else rt_log("squad choice: pc %d tag %d queues act %d", d->row, tag, act);
 }
 
+static void queue(Cpu *c, Drive *d, int act, int slot, int art, int tag, int walk, uint64_t now) {
+    d->again = is_current(d, act, slot);
+    squad_ai_queue(c, d->ai, act, (uint32_t)slot, act == SQUAD_ACT_ART ? 90 : 0, 0);
+    queued(d, act, slot, art, tag, walk, 0, now);
+}
+
 static int is_queued(const Drive *d) {
-    return (int)rd32(d->ai + SQUAD_AI_QUEUED) == d->act && (d->act != SQUAD_ACT_ART || (int)rd32(d->ai + SQUAD_AI_QUEUED_SLOT) == d->slot);
+    return !d->fired && (int)rd32(d->ai + SQUAD_AI_QUEUED) == d->act && (d->act != SQUAD_ACT_ART || (int)rd32(d->ai + SQUAD_AI_QUEUED_SLOT) == d->slot);
 }
 
 // Ours no longer. Out of the queue too, so that it does not start under a later answer; one the game has begun plays on.
 static void drop_act(Drive *d) {
     if (d->pend && is_queued(d)) *(volatile uint32_t *)(uintptr_t)(d->ai + SQUAD_AI_QUEUED) = 0;
-    d->pend = d->walk = 0;
+    d->pend = d->walk = 0, d->named = 0;
 }
 
-// The player's command or the game's own: before ours.
+// The player's command or the game's own: before ours. (One in the queue of an AI that is held starts nothing.)
 static int goes_first(const Drive *d) {
+    if (route_of(d) != CONTROL_AI) return 0;
     const uint32_t queued = rd32(d->ai + SQUAD_AI_QUEUED);
     return (queued == SQUAD_ACT_OVERDRIVE || queued == SQUAD_ACT_REVIVE) && !(d->pend && is_queued(d));
 }
@@ -187,8 +206,9 @@ static int waiting(Cpu *c, Drive *d, uint64_t now) {
     // first step, so there only the recharge counts). An act stays the current one after it, so for the same one again another act
     // in the queue means that that one took its place
     const int spent = art && squad_ai_recast(d->actor, d->art) == 0;
-    const int current = is_current(d, d->act, d->slot), queued = is_queued(d);
-    if (spent || (current && !queued && !d->walk && !(d->again && rd32(d->ai + SQUAD_AI_QUEUED)))) {
+    if (d->fired && !spent && now - d->pend_ns < FIRED_NS) return 1;
+    const int current = !d->fired && is_current(d, d->act, d->slot), in_queue = is_queued(d);
+    if (spent || (current && !in_queue && !d->walk && !(d->again && rd32(d->ai + SQUAD_AI_QUEUED)))) {
         d->used++;
         if (art) squad_position_used(d->ai, d->art);
         if (!d->walk) d->recent[d->recent_at].outcome = SQUAD_USED;
@@ -202,7 +222,7 @@ static int waiting(Cpu *c, Drive *d, uint64_t now) {
         if (!d->bound) d->walk_foe = target_of(d), d->walk_dist = 1e9f, d->walk_gain_ns = d->pend_ns = now;   // to its own target, and that is another one now
         else if (!held(c, d) || d->foe != d->walk_foe || !squad_ai_set_target(c, d->actor, d->walk_foe)) return drop_act(d), 0;
     }
-    if (d->walk ? (current || queued) && gains(d, current, now) : queued && now - d->pend_ns < WAIT_NS) {
+    if (d->walk ? (current || in_queue) && gains(d, current, now) : in_queue && now - d->pend_ns < WAIT_NS) {
         if (d->foe) d->lease_ns = now + LEASE_NS;
         if (!d->part) d->aim_ns = now;
         else if (now - d->aim_ns > ASK_NS) aim(c, d, ORDER_PART_BREAK, now);   // (the part may be gone by now)
@@ -215,7 +235,7 @@ static int waiting(Cpu *c, Drive *d, uint64_t now) {
         squad_ai_palette(c, d->actor, art_in, why);
         const uint32_t no = why[d->slot];
         const uint32_t act = rd32(d->ai + SQUAD_AI_ACT);
-        const int displaced = !current && !queued && (goes_first(d) || act == SQUAD_ACT_OVERDRIVE || act == SQUAD_ACT_REVIVE || act == SQUAD_ACT_ART);
+        const int displaced = !current && !in_queue && (goes_first(d) || act == SQUAD_ACT_OVERDRIVE || act == SQUAD_ACT_REVIVE || act == SQUAD_ACT_ART);
         if (!displaced) {   // (after another act it may just go on)
             d->walk_rest_ns = now + WALK_REST_NS;
             if (no == SQUAD_OUT_OF_REACH) {
@@ -267,7 +287,8 @@ static int carry_art(Cpu *c, Drive *d, int tp, SquadSelf *s, const SquadOrder *o
     const int busy_with = d->walk || d->far_slot >= 0 || (d->side && d->side != (foe ? foe : was));   // on its way somewhere for an order above
     for (int i = 0; i < SQUAD_SLOTS && away && busy_with; i++) ready &= ~(!!s->slot[i].side << i);   // so it can't go round another foe
     if (!ready && (!foe || d->foe != foe)) return 0;   // nothing to go to another foe for; on the one it is kept on it stays
-    const int walks = !busy_with && !resting(d, foe ? foe : was, now);   // the first art out of reach is walked in for
+    const int steers = route_of(d) == CONTROL_PALETTE;   // the player does: no walk and no side to go to, and the palette's own check decides
+    const int walks = !steers && !busy_with && !resting(d, foe ? foe : was, now);   // the first art out of reach is walked in for
     if (away)   // turning to a foe and back resets what the member aims at: not again so soon where nothing can come of it
         for (int k = 0; k < SQUAD_FOES; k++) {
             const Tried *q = &d->tried[k];
@@ -282,12 +303,18 @@ static int carry_art(Cpu *c, Drive *d, int tp, SquadSelf *s, const SquadOrder *o
         uint32_t why[SQUAD_SLOTS];
         squad_ai_palette(c, d->actor, art_in, why);
         for (int i = 0; i < SQUAD_SLOTS; i++) s->slot[i].objections = (uint16_t)why[i];
-        d->read_for = target_of(d);
+        d->read_for = target_of(d), d->refused = 0;
     }
     int stays = 0;
     for (int slot = 0; slot < SQUAD_SLOTS; slot++) {
         const SquadSlot *q = &s->slot[slot];
         if (!(ready >> slot & 1)) continue;
+        if (steers) {
+            if (d->refused >> slot & 1) continue;
+            if (squad_control_fire(c, slot)) return queued(d, SQUAD_ACT_ART, slot, q->art, o->tag, 0, 1, now), 1;
+            s->slot[slot].objections |= SQUAD_STATE, d->refused |= (uint8_t)(1 << slot);
+            continue;
+        }
         const int far = q->objections == SQUAD_OUT_OF_REACH && walks && d->far_slot < 0;
         // it waited for its side a moment ago, and what stands in the way passes: it still does
         if (q->objections && !far && foe && foe == was && foe == d->side_was && q->side && !(q->objections & ~(SQUAD_ART_RUNNING | SQUAD_STATE | SQUAD_OUT_OF_REACH))) d->side = foe, stays = 1;
@@ -298,7 +325,7 @@ static int carry_art(Cpu *c, Drive *d, int tp, SquadSelf *s, const SquadOrder *o
             continue;
         }
         squad_position_queued(d->ai, d->actor, q->art);
-        return queue(c, d, SQUAD_ACT_ART, slot, q->art, o->tag, 0, now), 1;
+        return queue(c, d, SQUAD_ACT_ART, slot, q->art, o->tag, 0, now), d->named = foe, 1;
     }
     if (stays || !foe) return 0;
     if (was_foe == foe) {   // kept there between two uses, but not where the walk came to nothing: the orders below may have a foe in reach
@@ -322,25 +349,26 @@ static int carry(Cpu *c, Drive *d, const SquadFight *f, SquadSelf *s, const Squa
     const int any = o->foe == -1 || o->kind == ORDER_REVIVE || o->kind == ORDER_OVERDRIVE;   // (these two have no foe)
     if (!any && (o->foe < 0 || o->foe >= (int)f->foes || f->foe[o->foe].flags & FOE_DOWN)) return 0;
     const uint32_t foe = any ? 0 : f->foe[o->foe].handle;
-    const int tp = f->mate[s->me].tp;
+    const int tp = f->mate[s->me].tp, ai = route_of(d) == CONTROL_AI;   // while the player steers their character, only arts go out
     switch (o->kind) {
     case ORDER_ART: return carry_art(c, d, tp, s, o, foe, now);
     case ORDER_STAND:
+        if (!ai) return 0;
         if (foe && (foe != target_of(d) || (foe == d->foe && !keep_on(c, d, foe, o->tag, now)))) return 0;   // (only the foe it is on has a side to go to)
         for (int i = 0; i < SQUAD_SLOTS; i++)
             if (o->slots >> i & 1 && s->slot[i].art) squad_position_ask(d->ai, d->actor, s->slot[i].art, 1), d->sided |= s->slot[i].side != 0;
         return 0;
     case ORDER_REVIVE:
-        if ((int)rd32(d->ai + SQUAD_AI_RESCUE) < 0 || tp < FULL_TP || rd32(d->ai + SQUAD_AI_ACT) == SQUAD_ACT_REVIVE) return 0;   // (one plays out already)
+        if (!ai || (int)rd32(d->ai + SQUAD_AI_RESCUE) < 0 || tp < FULL_TP || rd32(d->ai + SQUAD_AI_ACT) == SQUAD_ACT_REVIVE) return 0;   // (one plays out already)
         return queue(c, d, SQUAD_ACT_REVIVE, 0, 0, o->tag, 0, now), 1;
     case ORDER_OVERDRIVE:   // (its own look at the TP: the game's check alone has let an act through that came to nothing)
-        if (tp < FULL_TP || rd32(d->ai + SQUAD_AI_ACT) == SQUAD_ACT_OVERDRIVE || !squad_ai_overdrive_ready(c, d->actor)) return 0;
+        if (!ai || tp < FULL_TP || rd32(d->ai + SQUAD_AI_ACT) == SQUAD_ACT_OVERDRIVE || !squad_ai_overdrive_ready(c, d->actor)) return 0;
         return queue(c, d, SQUAD_ACT_OVERDRIVE, 0, 0, o->tag, 0, now), 1;
     case ORDER_HOLD:
         // the first that stands counts: a later one would only pull them back and forth. An art's own foe goes first, on the way there and while the art waits for its side, also when that order is below this one
         if (foe && !d->holds && !((d->walk || d->steer_tag) && d->bound && d->bound != foe) && (!d->side || d->side == foe) && (!d->side_was || d->side_was == foe)) d->holds = keep_on(c, d, foe, o->tag, now);
         return 0;
-    case ORDER_ATTACK: return !foe || d->side || keep_on(c, d, foe, o->tag, now) || d->cmd_wait;
+    case ORDER_ATTACK: return !foe || d->side || keep_on(c, d, foe, o->tag, now) || d->cmd_wait || players_foe(d);
     case ORDER_GAME: case ORDER_GAME_NO_TP:
         if (foe && !d->side) keep_on(c, d, foe, o->tag, now);
         return d->game = o->kind, 1;
@@ -430,14 +458,31 @@ void squad_choice_recent(SquadSelf *s, int who) {
     s->walk_tag = holds && d->pend && d->walk ? (uint8_t)d->tag : 0, s->steer_tag = holds ? (uint8_t)d->steer_tag : 0;
 }
 
-// One question. request: the game's AI wants to act now. 1: an act of ours was queued.
-static int ask(Cpu *c, Drive *d, const SquadMember *m, int request) {
-    SquadChooser *const fn = atomic_load(&chooser);
+// The player goes first with the character they control: an order that still waits comes out of the AI's queue.
+static void take_back(void) {
+    Drive *d = &drives[0];
+    straight_in(d, 0), squad_position_drop(d->ai);
+    if (!d->pend || d->fired || !(d->walk || is_queued(d))) return;   // under way: its end is seen as usual
+    if (tracing) rt_log("squad choice: pc %d tag %d is taken back: the player goes first", d->row, d->tag);
+    d->recent[d->recent_at].owner = 0;   // it never began: its mod isn't told
+    drop_act(d);
+}
+
+// The player has their character back: nothing of ours keeps their target or where their hits land.
+static void given_back(Drive *d) {
+    if (d->steered && !squad_control_running()) d->steered = 0, d->aims = 0, let_go(d);
+}
+
+// One question. REQUEST: the game's AI wants to act now. WHO: only whether somebody still wants the player's character. 1: an act of ours was queued.
+enum { STEP, REQUEST, WHO };
+static int ask(Cpu *c, Drive *d, const SquadMember *m, int kind) {
+    const int request = kind == REQUEST;
+    SquadChooser *const fn = chooser_at(m->pos);
     static SquadFight f;   // the game thread's
     static SquadSelf s;
     static SquadAnswer a;
     const uint64_t now = kern_now_ns();
-    if (!fn || busy || goes_first(d)) return 0;
+    if (!fn || busy || (kind != WHO && goes_first(d))) return 0;
     d->next_ns = now + ASK_NS;
     busy = 1;   // (the game code that the reads call must not come back here)
     memset(&s, 0, sizeof s), memset(&a, 0, sizeof a);
@@ -455,6 +500,8 @@ static int ask(Cpu *c, Drive *d, const SquadMember *m, int request) {
             if (!said++) rt_log("squad choice: an answer has values this game doesn't know (SquadAnswer: part, mine, zero): it counts as a pass");
             who = 0;
         }
+        d->unheard = who < 0 ? d->unheard + (d->unheard < UNHEARD) : 0;
+        if (d->unheard == UNHEARD && m->controlled && d->driven) who = 0;   // it may want to let go, and can't say so
         const int ok = who > 0;
         const uint64_t t2 = counting ? kern_now_ns() : 0;
         if (who < 0) {
@@ -462,11 +509,21 @@ static int ask(Cpu *c, Drive *d, const SquadMember *m, int request) {
             return busy = 0;
         }
         if (who != d->owner) {   // another one's from here on: what the one before held is let go
-            straight_in(d, 0), let_go(d), drop_act(d), d->side = 0;
+            straight_in(d, 0), let_go(d), drop_act(d), d->side = 0, d->game = 0;
         }
         d->owner = (uint8_t)who;
+        if (m->controlled) {
+            if (!ok) squad_control_end(c, "nobody chooses"), given_back(d);   // in this very step
+            if (kind == WHO || route_of(d) == CONTROL_WAIT) {   // nothing goes out
+                d->driven = (uint8_t)ok, d->mine = a.mine;
+                if (d->foe) d->lease_ns = now + LEASE_NS;
+                if (kind != WHO) aim(c, d, ORDER_PART_AUTO, now);
+                if (counting) count(now, t1, t2, request);
+                return busy = 0;
+            }
+        }
         if (ok && tracing) say_answer(d, &a);
-        d->driven = (uint8_t)ok, d->mine = a.mine, d->game = 0, d->far_slot = -1, d->seen = d->holds = 0, d->read_for = target_of(d);
+        d->driven = (uint8_t)ok, d->mine = a.mine, d->game = 0, d->far_slot = -1, d->seen = d->holds = 0, d->refused = 0, d->read_for = target_of(d);
         d->side_was = 0;
         for (int i = 0; ok && d->side && i < a.n && i < SQUAD_ORDERS; i++)   // (only while an order for an art there comes back)
             if (a.order[i].kind == ORDER_ART && names(&f, &a.order[i], d->side)) d->side_was = d->side;
@@ -514,7 +571,8 @@ static int ask(Cpu *c, Drive *d, const SquadMember *m, int request) {
 
 // ---- The hooks (squad_ai.h)
 static Drive *drive_of(const SquadMember *m) {
-    if (!m || m->kind != SQUAD_ON_FOOT || !m->pos || m->pos >= PLACES || m->controlled) return NULL;
+    if (!m || m->kind != SQUAD_ON_FOOT || m->pos >= PLACES || m->controlled != !m->pos) return NULL;
+    if (!chooser_at(m->pos)) return NULL;
     if (coop_players_elsewhere(m->actor)) return NULL;   // co-op: another game's player or companion, theirs to choose for
     Drive *d = &drives[m->pos];
     if (d->ai != m->ai || d->actor != m->actor || d->row != m->row) {
@@ -522,7 +580,7 @@ static Drive *drive_of(const SquadMember *m) {
             if (drives[i].ai == m->ai) memset(&drives[i], 0, sizeof drives[i]);
         memset(d, 0, sizeof *d);
         d->ai = m->ai, d->actor = m->actor, d->row = m->row;
-        d->next_ns = kern_now_ns() + ASK_NS - (uint64_t)(m->pos - 1) * 50 * MS;   // the members ask in different steps
+        d->next_ns = kern_now_ns() + ASK_NS - (uint64_t)((m->pos + 3) % PLACES) * 38 * MS;   // the members ask in different steps
     }
     if (m->fighting && !d->fighting) d->fighting = 1, d->asked = d->driven = 0;
     return d;
@@ -548,12 +606,14 @@ static void end_fight(Drive *d) {
 }
 
 static void on_tick(Cpu *c, const SquadMember *m) {
-    if (atomic_exchange(&ending, 0)) {
-        for (int i = 0; i < PLACES; i++) straight_in(&drives[i], 0);
-        memset(drives, 0, sizeof drives);
-        if (!atomic_load(&chooser)) {
+    const int end = atomic_exchange(&ending, 0);
+    if (end) {
+        if (end & CHOOSE_PLAYER) squad_control_end(c, "nobody chooses");
+        for (int i = 0; i < PLACES; i++)
+            if (end & kind_at(i)) straight_in(&drives[i], 0), memset(&drives[i], 0, sizeof drives[i]);
+        if (!anybody()) {
             squad_ai_active(follower, 0);
-            if (atomic_load(&chooser)) squad_ai_active(follower, 1);   // one came just now, on another thread
+            if (anybody()) squad_ai_active(follower, 1);   // one came just now, on another thread
             return;
         }
     }
@@ -561,25 +621,42 @@ static void on_tick(Cpu *c, const SquadMember *m) {
     if (!d || (!m->fighting && !d->fighting)) return;
     const uint64_t now = kern_now_ns();
     step(d, now);
+    if (d->steered && !squad_control_running()) end_fight(d), d->fighting = m->fighting;   // given back between two steps: that fight is over
+    if (m->controlled) {
+        squad_control_step(c, m, d->driven, d->game != 0, take_back);
+        given_back(d);
+        d->steered = (uint8_t)squad_control_running();
+    }
     if (!m->fighting) { end_fight(d); return; }
-    if ((d->pend && waiting(c, d, now)) || now < d->next_ns || goes_first(d)) return;
+    const uint32_t theirs = players_foe(d);
+    if (theirs && d->foe != theirs) let_go(d);   // before a walk to another foe puts the target back
+    if (theirs && d->pend && d->named && d->named != theirs) take_back();
+    const int waits = (d->pend && waiting(c, d, now)) | goes_first(d);
+    if ((waits && !m->controlled) || now < d->next_ns) return;   // (whether the player's character is still wanted is asked meanwhile)
     if (d->cmd_wait && !commanded(d, now)) d->cmd_wait = 0;
-    if (held(c, d) && target_of(d) != d->foe) squad_ai_set_target(c, d->actor, d->foe);   // (the engine itself moved it)
-    ask(c, d, m, 0);
+    const uint32_t stays = theirs ? theirs : held(c, d) ? d->foe : 0;
+    if (stays && target_of(d) != stays && !goes_first(d)) squad_ai_set_target(c, d->actor, stays);   // (the engine itself moved it)
+    ask(c, d, m, waits ? WHO : STEP);
 }
 
 static int reserve(Cpu *c, const SquadMember *m, int act, uint32_t arg) {
-    Drive *d = busy /* our own */ ? NULL : drive_of(m);
+    Drive *d = busy || squad_control_queues() /* our own */ ? NULL : drive_of(m);
     if (!d || !m->fighting) return 0;
     step(d, kern_now_ns());   // the first request of a fight can come before its first step
     if (act == SQUAD_ACT_OVERDRIVE && !arg) return 0;   // the player's command (arg 80: following the leader into theirs): before all of ours
+    if (m->controlled) {
+        if (!squad_control_running()) return 0;   // the player plays them
+        if (squad_control_keeps(act)) return 1;
+    }
     const int waits = d->pend && is_queued(d);
     if (act != SQUAD_ACT_ART && act != SQUAD_ACT_OVERDRIVE && act != SQUAD_ACT_REVIVE) return waits;
-    if (!d->pend && (!d->asked || (act == SQUAD_ACT_ART && kern_now_ns() >= d->next_ns)) && ask(c, d, m, 1) && act == SQUAD_ACT_ART) return 1;
+    if (!d->pend && (!d->asked || (act == SQUAD_ACT_ART && kern_now_ns() >= d->next_ns)) && ask(c, d, m, REQUEST) && act == SQUAD_ACT_ART) return 1;
     if (!d->driven) return 0;
     if (act == SQUAD_ACT_OVERDRIVE) return (d->mine & MINE_OVERDRIVE) != 0;
     if (act == SQUAD_ACT_REVIVE) return !d->game && d->mine & MINE_REVIVE;
-    return waits || !d->game || (d->game == ORDER_GAME_NO_TP && arg < SQUAD_SLOTS && d->costs_tp >> arg & 1);
+    if (waits || !d->game || (d->game == ORDER_GAME_NO_TP && arg < SQUAD_SLOTS && d->costs_tp >> arg & 1)) return 1;
+    if (route_of(d) != CONTROL_PALETTE) return 0;
+    return squad_control_fire(c, (int)arg), 1;   // the AI that chose it is held: through the palette, or it asks again
 }
 
 // The trace: what the game's own AI asks for in a fight (an art, Overdrive, a revive), and whether it goes through.
@@ -594,24 +671,26 @@ static int on_reserve(Cpu *c, const SquadMember *m, int act, uint32_t arg) {
 static int on_retarget(Cpu *c, const SquadMember *m) {
     Drive *d = drive_of(m);
     if (d) step(d, kern_now_ns());
-    return d && held(c, d);
+    return d && (players_foe(d) || (m->controlled && squad_control_picking(c)) || held(c, d));
 }
 
 int squad_choice_drives(uint64_t ai) {
-    if (!atomic_load(&chooser)) return 0;
-    for (int i = 1; i < PLACES; i++)
-        if (drives[i].ai == ai) return !drives[i].asked ? 1 : drives[i].driven && !drives[i].game ? 2 : 0;
+    for (int i = squad_control_running() ? 0 : 1; i < PLACES; i++)
+        if (drives[i].ai == ai && chooser_at(i)) return !drives[i].asked ? 1 : drives[i].driven && !drives[i].game ? 2 : 0;
     return 0;
 }
 
-void squad_choose(SquadChooser *fn) {
+void squad_choose(SquadChooser *fn, int whom) {
     static const SquadFollower me = {.tick = on_tick, .reserve = on_reserve, .retarget = on_retarget, .part = on_part};
     if (follower < 0) {
         const char *v = TEST_HOOKS_ON() ? cfg_get("XCX_SQUAD_PERF") : NULL;
         counting = v && *v && strcmp(v, "0"), tracing = v && !strcmp(v, "2");
+        squad_control_trace(tracing);
         follower = squad_ai_follow(&me);
     }
-    SquadChooser *const was = atomic_exchange(&chooser, fn);
-    if (was || fn) atomic_store(&ending, 1);
+    int over = 0;
+    for (int k = 0; k < 2; k++)
+        if (whom & 1 << k && (atomic_exchange(&choosers[k], fn) || fn)) over |= 1 << k;
+    if (over) atomic_fetch_or(&ending, over);
     if (fn) squad_ai_active(follower, 1);
 }

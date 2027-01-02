@@ -94,7 +94,7 @@ TESTS = [
     (['tests/worktree_test.py', '-v'], BOTH, [], "tools/worktree.py's links and the repository's .gitignore"),
     (['tests/target_lines_test.py', '-v'], BOTH, [], 'the fighter reader and the Target Lines arcs on a fake game memory'),
     (['tests/stack_size_test.py', '-v'], BOTH, [], "Bigger Item Stacks: the game's checks and its quantity box, for every item type and count"),
-    (['tests/squad_exec_test.py', '-v'], BOTH, [], "runtime/squad_exec.c, squad_ai.c and squad_view.c: what a mod decides for a squad member, on plain memory"),
+    (['tests/squad_exec_test.py', '-v'], BOTH, [], "runtime/squad_exec.c, squad_ai.c, squad_view.c, squad_control.c and pad_step.c: what a mod decides in a fight, on plain memory"),
     (['tests/squad_position_test.py', '-v'], BOTH, [],
      "Party AI Positioning: a mod's list of arts, where a member is sent, and how a request of the game's AI is held"),
     (['tests/fight_lab_test.py', '-v'], BOTH, [], 'the plan line lab on a fake game memory (needs clang)'),

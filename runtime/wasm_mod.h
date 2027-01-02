@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-enum { WASM_MOD_ABI = 9, WASM_MOD_TEXT = 64, WASM_MOD_STATE = 256, WASM_MOD_SHAPES = 64,
+enum { WASM_MOD_ABI = 10, WASM_MOD_TEXT = 64, WASM_MOD_STATE = 256, WASM_MOD_SHAPES = 64,
        WASM_PAGE_SHAPES = 1024, WASM_PAGE_TEXT = 32 << 10 /* of a frame */, WASM_PAGE_ONE = 512 /* of one text */ };
 
 // Why a call did not return on its own. Below 100: wasm2c's own traps (out of bounds, deep recursion, division...).

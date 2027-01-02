@@ -1,5 +1,6 @@
 """runtime/squad_exec.c (what a mod decides for a squad member, carried out) on plain memory (tests/squad_exec_check.c), and the foes it is
-shown (runtime/squad_view.c, tests/squad_view_check.c), and the hooks' registers (runtime/squad_ai.c, tests/squad_hooks_check.c). No game files.
+shown (runtime/squad_view.c, tests/squad_view_check.c), the character the player controls (runtime/squad_control.c and pad_step.c,
+tests/squad_control_check.c), and the hooks' registers (runtime/squad_ai.c, tests/squad_hooks_check.c). No game files.
 
     python tests/squad_exec_test.py    (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>; it skips without
                                         one, unless XCX_REQUIRE_CLANG=1, as on CI, makes that a failure)
@@ -25,6 +26,9 @@ class SquadExec(unittest.TestCase):
 
     def test_hooks(self):
         self.check('squad_hooks_check')
+
+    def test_control(self):
+        self.check('squad_control_check', '-lm')
 
     def test_view(self):
         self.check('squad_view_check', '-lm')

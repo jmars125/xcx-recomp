@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { STORES = 96 };   // mods with a part that runs at once: more than the runtime's 64 scripts and 16 that draw
+enum { STORES = 112 };   // mods with a part that runs at once: more than the runtime's 64 scripts, 16 that draw, 16 that decide and the page that is open
 enum { SAID_KEY = 1, SAID_FULL = 2, SAID_EARLY = 4, SAID_BLOCK = 8, SAID_BLOCKS = 16, SAID_MEMORY = 32, SAID_OFF = 64 };
 typedef struct { char name[MOD_STORE_KEY + 1]; uint32_t n; uint8_t bytes[MOD_STORE_BLOCK]; } Block;
 struct ModStore {

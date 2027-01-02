@@ -10,7 +10,7 @@ extern "C" {
 
 enum { MOD_CHOICE_MAX = 16 /* mods that decide at once */, MOD_CHOICE_STEPS = 10000 /* a question's */,
        MOD_CHOICE_WINDOW = 40000 /* all questions of a kind in 16 ms: a frame's */ };
-enum { MOD_CHOICE_SQUAD, MOD_CHOICE_KINDS };   // the kinds, by the function a module exports for each: choose_squad
+enum { MOD_CHOICE_SQUAD, MOD_CHOICE_PLAYER, MOD_CHOICE_KINDS };   // the kinds, by the function a module exports for each: choose_squad, choose_player
 
 // The overlay's thread, once a frame: the enabled mods' modules, read again when the mods change, and what the log is told of them.
 void mod_choice_update(void);

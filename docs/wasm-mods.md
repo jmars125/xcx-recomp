@@ -42,7 +42,7 @@ A script's functions have no arguments and no result, and it has at least one:
 | `on_started` | once, when every mod has started; not when this one starts anew later, so set up in `init` |
 | `on_settings_changed` | when a setting of the mod's page ([mod-settings.md](mod-settings.md)) has another value |
 | `on_page_closed` | when the mod's own [page](mod-screens.md#when-the-page-closes) in the game's menu has closed; needs `"page-closed"` in `"requires"` |
-| `on_enemy_defeated`, `on_save_loaded`, `on_zone_entered`, `on_fast_traveled`, `on_party_wiped`, `on_zone_moved`, `on_city_entered`, `on_chest_dropped` | for that [game event](mod-logic.md#events); a mod with `on_chest_dropped`, or one that reads `EVENT_OWN`, names `chest-events` in `"requires"` |
+| `on_enemy_defeated`, `on_save_loaded`, `on_zone_entered`, `on_fast_traveled`, `on_party_wiped`, `on_zone_moved`, `on_city_entered`, `on_chest_dropped`, `on_minus_held` | for that [game event](mod-logic.md#events); a mod with `on_chest_dropped`, or one that reads `EVENT_OWN`, names `chest-events` in `"requires"`, one with `on_minus_held` `minus-held` |
 
 They run on the mod thread, never on the game's. `event_get` reads the event's fields. Actions, flags, values and settings are those of Lua's
 api 2 with the same checks and limits ([lua-mods.md](lua-mods.md)). What differs:
@@ -79,7 +79,7 @@ shared("chain", &chain, sizeof chain);     // in draw: how many bytes came
 - **Shared blocks** are for the parts of a mod, the script, `draw` and the [page](mod-screens.md), which have a memory each. Each gives bytes a name with `share`, and each
   reads them with `shared`. They are never saved, and gone when a save loads, so share again in `on_save_loaded`. Bytes other than the last wake a `draw` that
   returned 0, unless `draw` shared them itself. `share` with 0 bytes frees the name. `show` and `state` are the same for one block of 256 bytes.
-- `draw` can share but not use the store: `store_get` or `store_set` there stops it. A page can do both.
+- `draw` can share but not use the store: `store_get` or `store_set` there stops it. A page can do both. A module that [decides](mod-choices.md) can only read, with `shared`.
 - **Limits:** 2,048 keys and 8 blocks of 4,096 bytes a mod; a name has 1 to 48 bytes of a-z, 0-9, `.`, `_`, `-` and `/`. Past them a set or a share gives 0, and the log
   says why, once. A key can't be taken out again, so don't make keys from numbers without an end. A call takes 32 steps, one for each byte of the name and one for every
   64 bytes shared or of the room to read into.
@@ -131,7 +131,7 @@ uint32_t MOD_EXPORT(draw)(uint32_t ms) {
 
 ## Deciding
 
-A module that exports `choose_squad` decides what a squad member does next in a fight: [mod-choices.md](mod-choices.md). `mod.json` names it with
+A module that exports `choose_squad` decides what a squad member does next in a fight, and one that exports `choose_player` the same for the character the player controls: [mod-choices.md](mod-choices.md). `mod.json` names it with
 `"decide"`, and it has a memory of its own too.
 
 ## The builder

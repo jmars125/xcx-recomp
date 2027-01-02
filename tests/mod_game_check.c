@@ -61,7 +61,7 @@ int mod_events_listen(uint32_t kind, ModEventFn fn, void *user) {
 const char *mod_event_name(uint32_t kind) {
     static const char *const n[MOD_EV_KINDS] = {[MOD_EV_ENEMY_DEFEATED] = "enemy.defeated", [MOD_EV_SAVE_LOADED] = "save.loaded",
         [MOD_EV_ZONE_ENTERED] = "zone.entered", [MOD_EV_FAST_TRAVELED] = "fast.traveled", [MOD_EV_PARTY_WIPED] = "party.wiped",
-        [MOD_EV_ZONE_MOVED] = "zone.moved", [MOD_EV_CITY_ENTERED] = "city.entered", [MOD_EV_CHEST_DROPPED] = "chest.dropped"};
+        [MOD_EV_ZONE_MOVED] = "zone.moved", [MOD_EV_CITY_ENTERED] = "city.entered", [MOD_EV_CHEST_DROPPED] = "chest.dropped", [MOD_EV_MINUS_HELD] = "minus.held"};
     return kind < MOD_EV_KINDS ? n[kind] : NULL;
 }
 const char *mod_event_field(uint32_t kind, int i) {

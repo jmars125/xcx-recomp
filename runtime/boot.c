@@ -597,6 +597,7 @@ void rt_boot(void) {
     // game events and actions for Lua mods: the 2.0.0 game, the build with the frame hook (docs/mod-logic.md)
     mod_capability_set("game-events", dev_warp_available());
     mod_capability_set("chest-events", dev_warp_available());   // chest.dropped and a defeat's "own", newer than the rest
+    mod_capability_set("minus-held", dev_warp_available());   // minus.held, newer again
     mod_capability_set("mod-tutorials", dev_warp_available());   // a mod's "tutorial" and what opens it (mod_tutorials.c)
     // rules in a mod.json's "logic" (runtime/mod_rules.c): they run on the same events
     mod_capability_set("mod-rules", dev_warp_available());

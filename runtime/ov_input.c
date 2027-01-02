@@ -81,6 +81,12 @@ static void ov_style_set(Cpu *c) {
     ret_x(c, v);
 }
 
+static uint32_t left_stick;   // two halves, so that both are of one sample
+void input_game_stick(int32_t *lx, int32_t *ly) {
+    const uint32_t v = __atomic_load_n(&left_stick, __ATOMIC_RELAXED);
+    *lx = (int16_t)v, *ly = (int16_t)(v >> 16);
+}
+
 // int GetNpadStates(<State> *out, int count, const NpadIdType &id): the newest state only. want: the style of the
 // overload, 0 for the Joy-Con overloads (never connected).
 static void npad_states(Cpu *c, uint32_t want) {
@@ -101,6 +107,7 @@ static void npad_states(Cpu *c, uint32_t want) {
         cheats_keys(s.buttons);
         mod_boot_pad(s.buttons);   // L and R held at the start: without mods
     }
+    if (live || (id == pad_id() && want == pad_style())) __atomic_store_n(&left_stick, (uint16_t)s.lx | (uint32_t)(uint16_t)s.ly << 16, __ATOMIC_RELAXED);
     *out = s;
     ret_x(c, 1);
 }

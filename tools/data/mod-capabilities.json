@@ -10,6 +10,7 @@
   {"name": "saved-names", "kind": "capability", "since": null, "what": "`was`: a new name for something a save keeps, without losing it.", "docs": "docs/mod-state.md#renaming-a-saved-value"},
   {"name": "game-events", "kind": "capability", "since": "0.3.0", "what": "Game events and actions for scripts.", "docs": "docs/mod-logic.md#events"},
   {"name": "chest-events", "kind": "capability", "since": "0.3.0", "what": "The event `chest.dropped`, and `own` in `enemy.defeated`.", "docs": "docs/mod-logic.md#events"},
+  {"name": "minus-held", "kind": "capability", "since": null, "what": "The event `minus.held`: the player held the Minus button.", "docs": "docs/mod-logic.md#events"},
   {"name": "mod-rules", "kind": "capability", "since": "0.3.0", "what": "Rules in `logic`: what happens at a game event, without a script.", "docs": "docs/mod-logic.md#rules"},
   {"name": "answer-chest-bonus", "kind": "capability", "since": "0.3.0", "what": "Answers to the question `chest-bonus`.", "docs": "docs/mod-logic.md#answers"},
   {"name": "ask-chest-bonus", "kind": "capability", "since": "0.3.0", "what": "Answers to `chest-bonus` that count with what the game gives along with the question.", "docs": "docs/mod-logic.md#sums"},

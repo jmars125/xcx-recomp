@@ -95,11 +95,201 @@ static int request(int act, int arg) { return hook->reserve(NULL, &m, act, (uint
 static void begins(int slot) { AT(ai, SQUAD_AI_QUEUED) = 0, AT(ai, SQUAD_AI_ACT) = SQUAD_ACT_ART, AT(ai, SQUAD_AI_ACT_SLOT) = (uint32_t)slot; }
 static const SquadOrder NONE, ART2 = {.tag = 3, .kind = ORDER_ART, .foe = -1, .slots = 1 << 2}, ART5 = {.tag = 4, .kind = ORDER_ART, .foe = -1, .slots = 1 << 5};
 
+// The character the player controls: squad_control.c stands in here.
+static int runs, way, fires, fire_ok = 1, keeps, ends, stepped, wanted, game_may;
+static uint32_t picked;
+static void (*take_it_back)(void);
+void squad_control_step(Cpu *c, const SquadMember *q, int who, int game_picks, void (*cancel)(void)) {
+    (void)c, stepped++, wanted = who, game_may = game_picks, take_it_back = cancel;
+    if (!who || !q->fighting) squad_control_end(c, ""); else if (!runs) runs = 1, way = CONTROL_AI;
+}
+void squad_control_end(Cpu *c, const char *why) { (void)c, (void)why; if (runs) runs = 0, way = CONTROL_WAIT, ends++, take_it_back(); }
+void squad_control_trace(int on) { (void)on; }
+int squad_control_running(void) { return runs; }
+int squad_control_route(void) { return way; }
+int squad_control_fire(Cpu *c, int slot) { (void)c, (void)slot; fires++; return fire_ok; }
+static int own_request;
+int squad_control_queues(void) { return own_request; }
+int squad_control_keeps(int act) { return keeps && act == SQUAD_ACT_ART; }
+static int picks;
+int squad_control_picking(Cpu *c) { (void)c; return picks; }
+uint32_t squad_control_foe(void) { return picked; }
+static void leader(void) {
+    fresh(), m.pos = 0, m.controlled = 1;
+    runs = way = fires = keeps = ends = stepped = wanted = game_may = picks = 0, fire_ok = 1, picked = 0;
+}
+
+static void the_players_own(void) {
+    Drive *d = &drives[0];
+    squad_choose(NULL, CHOOSE_PLAYER), leader(), answers(1, ART2, NONE), ticks(40);
+    CHECK(!asked_n && !stepped && !runs && !request(SQUAD_ACT_ART, 1) && !squad_choice_drives(m.ai), "with mods for the squad only nobody is asked about them");
+    fresh(), answers(1, ART2, NONE), ticks(20);
+    CHECK(asked_n, "but about a member");
+    squad_choose(chooser_stub, CHOOSE_PLAYER), squad_choose(NULL, CHOOSE_SQUAD), fresh(), answers(1, ART2, NONE), ticks(20);
+    CHECK(!asked_n && !request(SQUAD_ACT_ART, 1), "and the other way round");
+    leader(), answers(1, ART2, NONE), take = 0, ticks(40);
+    CHECK(asked_n >= 3 && !runs && !d->pend && !d->driven, "asked, and passed");
+    CHECK(!request(SQUAD_ACT_ART, 1) && !request(SQUAD_ACT_OVERDRIVE, 80) && !squad_choice_drives(m.ai), "and nothing of theirs is held back");
+    squad_choose(chooser_stub, CHOOSE_SQUAD | CHOOSE_PLAYER), leader(), answers(1, ART2, NONE), answer.zero[0] = 1, ticks(20);
+    CHECK(!runs, "a value this game doesn't know: a pass");
+    #define DRIVEN(n_, a_, b_) (leader(), answers(n_, a_, b_), ticks(11))
+    DRIVEN(1, ART2, NONE);
+    CHECK(runs && !d->pend && wanted && squad_choice_drives(m.ai), "taken on: driven from the next step");
+    ticks(10);
+    CHECK(d->pend && !d->fired && AT(ai, SQUAD_AI_QUEUED) == SQUAD_ACT_ART && !fires, "then by its orders, as a member");
+    take = 0, ticks(10);
+    CHECK(!runs && ends == 1 && !d->pend && !AT(ai, SQUAD_AI_QUEUED), "asked also while an act waits: given back in the step it passes");
+
+    const SquadOrder aimed = {.tag = 3, .kind = ORDER_ART, .foe = 1, .slots = 1 << 5, .part = ORDER_PART_BODY};
+    DRIVEN(1, aimed, NONE), ticks(10);
+    CHECK(d->pend && d->foe == 102 && hook->part(m.actor, 5) == 0, "an order with a foe and a part");
+    take = 0;
+    for (int n = asked_n; asked_n == n;) ticks(1);
+    CHECK(!runs && ends == 1 && !d->foe && hook->part(m.actor, 5) == 5, "all of it let go in that very step");
+
+    // the player picks another foe while an order for this one is under way
+    const SquadOrder far = {.tag = 3, .kind = ORDER_ART, .foe = 0, .slots = 1 << 5};
+    DRIVEN(1, far, NONE), far_at[0] = 1 << 5, ticks(11);
+    CHECK(d->walk && d->bound == 101 && d->foe == 101, "walks in at the foe its order names");
+    ticks(2), AT(actor, 0x138) = 102, picked = 102, ticks(1);
+    CHECK(AT(actor, 0x138) == 102 && !d->walk && !d->foe, "the pick stands from the first step, and that walk is over");
+    DRIVEN(1, far, NONE), ticks(11);
+    CHECK(d->pend && !d->walk && AT(ai, SQUAD_AI_QUEUED) == SQUAD_ACT_ART, "an art waits for that foe");
+    ticks(2), AT(actor, 0x138) = 102, picked = 102, ticks(1);
+    CHECK(!d->pend && !AT(ai, SQUAD_AI_QUEUED), "it is taken back, not used on the foe the player picked");
+    DRIVEN(1, ART5, NONE), ticks(11), AT(actor, 0x138) = 102, picked = 102, ticks(1);
+    CHECK(d->pend, "one for whichever foe is the target goes on");
+
+    const SquadOrder behind = {.tag = 3, .kind = ORDER_ART, .foe = 0, .slots = 1 << 5}, side = {.tag = 5, .kind = ORDER_ART, .foe = 1, .slots = 1 << 2};
+    DRIVEN(1, behind, NONE), ticks(11), begins(5), ticks(1);
+    CHECK(!d->pend && d->used == 1, "used on the first foe");
+    AT(actor, 0x138) = 102, picked = 102, go = 0, answers(1, side, NONE), ticks(11), dropped = 0, ticks(9);
+    CHECK(place_art == 52 && !dropped, "an act that is over takes nothing back: on its way behind the picked foe (%d)", dropped);
+
+    // mods for the squad come and go
+    DRIVEN(1, ART2, NONE), ticks(11), squad_choose(chooser_stub, CHOOSE_SQUAD), ticks(1);
+    CHECK(runs && !ends && d->pend, "the player's character stays with its own mod");
+    squad_choose(chooser_stub, CHOOSE_PLAYER), ticks(1);
+    CHECK(ends == 1 && !d->pend, "another one for it starts afresh");
+    fresh(), answers(1, (SquadOrder){.tag = 5, .kind = ORDER_HOLD, .foe = 1}, NONE), ticks(11), squad_choose(chooser_stub, CHOOSE_PLAYER), ticks(1);
+    CHECK(drives[1].foe == 102 && hook->retarget(NULL, &m), "and a member with theirs");
+    squad_choose(chooser_stub, CHOOSE_SQUAD);
+    CHECK(!hook->retarget(NULL, &m), "until theirs changes");
+    ticks(1);
+
+    // the game's revive waits in the queue of the AI that drives
+    DRIVEN(1, ((SquadOrder){.tag = 3, .kind = ORDER_GAME, .foe = -1}), NONE), ticks(11), AT(ai, SQUAD_AI_QUEUED) = SQUAD_ACT_REVIVE, ticks(11);
+    CHECK(runs, "goes on");
+    take = 0, ticks(11);
+    CHECK(!runs && ends == 1, "a pass is heard all the same");
+    leader(), answers(1, (SquadOrder){.tag = 3, .kind = ORDER_GAME, .foe = -1}, NONE), ticks(31);
+    CHECK(d->game && !request(SQUAD_ACT_ART, 5), "the game's own arts go out");
+    take = 0, ticks(11), take = 1, answers(1, ART2, NONE), way = CONTROL_WAIT;
+    for (int n = asked_n; asked_n == n;) ticks(1);
+    ticks(1);
+    CHECK(runs && !d->game && request(SQUAD_ACT_ART, 5), "not any more under an answer that has none for them");
+
+    // the player steers
+    DRIVEN(1, ART2, NONE), way = CONTROL_PALETTE, ticks(10);
+    CHECK(fires == 1 && d->pend && d->fired && !AT(ai, SQUAD_AI_QUEUED), "the art goes out through the palette");
+    ticks(10);
+    CHECK(fires == 1 && d->pend, "once, while it takes to show");
+    recast = 0, ticks(1);
+    CHECK(!d->pend && d->used == 1, "used");
+    recast = 1, ticks(10), ticks(35);
+    CHECK(d->thrown == 1 && fires >= 2, "one nothing came of is thrown away, and the next goes out");
+    DRIVEN(2, ART2, ART5), way = CONTROL_PALETTE, fire_ok = 0, ticks(10);
+    CHECK(fires == 2 && !d->pend, "refused by the palette: the next order");
+    DRIVEN(3, ART2, ART5), answer.order[2] = ART2, way = CONTROL_PALETTE, fire_ok = 0, ticks(10);
+    CHECK(fires == 2, "a slot refused in this question isn't tried again (%d)", fires);
+    DRIVEN(1, ART2, NONE), way = CONTROL_PALETTE, objections = SQUAD_OUT_OF_REACH, go = 0, ticks(10);
+    CHECK(fires == 1 && !d->walk && !place_art, "no walk and no side");
+    static const SquadOrder NOT[] = {{.tag = 6, .kind = ORDER_REVIVE, .foe = -1}, {.tag = 6, .kind = ORDER_OVERDRIVE, .foe = -1}, {.tag = 6, .kind = ORDER_STAND, .foe = -1, .slots = 1 << 2}};
+    for (int k = 0; k < 3; k++) {
+        DRIVEN(2, NOT[k], ART5), AT(ai, SQUAD_AI_RESCUE) = 1, way = CONTROL_PALETTE, ticks(10);
+        CHECK(fires == 1 && d->fired && d->slot == 5 && !place_art, "what needs the AI waits, the next order goes (%d)", k);
+    }
+    DRIVEN(1, ART2, NONE), way = CONTROL_PALETTE, AT(ai, SQUAD_AI_QUEUED) = SQUAD_ACT_REVIVE, ticks(10);
+    CHECK(fires == 1, "a revive in the queue of an AI that is held is in nobody's way");
+    DRIVEN(1, ART2, NONE), way = CONTROL_WAIT, ticks(30);
+    CHECK(!fires && !d->pend && d->driven && asked_n >= 4, "the player's own art goes first: nothing goes out, but it is asked who wants them");
+    const SquadOrder game = {.tag = 7, .kind = ORDER_GAME, .foe = -1};
+    DRIVEN(1, game, NONE), ticks(10);
+    CHECK(game_may || (ticks(1), game_may), "its AI may choose");
+    CHECK(!request(SQUAD_ACT_ART, 4) && !fires, "released: through its own queue");
+    way = CONTROL_PALETTE;
+    CHECK(request(SQUAD_ACT_ART, 4) == 1 && fires == 1, "steered: through the palette");
+    keeps = 1;
+    CHECK(request(SQUAD_ACT_ART, 4) == 1 && fires == 1, "an art the player waits for keeps its place");
+    CHECK(!request(SQUAD_ACT_OVERDRIVE, 0), "the player's Overdrive goes before all of it");
+    own_request = 1;
+    CHECK(!request(SQUAD_ACT_ART, 4) && fires == 1, "and the art the player waits for gets into the queue itself");
+    own_request = 0;
+
+    // a chooser that is never reached can't give them back itself
+    DRIVEN(1, game, NONE), take = -1, asked_n = 0, ticks(30);
+    CHECK(runs && asked_n && asked_n < 7, "a few questions nobody heard: what was decided stays (%d)", asked_n);
+    take = 1, ticks(20), take = -1, asked_n = 0, ticks(30);
+    CHECK(runs && !ends, "and one that is heard starts the count again");
+    ticks(60);
+    CHECK(!runs && ends == 1 && !d->driven && !request(SQUAD_ACT_ART, 4), "about a second of them: the player has their character back (%d)", asked_n);
+    ticks(60);
+    CHECK(!runs && ends == 1, "once");
+    take = 1, ticks(20);
+    CHECK(runs && d->driven, "heard again: it goes on");
+    fresh(), answers(1, game, NONE), ticks(20), take = -1, ticks(200);
+    CHECK(drives[m.pos].driven, "a squad member's stays decided");
+
+    // taken back
+    DRIVEN(1, ART2, NONE), ticks(10), take_it_back();
+    CHECK(!d->pend && !AT(ai, SQUAD_AI_QUEUED), "the stick: what waits comes out of the queue");
+    answers(0, NONE, NONE), ticks(10);
+    CHECK(seen.recent[0].tag == 0, "and its mod isn't told of an art that never began");
+    DRIVEN(1, ART2, NONE), blocked = 1 << 2, ticks(10);
+    CHECK(d->walk, "out of reach: walked in for, as a member");
+    way = CONTROL_PALETTE, take_it_back();
+    CHECK(!d->walk && !d->pend, "until the stick moves");
+
+    // the player's foe
+    DRIVEN(1, NONE, NONE), ticks(10);
+    CHECK(!hook->retarget(NULL, &m), "the script changes their target");
+    picks = 1;
+    CHECK(hook->retarget(NULL, &m) == 1, "but not while the player picks one");
+    picks = 0;
+    const SquadOrder at1 = {.tag = 2, .kind = ORDER_ATTACK, .foe = 1};
+    DRIVEN(1, at1, NONE), ticks(10);
+    CHECK(d->foe == 102 && AT(actor, 0x138) == 102 && hook->retarget(NULL, &m) == 1, "kept on the order's foe");
+    picked = 101, ticks(10);
+    CHECK(!d->foe && AT(actor, 0x138) == 101 && hook->retarget(NULL, &m) == 1, "the player picked another: that one stays");
+    ticks(30);
+    CHECK(AT(actor, 0x138) == 101 && !d->pend, "and the order doesn't pull them away");
+    answers(2, at1, ART5), ticks(10);
+    CHECK(!d->pend, "attacks only is attacks only, whichever foe it is");
+    answers(1, at1, NONE), picked = 0, ticks(10);
+    CHECK(d->foe == 102, "until it is out of the fight");
+    answer.part = ORDER_PART_BODY, answer.order[0].part = ORDER_PART_BODY, ticks(10);
+    CHECK(hook->part(m.actor, 5) == 0, "hits land where the order says");
+    take = 0, ticks(10);
+    CHECK(!runs && !d->foe && hook->part(m.actor, 5) == 5 && !hook->retarget(NULL, &m), "given back: their target and aim are theirs");
+    DRIVEN(1, ART2, NONE), ticks(5), m.fighting = 0, ticks(1);
+    CHECK(!runs && ends == 1 && !d->fighting && !d->pend, "the end of the fight");
+    for (int k = 0; k < 2; k++) {   // that fight ended between two battle steps; k: a menu lay between
+        DRIVEN(1, aimed, NONE), ticks(10), squad_control_end(NULL, "the fight is over"), wanted = take = 0;
+        if (k) clock_ns += 5000 * MS;
+        ticks(1);
+        CHECK(!wanted && !runs && !d->driven && !d->foe && hook->part(m.actor, 5) == 5, "the next one begins with nothing of it (%d)", k);
+        take = 1;
+    }
+    DRIVEN(1, ART2, NONE), squad_choose(NULL, CHOOSE_SQUAD | CHOOSE_PLAYER), ticks(1);
+    CHECK(!runs && ends == 1, "nobody chooses any more");
+    squad_choose(chooser_stub, CHOOSE_SQUAD | CHOOSE_PLAYER), ticks(1);
+}
+
 int main(void) {
     Drive *d = &drives[1];
-    squad_choose(NULL);
+    squad_choose(NULL, CHOOSE_SQUAD | CHOOSE_PLAYER);
     CHECK(hook && !active, "the hooks are known and off without a chooser");
-    squad_choose(chooser_stub);
+    squad_choose(chooser_stub, CHOOSE_SQUAD | CHOOSE_PLAYER);
     CHECK(active && !logged, "and go on with one, without a line in the log: it may be inside a question");
     fresh();
     hook->tick(NULL, NULL);   // (a foe's step; the first one after a change starts clean)
@@ -575,7 +765,7 @@ int main(void) {
     CHECK(d->pend && d->slot == 2, "an order with something in zero is passed over");
     odd = ART5, odd.foe = -2, fresh(), answers(2, odd, ART2), ticks(10);
     CHECK(d->pend && d->slot == 2, "and one for foe -2");
-    fresh(), answers(1, ART2, NONE), answer.zero[3] = 1, logged = 0, ticks(10);
+    fresh(), answers(1, ART2, NONE), answer.zero[2] = 1, logged = 0, ticks(10);
     CHECK(!d->pend && !request(SQUAD_ACT_ART, 0) && logged, "an answer with something there is a pass, and said");
 
     fresh(), answers(1, ART2, NONE), answer.mine = 4, ticks(10);
@@ -615,9 +805,11 @@ int main(void) {
     fresh(), take = -1, request(SQUAD_ACT_ART, 0), request(SQUAD_ACT_ART, 0);
     CHECK(asked_n == 1, "asked %d times", asked_n);
 
+    the_players_own();
+
     // the end
     fresh(), answers(1, stay, NONE), ticks(10);
-    squad_choose(NULL);
+    squad_choose(NULL, CHOOSE_SQUAD | CHOOSE_PLAYER);
     CHECK(hook->retarget(NULL, &m) == 0, "its holds end at once");
     CHECK(active, "off at the next step, not on another thread");
     ticks(1);

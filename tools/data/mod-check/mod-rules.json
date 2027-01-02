@@ -13,7 +13,7 @@
   "words": {
     "categories": ["other", "battle", "exploration", "story", "characters", "gear", "visuals", "audio", "interface", "quality-of-life", "cheats", "online", "classic", "progress", "content"],
     "languages": ["en", "ja", "fr", "de", "it", "es", "ko", "nl", "pt", "zh-Hans", "zh-Hant"],
-    "events": ["enemy.defeated", "save.loaded", "zone.entered", "fast.traveled", "party.wiped", "zone.moved", "city.entered", "chest.dropped"],
+    "events": ["enemy.defeated", "save.loaded", "zone.entered", "fast.traveled", "party.wiped", "zone.moved", "city.entered", "chest.dropped", "minus.held"],
     "actions": ["set", "add", "sub", "flag", "give", "toast", "tutorial", "feat-add", "feat-raise"]
   },
   "types": {

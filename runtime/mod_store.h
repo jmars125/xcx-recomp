@@ -7,7 +7,7 @@
 // The blocks: a part of the mod gives bytes a name and every part can read them; each part has a memory of its own. Never saved. They are gone
 // when a save loads and when no part of the mod runs any more.
 //
-// Any thread: a mod's script runs on the mod thread, what it draws on the overlay's. Neither lock is held longer than one call.
+// Any thread: a mod's script runs on the mod thread, what it draws on the overlay's, what it decides on the game's. Neither lock is held longer than one call.
 #pragma once
 #include "wasm_mod.h"
 

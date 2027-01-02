@@ -1,6 +1,6 @@
 # Mods that decide
 
-Some choices the game makes can be a mod's: today what a squad member does next in a fight. The game asks a question, a module answers from what
+Some choices the game makes can be a mod's: today what a squad member, or the character the player controls, does next in a fight. The game asks a question, a module answers from what
 it is told, and the game carries the answer out by its own rules. Anything the mod leaves open stays the game's.
 
 ```json
@@ -9,6 +9,7 @@ it is told, and the game carries the answer out by its own rules. Anything the m
 
 [examples/mods/heal-first](../examples/mods/heal-first) is a whole one: a member with a healing art that is ready uses it when somebody in the party is under half their HP.
 [examples/mods/focus-fire](../examples/mods/focus-fire) leaves the arts to the game and only says whom to fight: the player's foe, at the part nearest to breaking.
+[examples/mods/auto-battle](../examples/mods/auto-battle) fights for the player while they want it to.
 
 ## A question
 
@@ -38,7 +39,8 @@ void MOD_EXPORT(choose_squad)(void) {
 
 - **Nothing is kept.** The module's memory is as in its file in every question: a global set in one is not set in the next, and `init` is the script's,
   so a table has to be there from the start (`static const`). What a choice needs to know from before is in the question. All of that memory is put back after each question, so keep it small.
-- **No other call.** Those four are all it may use. Any other, the log's and the settings' too, stops it.
+- **One other call:** `shared`, for what another part of the mod gave it with `share` ([wasm-mods.md](wasm-mods.md#keeping-numbers-and-sharing-bytes)), such as what the player switched on.
+  Any other, the log's, the settings' and the store's too, stops it.
 - **Several mods.** They are asked in the order of the **Load order** tab, and the first that does not pass has decided. `SquadSelf.recent` shows a mod its own orders only.
 - **Co-op.** Nobody is asked for another player's character, or for the companions of the room's owner in a game that joined it: those are chosen for in their own game. Say `"coop": "shared"`
   in `mod.json` when your mod changes how the squad fights, so the mod catalog compares it between the players.
@@ -52,10 +54,10 @@ It runs in the middle of the game's frame, on the game's thread, so an answer is
 
 ## `choose_squad`
 
-Asked for each squad member on foot who fights, about six times a second, and before the game's own AI uses its first art, revive or Overdrive in a fight. The character the player controls is never asked for.
+Asked for each squad member on foot who fights, about six times a second, and before the game's own AI uses its first art, revive or Overdrive in a fight.
 A hired avatar is asked for too: their `row` is `SQUAD_HIRED` to `SQUAD_HIRED + 2`, as the game's tables have none for them, and the facts about a character (`fact(PC_LEVEL, row, 0)` and the like, which the script or a page asks, never a question) are 0 there. In co-op, who came with another player is in the fight as `SQUAD_OTHER`, which several members can be at once; those facts are 0 for them too. Tell who a member is by `row`, never by place: the places of `fact(PARTY, i, 0)` leave hired avatars out.
 `tools/wasm_mod/squad_choice.h` has the blocks: 0 is the fight (`SquadFight`: the party and up to 16 foes), 1 the member asked (`SquadSelf`: their arts and what stands in each one's
-way, their last orders and how those ended). The key is the member's place in the party, 1 to 3.
+way, their last orders and how those ended). The key is the member's place in the party, 1 to 3. The character the player controls is a question of its own, [`choose_player`](#choose_player).
 
 The answer (`SquadAnswer`) is up to 40 orders, the most wanted first. The game goes down the list to the first it can carry out now.
 
@@ -100,5 +102,21 @@ The answer (`SquadAnswer`) is up to 40 orders, the most wanted first. The game g
 get their turn meanwhile. The art goes off from where the member stands when the foe faces them, the way is too long or it has waited for 5 seconds in all
 since it was last used ([the limits](squad-positioning.md)). `SquadSlot.side` says which arts those are; with that mod off none is. `uses` in the answer names the
 slots the mod uses for this member at all, so that one with both kinds waits near the line between the two sides. A mod that wants this names `positioning` in its `depends`.
+
+## `choose_player`
+
+The same question about the character the player controls, with the same blocks and the same answer; the key is 0. A module that exports it can fight for them, by the same orders as a
+squad member, from when their weapon is drawn. One that is about the squad leaves it out, and nobody asks it. The player always goes first:
+
+- **The left stick** takes the controls back until 0.4 s after it is let go. Orders for arts then start through the palette, as a press would; walks, sides, revives and Overdrive wait.
+- **An art the player asks for** goes before any order. While the mod has the controls or another art runs, one that recharges for no more than 4 s waits its turn, 4 s at most. One out of reach is
+  walked in for: 8 s at most, and no longer than 2 s without getting on; after the stick or a pick the time starts again. One that is short of TP or needs the other weapon is refused, as ever.
+- **A foe the player picks** with L or R, in the fight or within 50 m, stays the target until it is out of the fight. Orders for another foe wait, and one that hadn't begun is taken back.
+  No order goes out while the button is down alone, and for half a second after. The game takes no new target during an art or while a Soul Challenge is up, so a press then is kept and given when it can be, for 4 s at most, and new arts wait for it, the player's own too. Pressing another button with it drops it; opening Battle Commands drops it and an art that waits for it. When there is no other foe to pick, nothing changes, as ever.
+
+The controls are given back in the same step when the mod passes, breaks or is turned off, the weapon is put away, the fight ends or they get into a Skell. When other mods' questions leave no steps to ask
+this one, they are given back after about a second, until it is asked again. A mod should give the player a
+switch for it, such as holding Minus ([`minus.held`](mod-logic.md#events)), and tell the question with `share`:
+[examples/mods/auto-battle](../examples/mods/auto-battle) lets the game's own AI fight for them that way.
 
 `XCX_SQUAD_PERF=2` with the [test hooks](testing.md) logs each new answer, what became of each order, each request of the game's own AI and what the questions cost.

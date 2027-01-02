@@ -112,7 +112,7 @@ class ModState(unittest.TestCase):
     def test_the_folders_we_ship(self):
         """Each folder of tools/data/builtin-mods, on: its features are, and nothing in its mod.json is refused."""
         # what a build of game version 2.0.0 has (runtime/boot.c); a mod that requires anything else is left out and fails here
-        has = [f'cap {x} 1' for x in ('game-events', 'chest-events', 'mod-tutorials', 'mod-screens', 'page-closed', 'mod-choices', 'game-facts', 'mod-rules', 'creator-hairstyles', 'creator-facial-hair',
+        has = [f'cap {x} 1' for x in ('game-events', 'chest-events', 'minus-held', 'mod-tutorials', 'mod-screens', 'page-closed', 'mod-choices', 'game-facts', 'mod-rules', 'creator-hairstyles', 'creator-facial-hair',
                                          'answer-chest-bonus', 'wasm-draw', 'wasm-mods', 'mod-builds')]
         for f in sorted((ROOT / 'tools/data/builtin-mods').glob('*/mod.json')):
             mod, features = f.parent.name, json.loads(f.read_text(encoding='utf-8')).get('features', [])
@@ -919,9 +919,10 @@ class ModState(unittest.TestCase):
 
     def test_what_a_player_can_do_about_a_capability(self):
         OFF, ON, LACKS, UNKNOWN = 0, 1, 2, 3
-        out = self.run_script('capstate globe', 'cap globe 0', 'capstate globe', 'cap globe 1', 'capstate globe', 'cap mod-rules 0', 'cap mod-screens 0', 'cap mod-choices 0', 'cap page-closed 0', 'cap game-facts 0',
-                              'capstate mod-rules', 'capstate wasm-mods', 'capstate answer-later', 'capstate mod-screens', 'capstate mod-choices', 'capstate page-closed', 'capstate game-facts')
-        self.assertEqual([int(a[1]) for a in self.answers(out, 'capstate')], [UNKNOWN, OFF, ON, LACKS, LACKS, LACKS, LACKS, LACKS, LACKS, LACKS])
+        out = self.run_script('capstate globe', 'cap globe 0', 'capstate globe', 'cap globe 1', 'capstate globe', 'cap mod-rules 0', 'cap mod-screens 0', 'cap mod-choices 0', 'cap page-closed 0', 'cap game-facts 0', 'cap chest-events 0', 'cap minus-held 0',
+                              'capstate mod-rules', 'capstate wasm-mods', 'capstate answer-later', 'capstate mod-screens', 'capstate mod-choices', 'capstate page-closed', 'capstate game-facts',
+                              'capstate chest-events', 'capstate minus-held')
+        self.assertEqual([int(a[1]) for a in self.answers(out, 'capstate')], [UNKNOWN, OFF, ON] + [LACKS] * 9)
 
     def test_a_capability_with_an_invalid_name_is_refused(self):
         out = self.run_script('cap Globe 1', 'cap globe! 1', 'cap 9lives 1')

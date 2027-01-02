@@ -95,6 +95,7 @@ class ModWasm(unittest.TestCase):
                     'counter': pool.submit(built, 'counter', (), ROOT / 'examples' / 'mods' / 'draw-counter' / 'main.c'),
                     'zone-tally': pool.submit(built, 'zone-tally', (), ROOT / 'examples' / 'mods' / 'zone-tally' / 'main.c'),
                     'same-kind': pool.submit(built, 'same-kind', (), ROOT / 'examples' / 'mods' / 'same-kind' / 'main.c'),
+                    'auto-battle': pool.submit(built, 'auto-battle', (), ROOT / 'examples' / 'mods' / 'auto-battle' / 'main.c'),
                     'tally': pool.submit(built, 'tally', (), ROOT / 'examples' / 'mods' / 'tally-c' / 'main.c')}
             made |= {f'bad{k}': pool.submit(built, f'bad{k}', (f'-DBAD={k}',)) for k in range(7)}
             host.result()
@@ -277,6 +278,11 @@ class ModWasm(unittest.TestCase):
             self.assertEqual(any(bytes(s.text[:s.len]) == b'1000' for s in shapes), seen, past)
         self.assertEqual(self.draw(api, ms=ms + 1000, **{**gone, 'breaks': 2, 'broke': 7})[:2], (0, 1))
         self.assertEqual(self.draw(api, ms=ms + 1100, chain=0, kind=0, breaks=0, broke=0), (0, 0, []))   # another save
+
+    def test_the_example_with_a_switch(self):
+        """Auto-Battle: MINUS held is heard by its script, and what it shares is there for its question."""
+        self.add('auto-battle', 'auto-battle')
+        self.assertEqual(re.findall(r'^minus: (.*)$', self.run_mods(0, MINUS='auto-battle'), re.M), ['1 1', '1 0', '1 1'])
 
     def test_the_list_of_calls(self):
         listed = json.loads((ROOT / 'tools' / 'data' / 'mod_calls.json').read_text(encoding='utf-8'))

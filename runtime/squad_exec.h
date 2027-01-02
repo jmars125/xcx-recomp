@@ -9,7 +9,8 @@
 // their tags mean nothing to another.
 typedef int SquadChooser(const SquadFight *f, SquadSelf *s, SquadAnswer *out);
 void squad_choice_recent(SquadSelf *s, int who);
-void squad_choose(SquadChooser *fn);   // NULL: none. Any thread; it logs nothing, as it may be called inside a question
+enum { CHOOSE_SQUAD = 1, CHOOSE_PLAYER = 2 };   // whom it chooses for: nobody else is asked about, or costs anything
+void squad_choose(SquadChooser *fn, int whom);   // for those, now or anew: what they were told before is over. NULL: none. Any thread; it logs nothing, as it may be called inside a question
 int squad_choice_drives(uint64_t ai);   // 2: a chooser picks this member's arts itself (not when it leaves them to the game); 1: it is about to be asked whether it does
 
 // squad_view.c: the blocks, filled for the member asked (its position is s->me); 0 when there is nothing to choose on. The

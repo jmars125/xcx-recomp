@@ -8,6 +8,8 @@ Whatever steers the party members' AI follows these hooks in C (squad_ai_follow)
 - The three natives the squad scripts retarget with (x1 = the AI object): a follower that keeps a member on a foe skips them.
 - main+0x1ef5fc, the setter of the part of its target an actor's hits land on (x0 = the actor, w1 = the part, 0 the body), which the game
   calls about every frame. A follower may name another part.
+- main+0x2096b0, the player character's pad step (runtime/pad_step.c), once a frame in the field and in a fight: x2 -> the buttons held, w3 =
+  why they don't count for the character just now.
 Party AI Positioning hooks the first two too (squad_position.py). These come first (gen.py): a request that is dropped here never reaches it.
 Another build gets no hook.
 """
@@ -22,8 +24,10 @@ HOOKS = {
     0x3ce020: 'if (rt_squad_ai_retarget(c, 1)) return;',   # LinkMasterTarget
     0x3d0860: 'if (rt_squad_ai_retarget(c, 2)) return;',   # SetTargetLastLink
     0x1ef5fc: 'rt_squad_ai_part(c);',
+    0x2096b0: 'rt_pad_step(c);',
 }
-WORDS = {0x3d7550: 0xd10103ff, 0x4dfc0: 0xd10243ff, 0x3cdf40: 0xd10143ff, 0x3ce020: 0xd100c3ff, 0x3d0860: 0xd100c3ff, 0x1ef5fc: 0x39434008}
+WORDS = {0x3d7550: 0xd10103ff, 0x4dfc0: 0xd10243ff, 0x3cdf40: 0xd10143ff, 0x3ce020: 0xd100c3ff, 0x3d0860: 0xd100c3ff, 0x1ef5fc: 0x39434008,
+         0x2096b0: 0xd101c3ff}
 
 
 def verified(mod):

@@ -270,7 +270,7 @@ static const Key L_FEATS_KEYS[] = {
     {"records", &L_RECORDS, KEY_NEED},
     {NULL, NULL, 0}};
 static const Spec L_FEATS = {.kind = K_OBJECT, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .closed = MOD_EFFECT_RULES, .keys = L_FEATS_KEYS};
-static const Spec L_EVENT = {.kind = K_WORD, .effect = MOD_EFFECT_RULES, .lo = 1, .words = "|enemy.defeated|save.loaded|zone.entered|fast.traveled|party.wiped|zone.moved|city.entered|chest.dropped|"};
+static const Spec L_EVENT = {.kind = K_WORD, .effect = MOD_EFFECT_RULES, .lo = 1, .words = "|enemy.defeated|save.loaded|zone.entered|fast.traveled|party.wiped|zone.moved|city.entered|chest.dropped|minus.held|"};
 static const Spec L_EVENTS = {.kind = K_LIST, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .lo = 1, .hi = 0, .item = &L_EVENT, .text = &L_EVENT};
 static const Spec L_LINES = {.kind = K_LIST, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .hi = 8, .item = &L_TEXT};
 static const Spec L_ACTION = {.kind = K_FIRST_WORD, .effect = MOD_EFFECT_RULES, .lo = 1, .words = "|set|add|sub|flag|give|toast|tutorial|feat-add|feat-raise|"};

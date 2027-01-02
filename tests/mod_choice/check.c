@@ -1,8 +1,10 @@
 // runtime/mod_choice.c with libraries made of real modules (tests/mod_choice_test.py): the order of mods that decide, what odd modules do, that nothing
-// of a question is left for the next, and the answers of the two examples.
+// of a question is left for the next, and the answers of the examples.
 #include "../../runtime/mod_choice.c"
-#include "squad_choice.h"
+#include "../../runtime/squad_question.c"
+#include "../../runtime/game_facts.h"
 #include <stdarg.h>
+uint32_t game_fact(uint32_t what, uint32_t row, uint32_t i) { return (void)what, (void)row, (void)i, 0; }   // its test: tests/game_facts_test.py
 static int fails;
 #define WANT(ok, ...) do { if (!(ok)) { fails++; printf("line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 static char said[1 << 16], root[1000];
@@ -27,24 +29,38 @@ uint32_t mod_state_switches(void) { return switches; }
 uint32_t mod_state_save_loads(void) { return loads; }
 int mod_ids_id_of(const char *folder, char out[64]) { snprintf(out, 64, "%s", folder); return 1; }
 void rt_mods_shutdown(void) {}   // the platform ends the mods on its way out
+// mod_store.c's neighbors: no save is in play, only what the parts share counts here
+int rt_world_loaded(void) { return 1; }
+int mod_capabilities_ready(void) { return 1; }
+int mod_state_on(void) { return 1; }
+int mod_state_same_play(void) { return 0; }
+uint32_t mod_state_loads(void) { return loads; }
+int mod_state_owner_on(const char *id) { (void)id; return 1; }
+int mod_state_value(const char *id, const char *name, uint32_t *v) { (void)id, (void)name, (void)v; return 0; }
+void mod_state_set_value(const char *id, const char *name, uint32_t v) { (void)id, (void)name, (void)v; }
+int mod_state_count_values(const char *id, const char *start) { (void)id, (void)start; return 0; }
 static void changed(int n) { told = n, times_told++; }
+static int told_player, times_player;
+static SquadChooser *asks[2];   // what squad_question.c gives the executor: for the squad, for the player's own
+void squad_choose(SquadChooser *fn, int whom) {
+    if (whom & CHOOSE_SQUAD) asks[0] = fn, changed(fn != NULL);
+    if (whom & CHOOSE_PLAYER) asks[1] = fn, told_player = fn != NULL, times_player++;
+}
+void squad_choice_recent(SquadSelf *s, int who) { (void)s, (void)who; }
 static void mods(const char *a, const char *b) { on[0] = a, on[1] = b, gen++, mod_choice_update(); }
 static void next_frame(void) { memset(window, 0, sizeof window); }
 
-static int by_mods(const SquadFight *f, const SquadSelf *s, SquadAnswer *out) {
-    WasmQuestion q = {.key = s->me, .nblocks = 2, .block = {{f, sizeof *f}, {s, sizeof *s}}, .answer = out, .cap = sizeof *out};
-    return mod_choice_ask(MOD_CHOICE_SQUAD, &q, NULL, NULL);
-}
+static int by_mods(const SquadFight *f, SquadSelf *s, SquadAnswer *out) { return from_mods(f, s, out); }
 
 static uint32_t answer[64];
 static int shown, shown_to[MOD_CHOICE_MAX];
-static void to(int who, void *arg) { *(int *)arg += 1, shown_to[(shown - 1) % MOD_CHOICE_MAX] = who; }
+static void showing(int who, void *arg) { *(int *)arg += 1, shown_to[(shown - 1) % MOD_CHOICE_MAX] = who; }
 static int ask_odd(uint32_t key, uint32_t *n) {
     static const uint32_t fight[4] = {7, 8, 9, 10};
     WasmQuestion q = {.key = key, .nblocks = 1, .block = {{fight, sizeof fight}}, .answer = answer, .cap = sizeof answer};
     memset(answer, 0, sizeof answer);
     shown = 0;
-    const int who = mod_choice_ask(MOD_CHOICE_SQUAD, &q, to, &shown);
+    const int who = mod_choice_ask(MOD_CHOICE_SQUAD, &q, showing, &shown);
     *n = q.n;
     return who;
 }
@@ -163,13 +179,47 @@ static void focuses(void) {
     f.leader_foe = 2, memset(&a, 0xff, sizeof a);
     WANT(by_mods(&f, &s, &a) > 0 && a.n == 1 && a.order[0].kind == ORDER_GAME && a.order[0].foe == 2 && a.order[0].part == ORDER_PART_BREAK, "kind %d foe %d", a.order[0].kind, a.order[0].foe);
     WANT(!a.mine && !a.order[1].tag && !a.order[SQUAD_ORDERS - 1].tag, "what a short answer leaves off is not 0");
+
+    // the player's own character, while the mod's script says so
+    mods("auto-battle", NULL), next_frame();
+    ModStore *script = mod_store_open("auto-battle");
+    uint32_t out = 0;
+    s.me = 0;
+    WANT(by_mods(&f, &s, &a) == 0, "on before anybody asked for it");
+    mod_store_answer(script, &(WasmKeepAsk){.what = WASM_ASK_SHARE, .name = "on", .len = 2, .from = (const uint8_t *)"\1", .n = 1}, &out);
+    memset(&a, 0xff, sizeof a);
+    WANT(out && by_mods(&f, &s, &a) > 0 && a.n == 1 && a.order[0].kind == ORDER_GAME && a.order[0].foe == -1, "n %d kind %d", a.n, a.order[0].kind);
+    WANT(told_player && !told, "it answers for the player's own only: %d %d", told_player, told);
+    s.me = 1;
+    WANT(by_mods(&f, &s, &a) == 0, "a squad member is the game's");
+    // each kind hears of its own only: what one holds stays while the other's come and go
+    WANT(asks[1] == from_mods && !asks[0], "whom it is asked for");
+    times_told = times_player = 0, mods("focus-fire", "auto-battle");
+    WANT(asks[0] && asks[1] && times_told == 1 && !times_player, "one for the squad came: %d %d", times_told, times_player);
+    mods("auto-battle", NULL);
+    WANT(!asks[0] && asks[1] && times_told == 2 && !times_player, "and left: %d %d", times_told, times_player);
+    mods("focus-fire", "auto-battle"), times_told = times_player = 0, mods("focus-fire", NULL);
+    WANT(asks[0] && !asks[1] && !times_told && times_player == 1, "the player's own left: %d %d", times_told, times_player);
+    // one for the squad above it is never asked about the player's own
+    mods("focus-fire", "auto-battle"), next_frame();
+    s.me = 0, memset(&a, 0xff, sizeof a);
+    const int drives = by_mods(&f, &s, &a);
+    WANT(drives > 0 && a.order[0].foe == -1 && !a.order[0].part, "foe %d", a.order[0].foe);
+    s.me = 1;
+    WANT(by_mods(&f, &s, &a) > 0 && a.order[0].foe == 2, "the squad is the first one's");
+    s.me = 0, loads++, mod_choice_update(), next_frame();
+    WANT(by_mods(&f, &s, &a) == 0, "off with the next save");
+    mods("focus-fire", NULL);
+    WANT(!told_player && told && !any[MOD_CHOICE_PLAYER], "nobody left for the player's own");
+    mod_store_close(script);
     mods(NULL, NULL);
 }
 
 int main(int argc, char **argv) {
     (void)argc;
     snprintf(root, sizeof root, "%s", argv[1]);
-    mod_choice_listen(MOD_CHOICE_SQUAD, changed);
+    squad_question_init();
+    times_told = 0;
     mod_choice_update();
     odd_ones();
     heals();
