@@ -1637,7 +1637,7 @@ static bool ctl_back(void) {
 static int ctl_page_of(const char *key) {
     if (!strncmp(key, "BIND_", 5)) return strstr(key, "#2") ? CTL_PAD : CTL_KEYS;
     static const struct { const char *prefix; int page; } rows[] = {
-        {"XCX_GLYPH_", CTL_HOME}, {"XCX_PAD_LAYOUT", CTL_PAD}, {"XCX_MOTION", CTL_PAD}, {"XCX_RUMBLE_", CTL_PAD},
+        {"XCX_GLYPH_", CTL_HOME}, {"XCX_PAD_LAYOUT", CTL_PAD}, {"XCX_MOTION", CTL_PAD}, {"XCX_GYRO_", CTL_PAD}, {"##gyro_calib", CTL_PAD}, {"XCX_RUMBLE_", CTL_PAD},
         {"XCX_STICK_", CTL_PAD}, {"##stick_", CTL_PAD}, {"##binds_reset_pad", CTL_PAD}, {"XCX_MOUSE_SENS", CTL_KEYS},
         {"XCX_WALK_", CTL_KEYS}, {"XCX_KEY_LAYOUT", CTL_KEYS}, {"##binds_reset_keys", CTL_KEYS},
     };
@@ -1788,6 +1788,24 @@ static void ctl_pad_page(float scale) {
     static const UiTextId layout[] = {UI_MENU_PAD_LAYOUT_AUTO, UI_MENU_PAD_LAYOUT_NINTENDO, UI_MENU_PAD_LAYOUT_XBOX};
     opt_choice("XCX_PAD_LAYOUT", UI_MENU_PAD_LAYOUT, layout, 3, UI_MENU_PAD_LAYOUT_DESC, pad_layout_note());
     opt_toggle("XCX_MOTION", UI_MENU_MOTION, UI_MENU_MOTION_DESC);
+    opt_toggle("XCX_GYRO_CALIBRATION", UI_MENU_GYRO_CALIBRATION, UI_MENU_GYRO_CALIBRATION_DESC);
+    if (input_gyro_calibration_enabled()) {
+        // The button exists only while the switch is on: with the bias not applied there is nothing to calibrate and
+        // no state to show.
+        char pad[128] = "";
+        int st = input_motion_calib_state(pad, sizeof pad);
+        char status[192] = "";
+        if (st == MOTION_CALIB_COLLECTING)
+            snprintf(status, sizeof status, "%s", menu_text(UI_MENU_GYRO_CALIBRATE_WAIT));
+        else if (st == MOTION_CALIB_DONE)
+            snprintf(status, sizeof status, menu_text(UI_MENU_GYRO_CALIBRATED), pad);
+        else if (st == MOTION_CALIB_FAILED)
+            snprintf(status, sizeof status, "%s", menu_text(UI_MENU_GYRO_CALIBRATE_FAILED));
+        else if (st == MOTION_CALIB_MOVED)
+            snprintf(status, sizeof status, "%s", menu_text(UI_MENU_GYRO_CALIBRATE_MOVED));
+        if (opt_button("##gyro_calib", UI_MENU_GYRO_CALIBRATE, UI_MENU_GYRO_CALIBRATE_DESC, status))
+            input_motion_calibrate();
+    }
     opt_slider("XCX_RUMBLE_STRENGTH", UI_MENU_RUMBLE_STRENGTH, 0, 300, UI_MENU_RUMBLE_STRENGTH_DESC, 10, "%.0f %%");
     opt_slider("XCX_RUMBLE_CURVE", UI_MENU_RUMBLE_CURVE, 0.2f, 1.5f, UI_MENU_RUMBLE_CURVE_DESC, 0.05f, "%.2f");
     opt_toggle("XCX_RUMBLE_TRIGGERS", UI_MENU_RUMBLE_TRIGGERS, UI_MENU_RUMBLE_TRIGGERS_DESC);
