@@ -782,6 +782,25 @@ void rt_coop_record_station(Cpu *c) {
     if (station) c->x[0] = station;
 }
 
+// Buffs and debuffs. An object carries its character's as a list (main+0x435990 writes it): a count at +0x13c0 and an
+// entry of 0x50 bytes for each class that is on, from +0x10, the class in its first byte. The entries travel as values
+// with a key each, and the reader (main+0x439390) takes entries until a key is missing. Traces of both games with lost
+// packets show that a changed value still arrives, but the news that a key is gone can stay lost: an effect that had ended
+// stayed on the character in the other game until another effect took its place in the list. An entry of class
+// 0xff after the last one ends the list for the game's own code that applies it (main+0x435c00), whatever follows: the end
+// is then a value like the others. The classes are 1 to 62 and the list has room for 63 entries.
+void rt_coop_effects_end(uint64_t list) {
+    enum { LIST_ENTRIES = 0x10, LIST_ENTRY = 0x50, LIST_COUNT = 0x13c0, LIST_ROOM = 63, LIST_END = 0xff };
+    if (!atomic_load_explicit(&on, memory_order_acquire) || !coop_pointer(list)) return;
+    uint64_t count = coop_u64(list, LIST_COUNT);
+    if (count >= LIST_ROOM) return;
+    uint8_t *entries = (uint8_t *)(uintptr_t)(list + LIST_ENTRIES);
+    if (count && entries[(count - 1) * LIST_ENTRY] == LIST_END) return;     // not written anew since the last time
+    memset(entries + count * LIST_ENTRY, 0, LIST_ENTRY);
+    entries[count * LIST_ENTRY] = LIST_END;
+    *(uint64_t *)(uintptr_t)(list + LIST_COUNT) = count + 1;
+}
+
 // Soul voices. The owner's game picks who says one, and when. Another game asks for it with a record that names the
 // character and what happened (0x14, sent at main+0x95b48), and the owner tells the character's own game to say the line
 // with one that names the character and the line (0x15, at main+0x6a274). Both name it by party entry, which in a mission

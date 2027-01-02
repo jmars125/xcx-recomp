@@ -124,6 +124,7 @@ void rt_coop_enemy_counted(Cpu *c);   // main+0x1f0a30: an actor's battle counte
 void rt_coop_enemy_defeated(Cpu *c);  // after main+0x1a426c's call: a copy this game fought, defeated
 int rt_coop_spoils_hold(Cpu *c);      // main+0x41e638 from the Battle Spoils window: its pause of the enemies
 void rt_coop_record_station(Cpu *c);   // after main+0x45eb50 for a character: the station a record about it goes to (coop_players.c)
+void rt_coop_effects_end(uint64_t list);   // after main+0x435990 wrote a character's effects into its object: the list's end (coop_players.c)
 int rt_coop_voice_send(Cpu *c);        // main+0x456b78 from main+0x95b48 and 0x6a274: a soul voice's record (coop_players.c)
 void rt_coop_voice_taken(Cpu *c);      // before main+0x441bb8's and 0x441c84's calls: one that has come
 void rt_coop_spoils_asked(Cpu *c);     // after main+0x6984c's call: a battle's end has asked for that window

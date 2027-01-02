@@ -62,6 +62,8 @@ int rt_coop_record_queue(Cpu *c);
 int rt_coop_record_publish(Cpu *c);
 // After the game looked up the station a record about the character in party entry w1 goes to: x0 is that character's game.
 void rt_coop_record_station(Cpu *c);
+// After the game wrote a character's buffs and debuffs into its object's list: the list gets an entry that ends it.
+void rt_coop_effects_end(uint64_t list);
 // A soul voice's request or cue is about to be sent (x4: its data): the character is named for every game; 1 to leave it out.
 int rt_coop_voice_send(Cpu *c);
 // One has come: w1, the character's name, becomes its party entry here.
