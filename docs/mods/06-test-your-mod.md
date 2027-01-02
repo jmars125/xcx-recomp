@@ -36,7 +36,7 @@ It doesn't find everything. These it doesn't tell you about:
 - pictures, the README, data files, and what a script does (of a `.wasm` file it checks the form, not the code in it);
 - `variants` whose `when` names no setting of the mod, or whose folder isn't there: the game leaves out the whole mod;
 - `@setting:` with a setting the mod doesn't have;
-- a [page](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-screens.md) that gets no row because two mods above it have one: the Intel list has room for two, the Party list for one;
+- a [page](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-screens.md) that gets no row because the mods above it have taken the room: the Intel list has room for two, the Party list for one;
 - a `version` in `depends` or `conflicts` that can't be used;
 - a mistake inside `tutorial`: the game's log says why there is no tutorial, or which page it left out.
 
