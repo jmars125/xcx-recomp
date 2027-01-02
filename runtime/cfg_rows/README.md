@@ -52,18 +52,21 @@ CFG_CREDIT_PARTS("KEY", "value", "value1|value2")         // a value made of oth
 ```
 
 - Names are GitHub names, joined by `|`, the lead first (at most 16, each under 40 characters). Each one is a
-  `CREDIT_COLLABORATOR` or `CREDIT_CONTRIBUTOR` in `runtime/credits.inc` with a line on what they built, best in
-  their own words; `python tools/credits.py --write` then updates the README's People section. Each release brings the
-  lines and their order up to date ([docs/releasing.md](../../docs/releasing.md)).
+  `CREDIT_COLLABORATOR` or `CREDIT_CONTRIBUTOR` in `runtime/credits.inc`, with what they built under them by topic, each
+  item with the release it first came in; `python tools/credits.py --write` then updates [docs/credits.md](../../docs/credits.md)
+  and the README's People section. Each release brings the entries and their order up to date
+  ([docs/releasing.md](../../docs/releasing.md)).
 - Someone who goes by another name than their GitHub one has a `CREDIT_CONTRIBUTOR_AS` line with both: credit lines and
-  the changelog still take the GitHub name; a setting's line shows the other (1 to 39 bytes), and the Credits tab and
-  the README show both.
+  the changelog still take the GitHub name; everything else shows the other (1 to 39 bytes), and the Credits tab and
+  docs/credits.md both.
 - Credit the person who built it, not the one who opened the pull request: code ported or reworked from someone else's
   names them in the line (and `Co-authored-by:` in the commits). A tool that wrote the code is never the credit.
 - An add-on that serves a value can give its own credit for it, which wins over the value's line (Online mode's
   Co-op: `OnlineAddon.credit`, [docs/sim-online/coop.md](../../docs/sim-online/coop.md)).
-- Never move someone's credit to anyone else, except when they agree to hand it over. What a person's line in
+- Never move someone's credit to anyone else, except when they agree to hand it over. What a person's entry in
   `runtime/credits.inc` says may change without asking, as long as it stays true to what they built.
+- Work that something else has replaced stays credited, as `CREDIT_EARLIER`: the releases that had it, and what took its
+  place.
 - Test rows (`test_*.inc`) take none.
 
 ## Checks
@@ -72,6 +75,6 @@ CFG_CREDIT_PARTS("KEY", "value", "value1|value2")         // a value made of oth
   through the settings functions or a menu row has the row it needs. No game files.
 - `python tests/ini_sections_test.py`: the sections agree with `xcx.ini.example`.
 - `python tests/credits_test.py`: every menu setting has a credit line, each names a real row, value and person, and
-  the README's People section matches `runtime/credits.inc` (`tools/credits.py`).
+  docs/credits.md and the README's People section match `runtime/credits.inc` (`tools/credits.py`).
 - `python tests/cfg_rows_identity.py REV`: the table, `xcx.ini.example`'s layout and the menu's row order of `REV`
   against the working tree, for a change meant to keep them (needs clang).

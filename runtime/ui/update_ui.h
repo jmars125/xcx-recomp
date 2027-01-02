@@ -67,3 +67,10 @@ bool upd_ui_take_credits(void);       // once after the contributors' Credits li
 bool upd_ui_back_set(void);           // B leads back to What's new: the footer says so
 void upd_ui_back_tick(int tab, bool moving);
 bool upd_ui_back(void);               // B was pressed: What's new is up again; false when it wasn't set
+
+// A long text beside or under a page's own rows (the release notes, the Credits tab): notes_scroll scrolls the current child,
+// h high, by the right stick and Page Up / Page Down; scroll_hint draws the footer's hint for that at x, centered on cy,
+// and moves x past it.
+void notes_scroll(float h);
+float scroll_hint_width(bool pad, float scale);
+void scroll_hint(ImDrawList *dl, float &x, float cy, bool pad, float scale);

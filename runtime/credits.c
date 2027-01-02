@@ -23,19 +23,26 @@ static const Credit lines[] = {
 #undef CFG_CREDIT
 #undef CFG_CREDIT_PARTS
 
-// The Credits tab's lists, in one table: each entry's kind, then its two fields as the tab shows them; for a person who
-// goes by another name, also their GitHub name and that one (shown_name).
-enum { COLLABORATOR, CONTRIBUTOR, PROJECT };
-#define CREDIT_COLLABORATOR(n, w) {COLLABORATOR, n, w, NULL, NULL},
-#define CREDIT_CONTRIBUTOR(n, w) {CONTRIBUTOR, n, w, NULL, NULL},
-#define CREDIT_CONTRIBUTOR_AS(n, s, w) {CONTRIBUTOR, s " (" n " on GitHub)", w, n, s},
-#define CREDIT_PROJECT(n, w) {PROJECT, n, w, NULL, NULL},
-static const struct { int kind; const char *a, *b, *github, *shown; } entries[] = {
+// The Credits tab's people and projects, in one table: each entry's kind, then its fields. A person's topics, items and
+// earlier work are the entries after theirs, up to the next person or project.
+enum { COLLABORATOR, CONTRIBUTOR, PROJECT, TOPIC, ITEM, EARLIER };
+#define CREDIT_COLLABORATOR(n) {COLLABORATOR, n, NULL, NULL},
+#define CREDIT_CONTRIBUTOR(n) {CONTRIBUTOR, n, NULL, NULL},
+#define CREDIT_CONTRIBUTOR_AS(n, s) {CONTRIBUTOR, s, n, NULL},
+#define CREDIT_TOPIC(t) {TOPIC, t, NULL, NULL},
+#define CREDIT_ITEM(v, t) {ITEM, t, v, NULL},
+#define CREDIT_EARLIER(v, t, a) {EARLIER, t, v, a},
+#define CREDIT_PROJECT(n, b, w) {PROJECT, n, b, w},
+static const struct { int kind; const char *a, *b, *c; } entries[] = {
 #include "credits.inc"
 };
+enum { ENTRIES = sizeof entries / sizeof *entries };
 #undef CREDIT_COLLABORATOR
 #undef CREDIT_CONTRIBUTOR
 #undef CREDIT_CONTRIBUTOR_AS
+#undef CREDIT_TOPIC
+#undef CREDIT_ITEM
+#undef CREDIT_EARLIER
 #undef CREDIT_PROJECT
 
 // Add-ons' credits (credit_set): written before the game starts, read by the menu later. The count is published after
@@ -128,8 +135,8 @@ static void put(char *out, size_t cap, size_t *n, const char *fmt, const char *a
 // The name a credit line shows for the GitHub name in the n bytes at p: the one the person goes by, or NULL for the
 // GitHub name itself.
 static const char *shown_name(const char *p, size_t n) {
-    for (size_t i = 0; i < sizeof entries / sizeof *entries; i++)
-        if (same_n(entries[i].github, p, n)) return entries[i].shown;
+    for (int i = 0; i < ENTRIES; i++)
+        if (entries[i].kind == CONTRIBUTOR && same_n(entries[i].b, p, n)) return entries[i].a;
     return NULL;
 }
 
@@ -193,17 +200,36 @@ size_t credit_text(const char *key, const char *value, const char *(*name)(const
     return n;
 }
 
-// The i-th entry of a kind: 1 and its fields, or 0 past the last.
-static int list_at(int kind, int i, const char **a, const char **b) {
-    for (size_t k = 0; i >= 0 && k < sizeof entries / sizeof *entries; k++)
-        if (entries[k].kind == kind && i-- == 0) {
-            if (a) *a = entries[k].a;
-            if (b) *b = entries[k].b;
-            return 1;
-        }
-    return 0;
+// Where the i-th entry of a kind is, or -1 past the last.
+static int entry_at(int kind, int i) {
+    for (int k = 0; i >= 0 && k < ENTRIES; k++)
+        if (entries[k].kind == kind && i-- == 0) return k;
+    return -1;
 }
 
-int credit_collaborator(int i, const char **a, const char **b) { return list_at(COLLABORATOR, i, a, b); }
-int credit_contributor(int i, const char **a, const char **b) { return list_at(CONTRIBUTOR, i, a, b); }
-int credit_project(int i, const char **a, const char **b) { return list_at(PROJECT, i, a, b); }
+static int person_at(int kind, int i, CreditPerson *out) {
+    const int k = entry_at(kind, i);
+    if (k < 0) return 0;
+    *out = (CreditPerson){entries[k].a, entries[k].b, k};
+    return 1;
+}
+
+int credit_collaborator(int i, CreditPerson *out) { return person_at(COLLABORATOR, i, out); }
+int credit_contributor(int i, CreditPerson *out) { return person_at(CONTRIBUTOR, i, out); }
+
+int credit_project(int i, const char **project, const char **by, const char **what) {
+    const int k = entry_at(PROJECT, i);
+    if (k < 0) return 0;
+    *project = entries[k].a, *by = entries[k].b, *what = entries[k].c;
+    return 1;
+}
+
+int credit_detail(const CreditPerson *p, int i, CreditDetail *out) {
+    if (i < 0 || i >= ENTRIES - p->at - 1) return 0;
+    for (int k = p->at + 1; k <= p->at + 1 + i; k++)
+        if (entries[k].kind < TOPIC) return 0;   // the next person's or a project
+    const int k = p->at + 1 + i, kind = entries[k].kind;
+    *out = (CreditDetail){kind == TOPIC ? CREDIT_KIND_TOPIC : kind == ITEM ? CREDIT_KIND_ITEM : CREDIT_KIND_EARLIER,
+                          entries[k].a, entries[k].b, entries[k].c};
+    return 1;
+}

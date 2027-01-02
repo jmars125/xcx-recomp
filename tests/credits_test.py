@@ -1,5 +1,5 @@
 """The credits (tools/credits.py, runtime/credits.c): every setting row has a credit line, every credit line names a real row, value and
-person, and the README's People section matches runtime/credits.inc. Then the same checks on small made-up row files,
+person, and docs/credits.md and the README's People section match runtime/credits.inc. Then the same checks on small made-up row files,
 so each problem is reported. No game files.
 
     python tests/credits_test.py
@@ -16,10 +16,23 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 import credits  # noqa: E402
 
-PEOPLE = '''CREDIT_COLLABORATOR("alice", "The things alice built")
-CREDIT_CONTRIBUTOR("bob", "The things bob built")
-CREDIT_PROJECT("Some Recomp", "its authors")
+PEOPLE = '''CREDIT_COLLABORATOR("alice")
+    CREDIT_TOPIC("Picture")
+    CREDIT_ITEM("0.1.0", "The things alice built.")
+    CREDIT_EARLIER("0.1.0 to 0.2.0", "A thing of before.", "Another thing took over.")
+
+CREDIT_CONTRIBUTOR("bob")
+    CREDIT_TOPIC("Sound")
+    CREDIT_ITEM("0.2.0", "The things bob built.")
+
+CREDIT_PROJECT("Some Recomp", "its authors", "Where it began.")
 '''
+def entry(name, shown=None):
+    """A contributor's entry for credits.inc."""
+    who = f'CREDIT_CONTRIBUTOR_AS("{name}", "{shown}")' if shown is not None else f'CREDIT_CONTRIBUTOR("{name}")'
+    return f'{who}\n    CREDIT_TOPIC("T")\n    CREDIT_ITEM("0.1.0", "What "\n                "{name} built.")\n'
+
+
 ROWS = '''// a made-up row file
 CFG_ROW("MODE", "game", "off", "off|one|two|both", RESTART)
 CFG_CREDIT("MODE", NULL, "alice", NULL)
@@ -94,11 +107,16 @@ class Made(unittest.TestCase):
         (self.dir / 'runtime' / 'cfg_rows').mkdir(parents=True)
         (self.dir / 'runtime' / 'credits.inc').write_text(PEOPLE, encoding='utf-8')
         self.rows(ROWS)
-        (self.dir / 'README.md').write_text('# x\n\n' + credits.section(credits.people(self.inc())) + '\n',
-                                            encoding='utf-8')
+        self.pages()
 
     def tearDown(self):
         shutil.rmtree(self.dir, ignore_errors=True)
+
+    def pages(self):
+        p = credits.people(self.inc())
+        (self.dir / 'README.md').write_text('# x\n\n' + credits.section(p) + '\n', encoding='utf-8')
+        (self.dir / 'credits.md').write_text(credits.page(p), encoding='utf-8')
+        return p
 
     def inc(self):
         return self.dir / 'runtime' / 'credits.inc'
@@ -107,7 +125,7 @@ class Made(unittest.TestCase):
         (self.dir / 'runtime' / 'cfg_rows' / name).write_text(text, encoding='utf-8')
 
     def found(self):
-        return credits.problems(self.dir / 'runtime', self.dir / 'README.md', self.inc(), self.dir / 'changelog')
+        return credits.problems(self.dir / 'runtime', self.dir / 'README.md', self.inc(), self.dir / 'changelog', self.dir / 'credits.md')
 
     def entry(self, text, name='7.md'):
         (self.dir / 'changelog').mkdir(exist_ok=True)
@@ -140,40 +158,65 @@ class Made(unittest.TestCase):
         self.rows(ROWS + 'CFG_CREDIT("MODE", NULL, "bob", NULL)\n')
         self.assertTrue(any('MODE is credited twice' in p for p in self.found()))
 
-    def test_person_over_lines(self):
-        # a long line goes on as adjacent C strings, as the compiler joins them
-        self.inc().write_text(PEOPLE.replace('CREDIT_CONTRIBUTOR("bob", "The things bob built")',
-                                             'CREDIT_CONTRIBUTOR("bob", "The things "\n              "bob built")'),
-                              encoding='utf-8')
-        self.assertIn(('bob', 'The things bob built'), credits.people(self.inc())['CONTRIBUTOR'])
+    def test_people(self):
+        # a long text goes on as adjacent C strings, as the compiler joins them
+        self.inc().write_text(PEOPLE.replace('"The things bob built."', '"The things "\n            "bob built."'), encoding='utf-8')
+        p = credits.people(self.inc())
+        self.assertEqual(p['DID'], {
+            'alice': [('TOPIC', 'Picture'), ('ITEM', '0.1.0', 'The things alice built.'),
+                      ('EARLIER', '0.1.0 to 0.2.0', 'A thing of before.', 'Another thing took over.')],
+            'bob': [('TOPIC', 'Sound'), ('ITEM', '0.2.0', 'The things bob built.')]})
+        self.assertEqual(p['PROJECT'], [('Some Recomp', 'its authors', 'Where it began.')])
         self.assertEqual(self.found(), [])
 
+    def test_page(self):
+        text = credits.page(credits.people(self.inc()))
+        self.assertIn('### [alice](https://github.com/alice)\n\n**Picture**\n\n- The things alice built. *(0.1.0)*\n\n'
+                      '**Earlier work**\n\n- A thing of before. *(0.1.0 to 0.2.0)* Another thing took over.\n', text)
+        self.assertIn('- **Some Recomp** by its authors: Where it began.', text)
+
+    def test_what_is_under_a_person(self):
+        item = '    CREDIT_ITEM("0.2.0", "The things bob built.")\n'
+        topic = '    CREDIT_TOPIC("Sound")\n'
+        earlier = '    CREDIT_EARLIER("From 0.1.0", "Old.", "New.")\n'
+        for was, now, want in (
+                (topic + item, '', 'nothing they did'),
+                (item, '', 'without a CREDIT_ITEM'),
+                (topic, '', 'is not under a CREDIT_TOPIC'),
+                (topic + item, earlier + topic + item, 'earlier work goes last'),
+                ('"0.2.0", "The things bob', '"soon", "The things bob', 'is not a release like'),
+                ('bob built.")', 'bob built")', 'does not end with a period'),
+                (item, item + earlier.replace('From 0.1.0', 'long ago'), 'is not "0.1.6 to 0.2.1"')):
+            self.assertEqual(PEOPLE.count(was), 1)
+            self.inc().write_text(PEOPLE.replace(was, now), encoding='utf-8')
+            self.pages()
+            self.assertTrue(any('bob: ' in p and want in p for p in self.found()), (want, self.found()))
+
     def test_sorted(self):
-        # the most commits first, each entry whole; equal and uncounted ones keep their order, the rest of the file too
-        def c(name):
-            return f'CREDIT_CONTRIBUTOR("{name}", "What {name} built")\n'
-        dave = 'CREDIT_CONTRIBUTOR_AS("dave", "Davey", "What "\n              "dave built")\n'
-        head, tail = 'CREDIT_COLLABORATOR("alice", "A")\n\n', '\nCREDIT_PROJECT("Some Recomp", "its authors")\n'
+        # the most commits first, each with all that is under them; equal and uncounted ones keep their order, the rest of
+        # the file too
+        def text(*names):
+            return head + '\n'.join(entry(n, 'Davey' if n == 'dave' else None) for n in names) + tail
+        head, tail = PEOPLE[:PEOPLE.index('CREDIT_CONTRIBUTOR')], '\nCREDIT_PROJECT("Some Recomp", "its authors", "Where.")\n'
         count = credits.commits([{'login': 'Dave', 'contributions': 9}, {'login': 'alice', 'contributions': 50},
                                  {'name': 'Silent', 'contributions': 4}, {'name': 'who', 'contributions': 99}])
         self.assertEqual(count, {'dave': 9, 'alice': 50, 's-ilent': 4})
-        text = head + c('bob') + c('carol') + c('s-ilent') + dave + tail
-        self.assertEqual(credits.sorted_inc(text, count), head + dave + c('s-ilent') + c('bob') + c('carol') + tail)
+        self.assertEqual(credits.sorted_inc(text('bob', 'carol', 's-ilent', 'dave'), count), text('dave', 's-ilent', 'bob', 'carol'))
         self.assertEqual(credits.sorted_inc(head + tail, count), head + tail)
-        self.assertEqual(credits.sorted_inc(head + c('bob') + '  ' + c('s-ilent') + tail, count),   # an indented entry too
-                         head + '  ' + c('s-ilent') + c('bob') + tail)
+        self.assertEqual(credits.sorted_inc(credits.INC.read_text(encoding='utf-8'), {}), credits.INC.read_text(encoding='utf-8'))
         with self.assertRaises(ValueError):
-            credits.sorted_inc(head + c('bob') + '// a comment\n' + dave, count)
+            credits.sorted_inc(head + entry('bob') + '// a comment\n' + entry('dave'), count)
+        with self.assertRaises(ValueError):   # the second item would end up under whoever is last after the sort
+            credits.sorted_inc(head + entry('bob') + '\n' + entry('dave') + '// a comment\n    CREDIT_ITEM("0.1.0", "More.")\n' + tail, count)
 
     def test_shown_name(self):
         # a contributor who goes by another name: both in the README, the GitHub name in row files and the changelog
         def named(shown):
-            self.inc().write_text(PEOPLE.replace('CREDIT_CONTRIBUTOR("bob", ', f'CREDIT_CONTRIBUTOR_AS("bob", "{shown}", '),
-                                  encoding='utf-8')
-            sec = credits.section(credits.people(self.inc()))
-            (self.dir / 'README.md').write_text(sec + '\n', encoding='utf-8')
-            return sec
-        self.assertIn('- [Bobby (bob on GitHub)](https://github.com/bob): The things bob built', named('Bobby'))
+            self.inc().write_text(PEOPLE.replace('CREDIT_CONTRIBUTOR("bob")', f'CREDIT_CONTRIBUTOR_AS("bob", "{shown}")'), encoding='utf-8')
+            return self.pages()
+        p = named('Bobby')
+        self.assertIn('[Bobby](https://github.com/bob)', credits.section(p))
+        self.assertIn('### [Bobby](https://github.com/bob)\n\nbob on GitHub\n', credits.page(p))
         self.entry('- A thing (#12, by bob)')
         self.assertEqual(self.found(), [])
         self.entry('- A thing (#12, by Bobby)')
@@ -188,13 +231,13 @@ class Made(unittest.TestCase):
 
     def test_shown_names_too_long_together(self):
         people = [f'p{i}' for i in range(5)]
-        self.inc().write_text(PEOPLE + ''.join(f'CREDIT_CONTRIBUTOR_AS("{n}", "{n * 15}", "x")\n' for n in people),
+        self.inc().write_text(PEOPLE + ''.join(entry(n, n * 15) for n in people),
                               encoding='utf-8')
         self.rows(ROWS.replace('"MODE", NULL, "alice", NULL', f'"MODE", NULL, "{"|".join(people)}", NULL'))
         self.assertTrue(any('go by are over 127 bytes' in p for p in self.found()))
 
     def test_listed_twice(self):
-        self.inc().write_text(PEOPLE + 'CREDIT_CONTRIBUTOR_AS("bob", "Bobby", "Again")\n', encoding='utf-8')
+        self.inc().write_text(PEOPLE + entry('bob', 'Bobby'), encoding='utf-8')
         self.assertTrue(any('bob is listed twice' in p for p in self.found()))
 
     def test_changelog_names(self):
@@ -205,12 +248,13 @@ class Made(unittest.TestCase):
         self.entry('- Fixed (by the way) in the middle, not credited', '9.md')
         self.entry('- With the report it answers (#10, #3, #4, by alice, bob, and dave)', '10.md')
         self.assertEqual(self.found(), [f'changelog/{where}: "{name}" built this but is not a collaborator or '
-                                        'contributor in runtime/credits.inc: add a CREDIT_CONTRIBUTOR line for them'
+                                        'contributor in runtime/credits.inc: add a CREDIT_CONTRIBUTOR entry for them'
                                         for where, name in (('10.md:2', 'dave'), ('7.md:2', 'carol'))])
 
     def test_bad_entries(self):
         # an entry that never closes, and a string line on its own, are refused like any other stray line
-        for text in ('CREDIT_CONTRIBUTOR("carol", "Never "\n', '"a string alone"\n'):
+        for text in ('CREDIT_CONTRIBUTOR("carol"\n', '"a string alone"\n', 'CREDIT_CONTRIBUTOR("carol", "one field too many")\n',
+                     'CREDIT_TOPIC("under a project")\n'):
             self.inc().write_text(PEOPLE + text, encoding='utf-8')
             with self.assertRaises(ValueError):
                 credits.people(self.inc())
@@ -224,9 +268,12 @@ class Made(unittest.TestCase):
         self.rows(ROWS + 'CFG_CREDIT("GONE", NULL, "alice", NULL)\n')
         self.assertTrue(any('GONE, which has no CFG_ROW' in p for p in self.found()))
 
-    def test_readme_out_of_date(self):
-        self.inc().write_text(PEOPLE + 'CREDIT_CONTRIBUTOR("carol", "New here")\n', encoding='utf-8')
+    def test_pages_out_of_date(self):
+        self.inc().write_text(PEOPLE + entry('carol'), encoding='utf-8')
         self.assertTrue(any('People section differs' in p for p in self.found()))
+        self.assertTrue(any('docs/credits.md differs' in p for p in self.found()))
+        self.pages()
+        self.assertEqual(self.found(), [])
 
     def test_row_error_names_the_line(self):
         bad = 'CFG_ROW("X", "game", NULL, "0|1", LIVE)'

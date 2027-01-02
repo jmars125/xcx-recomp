@@ -22,7 +22,7 @@ area: Graphics
   numbers. Name who built the change, not who opened the pull request: work carried in from someone else's project
   or branch credits them (`by m90403, WarpedEdge`). Each name credited here is on the F1 menu's Credits tab
   (`runtime/credits.inc`; `tests/credits_test.py` checks it), so a first contribution adds a
-  `CREDIT_CONTRIBUTOR` line in the same pull request.
+  `CREDIT_CONTRIBUTOR` entry in the same pull request.
 - A pull request that changes nothing a player or mod author notices in the game or Setup uses one of the last two
   areas. A feature that comes with its docs keeps the feature's area.
   - `area: Documentation`: it only changes what `README.md` and the pages under `docs/` say about the game, its features,

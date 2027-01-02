@@ -82,9 +82,10 @@ request into `release-X.Y`.
   Before each candidate's tag, run `python tools/gather_changelog.py --release X.Y.0-rcN` on the release branch and
   commit the result: its packages then carry its own What's new. It deletes no changelog files. Take the section of the
   candidate before out of `CHANGELOG.md` by hand, so only the newest one repeats these lines.
-  Before the first candidate, bring the Credits tab up to date on `master`: each line of `runtime/credits.inc` against
-  what its person built since the last minor, then `python tools/credits.py --sort`, which puts the contributors with
-  the most commits first and updates the README. It also prints commits whose address belongs to no GitHub
+  Before the first candidate, bring the Credits tab up to date on `master`: each person's entry in `runtime/credits.inc`
+  against what they built since the last minor. New work goes in under its topic with this release's version, and work that
+  something else has replaced moves to `CREDIT_EARLIER`. Then run `python tools/credits.py --sort`, which puts the contributors
+  with the most commits first and updates [credits.md](credits.md) and the README. It also prints commits whose address belongs to no GitHub
   account: a contributor's need a line in the script's `NO_ACCOUNT`.
   What's new has its own list of who did what in this release, the `person:` blocks of `changelog/highlights.md`
   ([changelog/README.md](../changelog/README.md)). Before each candidate and the release, ahead of `--release`, give

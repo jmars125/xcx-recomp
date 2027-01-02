@@ -1,7 +1,7 @@
 // Who built what (runtime/credits.c): the credit lines beside the settings rows (runtime/cfg_rows/*.inc, CFG_CREDIT and
 // CFG_CREDIT_PARTS), the credit an add-on gives for a value it serves, and the people and projects of the Credits tab
 // (runtime/credits.inc). The F1 menu shows a row's credit under its description (ui/option_rows.cpp, credit_text) and
-// the people on the Credits tab (ui/menu.cpp). runtime/cfg_rows/README.md, "Credits", says how to credit a new setting.
+// the people on the Credits tab (ui/credits_page.cpp). runtime/cfg_rows/README.md, "Credits", says how to credit a new setting.
 #pragma once
 #include <stddef.h>
 
@@ -34,8 +34,23 @@ typedef struct { const char *added, *part, *based, *last, *sep; } CreditWords;
 size_t credit_text(const char *key, const char *value, const char *(*name)(const char *value, void *ctx), void *ctx,
                    const CreditWords *w, char *out, size_t cap);
 
-// The Credits tab's lists (runtime/credits.inc), in their order: the fields as the tab shows them (a contributor who goes
-// by another name: "name (github name on GitHub)"), 0 past the end.
-int credit_collaborator(int i, const char **name, const char **what);
-int credit_contributor(int i, const char **name, const char **what);
-int credit_project(int i, const char **project, const char **by);
+// The Credits tab's people and projects (runtime/credits.inc), in their order; each returns 0 past the end.
+typedef struct {
+    const char *name;       // as the tab shows it
+    const char *github;     // their GitHub name where name is another one (CREDIT_CONTRIBUTOR_AS), else NULL
+    int at;                 // for credit_detail
+} CreditPerson;
+int credit_collaborator(int i, CreditPerson *out);
+int credit_contributor(int i, CreditPerson *out);
+int credit_project(int i, const char **project, const char **by, const char **what);
+
+// What a person did, line by line: a topic's heading, then its items; earlier work, which something else has replaced
+// since, comes last.
+enum { CREDIT_KIND_TOPIC, CREDIT_KIND_ITEM, CREDIT_KIND_EARLIER };
+typedef struct {
+    int kind;
+    const char *text;       // the heading, or what they built
+    const char *version;    // the first release that had it ("0.3.0"); earlier work: the ones that did ("0.1.6 to 0.2.1"); NULL for a topic
+    const char *after;      // earlier work: what took its place, else NULL
+} CreditDetail;
+int credit_detail(const CreditPerson *p, int i, CreditDetail *out);

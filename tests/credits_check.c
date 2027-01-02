@@ -112,18 +112,29 @@ int main(void) {
 
     // the Credits tab's lists (runtime/credits.inc itself, which credits.c includes from its own folder): in order, every
     // entry once, 0 past the end and before the start
-    const char *a, *b;
-    CHECK(credit_collaborator(0, &a, &b) && !strcmp(a, "jmars125") && credit_collaborator(1, &a, &b) &&
-          !strcmp(a, "TechnoOerba"));
-    int people = 0, contributors = 0, projects = 0;
-    while (credit_collaborator(people, &a, &b)) people++;
-    int both = 0;
-    while (credit_contributor(contributors, &a, &b)) contributors++, both += !strcmp(a, "Fainted93 (m90403 on GitHub)");
+    CreditPerson p;
+    CreditDetail d;
+    CHECK(credit_collaborator(0, &p) && !strcmp(p.name, "jmars125") && !p.github);
+    CHECK(credit_collaborator(1, &p) && !strcmp(p.name, "TechnoOerba"));
+    int seen = 0, both = 0, projects = 0;
+    for (int kind = 0; kind < 2; kind++)
+        for (int i = 0; kind ? credit_contributor(i, &p) : credit_collaborator(i, &p); i++) {
+            int n = 0, earlier = 0;
+            for (; credit_detail(&p, n, &d); n++) {
+                if (!n) CHECK(d.kind == CREDIT_KIND_TOPIC);
+                CHECK(d.text && !d.version == (d.kind == CREDIT_KIND_TOPIC) && !d.after == (d.kind != CREDIT_KIND_EARLIER));
+                CHECK(!earlier || d.kind == CREDIT_KIND_EARLIER);   // it goes last
+                earlier |= d.kind == CREDIT_KIND_EARLIER;
+            }
+            CHECK(n >= 2 && !credit_detail(&p, -1, &d) && !credit_detail(&p, n + 1, &d) && !credit_detail(&p, 1 << 30, &d));
+            seen += 1 + n;
+            both += p.github && !strcmp(p.name, "Fainted93") && !strcmp(p.github, "m90403");
+        }
     CHECK(both == 1);
-    people += contributors;
-    while (credit_project(projects, &a, &b)) projects++;
-    CHECK(people >= 3 && projects >= 3 && people + projects == (int)(sizeof entries / sizeof *entries));
-    CHECK(!credit_contributor(-1, &a, &b) && credit_project(0, &a, &b) && !strcmp(a, "TotK Recomp"));
+    const char *a, *b, *c;
+    while (credit_project(projects, &a, &b, &c)) projects++;
+    CHECK(projects >= 3 && seen + projects == ENTRIES);
+    CHECK(!credit_contributor(-1, &p) && credit_project(0, &a, &b, &c) && !strcmp(a, "TotK Recomp") && *b && *c);
 
     if (fails) return 1;
     puts("ok: credits.c lines, parts, add-on credits and limits");

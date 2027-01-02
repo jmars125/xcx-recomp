@@ -335,6 +335,8 @@ void hint(ImDrawList *dl, float &x, float cy, const char *cap, bool round, UiTex
     x += ImGui::CalcTextSize(t).x + roundf(22 * scale);
 }
 
+}   // namespace
+
 // The hint for scrolling a window's notes (notes_scroll): the right stick, or Page Up and Page Down.
 float scroll_hint_width(bool pad, float scale) {
     const float g6 = roundf(6 * scale), word = ImGui::CalcTextSize(menu_text(UI_UPD_HINT_SCROLL)).x + roundf(22 * scale);
@@ -370,6 +372,8 @@ void notes_scroll(float h) {
     if (ImGui::IsKeyPressed(ImGuiKey_PageDown)) ImGui::SetScrollY(ImGui::GetScrollY() + h * 0.8f);
     if (ImGui::IsKeyPressed(ImGuiKey_PageUp)) ImGui::SetScrollY(ImGui::GetScrollY() - h * 0.8f);
 }
+
+namespace {
 
 void skip(const UpdRelease *r) {
     rt_log("update: %s skipped", r->tag);

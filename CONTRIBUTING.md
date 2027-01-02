@@ -83,7 +83,7 @@ the note in place when you do: it is how the check knows that the comment was lo
   and how a change players should notice proposes itself as a highlight of the release.
 - A change that gives mods something new, or takes something away, goes into the list of what mods can ask of the game
   ([docs/mod-capabilities.md](docs/mod-capabilities.md)). Mods made for a release keep working in the next one.
-- A new setting has a credit line under its row, and a new contributor a line in `runtime/credits.inc`
+- A new setting has a credit line under its row, and a new contributor an entry in `runtime/credits.inc`
   ([runtime/cfg_rows/README.md](runtime/cfg_rows/README.md), "Credits").
 - A change to the lifter (`recomp/`) or the CPU headers passes the differential tests in [docs/building.md](docs/building.md), "Checks".
 - Commit messages are plain sentences, without `feat:` or other prefixes.

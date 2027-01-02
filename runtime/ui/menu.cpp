@@ -26,6 +26,7 @@
 #include "backends/imgui_impl_vulkan.h"
 #include "ui/binds_page.h"
 #include "ui/coop_rows.h"
+#include "ui/credits_page.h"
 extern "C" {
 #include "input_glyphs.h"
 }
@@ -60,7 +61,6 @@ extern "C" {
 #include "plan_cond.h"   // the test plan's until / press / skipif / again conditions
 #include "plan_log.h"    // ... and the log: condition
 #include "cheats.h"
-#include "credits.h"
 #include "mod_catalog_queue.h"
 #include "mod_file_list.h"
 #include "mod_found.h"
@@ -2336,108 +2336,6 @@ static void shader_clear_confirm(bool ask) {
     ImGui::EndPopup();
 }
 
-// A heading of the Credits tab: the game's list heading (Menu style Game), else the accent title over a separator.
-static void credit_heading(const char *title, float scale, const ImVec4 &accent) {
-    if (look::on()) {
-        opt_group_raw(title);
-        return;
-    }
-    ImGui::Dummy(ImVec2(0, 10 * scale));
-    ImGui::TextColored(accent, "%s", title);
-    ImGui::Separator();
-}
-
-// The Credits tab's mod authors: the mod library's (runtime/mod_library.c, modlib_authors), one line per author with
-// their mods' names ("A, B and C"), regrouped only when the list changes; a line while it is read, or when it can't be.
-// An empty library draws no group. The names of all lines share one buffer sized for every name the list can hold.
-static void mod_authors(float scale, const ImVec4 &accent, const ImVec4 &dim) {
-    static ModLibAuthors list;
-    static uint64_t grouped = 0;
-    static struct { const char *author; size_t at; } lines[MODLIB_AUTHORS];
-    static char names[MODLIB_AUTHORS * (sizeof list.rows[0].name + 16)];
-    static int nlines;
-    modlib_authors(&list);
-    if (grouped != list.generation) {
-        grouped = list.generation;
-        nlines = 0;
-        size_t used = 0;
-        for (int i = 0; i < list.count; i++) {
-            const char *author = list.rows[i].author;
-            int seen = 0;
-            for (int k = 0; k < nlines && !seen; k++) seen = !strcmp(lines[k].author, author);
-            if (seen) continue;
-            int total = 0, done = 0;
-            for (int k = i; k < list.count; k++) total += !strcmp(list.rows[k].author, author);
-            lines[nlines].author = author;
-            lines[nlines++].at = used;
-            for (int k = i; k < list.count; k++) {
-                if (strcmp(list.rows[k].author, author)) continue;
-                const char *sep = !done ? "" : done == total - 1 ? menu_text(UI_CREDIT_AND) : menu_text(UI_CREDIT_SEP);
-                used += (size_t)snprintf(names + used, sizeof names - used, "%s%s", sep, list.rows[k].name);
-                done++;
-            }
-            used++;   // past the line's terminator
-        }
-    }
-    if (list.state == 1 && !list.count) return;
-    credit_heading(menu_text(UI_CREDITS_MOD_AUTHORS), scale, accent);
-    if (!list.count) {
-        ImGui::TextColored(dim, "%s", menu_text(list.state ? UI_CREDITS_MODS_UNREACHABLE : UI_MODS_LOADING));
-        return;
-    }
-    ImGui::TextColored(dim, "%s", menu_text(UI_CREDITS_MODS_NOTE));
-    for (int i = 0; i < nlines; i++) {
-        ImGui::TextUnformatted(lines[i].author);
-        ImGui::SameLine(0, 0);
-        ImGui::TextColored(dim, "   %s", names + lines[i].at);
-    }
-}
-
-// The Credits tab (credits.h, runtime/credits.inc): who builds XCX Recomp, the projects it builds on and the work that
-// came in without a pull request (the cheat list's authors, UI_CHEATS_CREDITS, as the Cheats tab names them). Text only,
-// one scrolling pane: up and down scroll it, and only at its ends go on to the tabs and the bottom buttons, as there are
-// no rows to move between.
-static void tab_credits(float scale, float bottom) {
-    ImVec2 avail = ImGui::GetContentRegionAvail();
-    ImGui::BeginChild("##credits", ImVec2(avail.x, avail.y - bottom), ImGuiChildFlags_AlwaysUseWindowPadding);
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) || ImGui::IsWindowHovered()) {
-        float step = ImGui::GetTextLineHeightWithSpacing() * 12 * ImGui::GetIO().DeltaTime;
-        bool down = ImGui::IsKeyDown(ImGuiKey_GamepadDpadDown) || ImGui::IsKeyDown(ImGuiKey_DownArrow);
-        bool up = ImGui::IsKeyDown(ImGuiKey_GamepadDpadUp) || ImGui::IsKeyDown(ImGuiKey_UpArrow);
-        // while the page can still scroll that way, the press is the page's, not a cursor move to Continue / the tabs
-        if (down && ImGui::GetScrollY() < ImGui::GetScrollMaxY()) {
-            ImGui::SetScrollY(ImGui::GetScrollY() + step);
-            ImGui::NavMoveRequestCancel();
-        } else if (up && ImGui::GetScrollY() > 0) {
-            ImGui::SetScrollY(ImGui::GetScrollY() - step);
-            ImGui::NavMoveRequestCancel();
-        }
-    }
-    const ImVec4 accent = ImVec4(90 / 255.f, 220 / 255.f, 245 / 255.f, 1), dim = ImVec4(0.55f, 0.62f, 0.67f, 1);
-    ImGui::PushTextWrapPos(0);
-    ImGui::TextUnformatted(menu_text(UI_CREDITS_INTRO));
-    struct { UiTextId title; int (*at)(int, const char **, const char **); } groups[] = {
-        {UI_CREDITS_COLLABORATORS, credit_collaborator}, {UI_CREDITS_CONTRIBUTORS, credit_contributor},
-        {UI_CREDITS_MOD_AUTHORS, nullptr}, {UI_CREDITS_BUILT_ON, credit_project}};
-    for (auto &g : groups) {
-        if (!g.at) {   // the mod library's authors, drawn with their own heading (none for an empty library)
-            mod_authors(scale, accent, dim);
-            continue;
-        }
-        credit_heading(menu_text(g.title), scale, accent);
-        const char *a, *b;
-        for (int i = 0; g.at(i, &a, &b); i++) {
-            ImGui::TextUnformatted(a);
-            ImGui::SameLine(0, 0);
-            ImGui::TextColored(dim, "   %s", b);
-        }
-    }
-    credit_heading(menu_text(UI_CREDITS_THANKS), scale, accent);
-    ImGui::TextUnformatted(menu_text(UI_CHEATS_CREDITS));
-    ImGui::PopTextWrapPos();
-    ImGui::EndChild();
-}
-
 static void tab_advanced(float scale) {
     static ActionNote copy_note, log_note;
     opt_begin("##advanced", scale);
@@ -2957,7 +2855,7 @@ static void draw_page(int k, float scale, float bottom, bool focus_page) {
     case TAB_CONTROLS: tab_controls(scale, entered); break;
     case TAB_ADVANCED: tab_advanced(scale); break;
     case TAB_MODS: mods_page(scale,bottom,focus_page); break;
-    case TAB_CREDITS: tab_credits(scale, bottom); break;
+    case TAB_CREDITS: credits_page(scale, bottom); break;
     case TAB_CHEATS: tab_cheats(scale); break;
     }
 }
@@ -3168,7 +3066,8 @@ static void tab_band(const int *order, int tabs, float scale) {
 }
 
 // The footer's button hints, after the game's: a cap and a word for each, A Change, B Back (B What's new while B returns
-// there), L / R Switch tabs (the keys on a keyboard: Enter, Esc, Q / E). Drawn at x, centered on cy.
+// there), L / R Switch tabs (the keys on a keyboard: Enter, Esc, Q / E). The Credits tab has nothing to change: no A there,
+// and the right stick (Page Up / Down) while a text is longer than its pane. Drawn at x, centered on cy.
 static void hint_line(float x, float cy, float scale) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     bool pad = g_pad_last;
@@ -3179,12 +3078,14 @@ static void hint_line(float x, float cy, float scale) {
     };
     float gap = roundf(6 * scale);
     for (const auto &h : hints) {
+        if (g_tab == TAB_CREDITS && h.word == UI_MENU_HINT_CHANGE) continue;
         x += look::cap(dl, x, cy, pad ? h.pad1 : h.key1, scale, pad && h.face) + gap;
         if (h.pad2) x += look::cap(dl, x, cy, pad ? h.pad2 : h.key2, scale, false) + gap;
         const char *t = menu_text(h.word == UI_MENU_HINT_BACK && upd_ui_back_set() ? UI_WN_NAME : h.word);
         dl->AddText(ImVec2(x, roundf(cy - ImGui::GetFontSize() * 0.5f)), look::kText, t);
         x += ImGui::CalcTextSize(t).x + roundf(22 * scale);
     }
+    if (g_tab == TAB_CREDITS && credits_page_scrolls()) scroll_hint(dl, x, cy, pad, scale);
     char see[64];   // while a newer release is out: Y (U) See 0.2.1, the update window
     if (upd_ui_see(see, sizeof see)) {
         x += look::cap(dl, x, cy, pad ? "Y" : "U", scale, pad) + gap;
