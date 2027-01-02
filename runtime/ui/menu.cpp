@@ -1262,8 +1262,8 @@ static void stats_window(bool open, uint64_t total, uint64_t session) {
 // Game: Stats, Menu style (this menu's look), Cheats, the text languages (the game's and this menu's;
 // the voices are on the Sound tab), the in-game clock's Day and night rows, Battle (Battle results, Battle spoils),
 // and the Online group (simulated online).
-// Game: Menu style (this menu's look), Cheats, Stats, the text languages (the game's and this menu's; the voices are on the
-// Sound tab), the in-game clock's Day and night rows, Battle (Battle results), and the Online group
+// Game: Menu style (this menu's look), Cheats, Stats, Discord Rich Presence, the text languages (the game's and this
+// menu's; the voices are on the Sound tab), the in-game clock's Day and night rows, Battle (Battle results), and the Online group
 // (simulated online). Our mods have no settings here: each has its page in the mod catalog, and one whose row was in a
 // release has a notice in that place, which opens the page (catalog_moved_rows).
 static void tab_game(float scale) {
@@ -1275,6 +1275,7 @@ static void tab_game(float scale) {
     opt_choice_list("XCX_MENU_STYLE", UI_MENU_STYLE, style_values, style_names, sizeof style_values / sizeof *style_values,
                     UI_MENU_STYLE_DESC);
     opt_toggle("XCX_CHEATS", UI_MENU_CHEATS, UI_MENU_CHEATS_DESC);
+    opt_toggle("XCX_DISCORD_RPC", UI_MENU_DISCORD_RPC, UI_MENU_DISCORD_RPC_DESC);
     opt_group(UI_MENU_LANG_GROUP);
     row_game_lang();
     static const UiTextId langs[] = {UI_MENU_MENU_LANG_AUTO, UI_MENU_LANGNAME_EN,

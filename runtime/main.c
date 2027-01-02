@@ -24,6 +24,8 @@
 //     --probe-movie     host VP9 movie::Decoder on one RomFS movie; skips without game data
 //     --probe-mask      the bug report's masking (pii_mask.c) of the file XCX_PROBE_MASK_IN to stdout; the comma-
 //                       separated XCX_PROBE_MASK_NAMES are masked as user names too; needs no game files
+//     --probe-discord   the Discord Rich Presence exchange (discord_rpc.c) once, without the game and without the
+//                       setting being on; skips without a Discord client
 //     --probe-playtime  play time (playtime.c): its file's parsing, a missing, a valid and a damaged file, the
 //                       periodic save and the tick's cap; needs no game files
 //     --boot            run the game to the first NVN call
@@ -1228,7 +1230,8 @@ static const char USAGE[] =
     "  --boot                     run the game to the first NVN call\n"
     "  --selftest | --probe-loader | --probe-cfg | --probe-cheats | --probe-kernel | --probe-ipc | --probe-services |\n"
     "  --probe-fs | --probe-gfx-abi | --probe-nvn | --probe-nvn-tex | --probe-window | --probe-shader | --probe-vkmem |\n"
-    "  --probe-vkexec | --probe-vkdevice | --probe-movie | --probe-mask | --probe-playtime | --prepare-shaders |\n"
+    "  --probe-vkexec | --probe-vkdevice | --probe-movie | --probe-mask | --probe-playtime | --probe-discord |\n"
+    "  --prepare-shaders |\n"
     "  --warm-shaders             checks and set-up steps (runtime/main.c)\n"
     "  --check-mods               as a start does with the mods (built-in mods put in place, numbers handed out to the\n"
     "                             profile), check every mod that is on and is all or nothing, names its game versions or\n"
@@ -1450,6 +1453,7 @@ int main(int argc, char **argv) {
         playtime_init();   // playtime.c: read the total for the Game tab now, then count for as long as the game plays
         if (!coop_couch_guest())   // the first game shows it
             upd_whats_new_init(cfg.scripted);
+        discord_init();   // discord_rpc.c: the presence thread (idle while XCX_DISCORD_RPC is off)
         if (cfg_bool("XCX_MOD_AUTHOR_MODE")) rt_mods_author((unsigned)plat_now_ns() | 1u);   // its seed: in the log
         mod_wasm_init();   // mods whose script is a .wasm
         if (!cfg.shot && !cfg.seconds) rt_mods_start();
@@ -1482,6 +1486,7 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "--probe-vkdevice")) return probe_vkdevice();
     if (!strcmp(mode, "--probe-movie")) return probe_movie();
     if (!strcmp(mode, "--probe-mask")) return probe_mask();
+    if (!strcmp(mode, "--probe-discord")) return probe_discord();
     if (!strcmp(mode, "--probe-playtime")) return probe_playtime();
     if (!strcmp(mode, "--prepare-shaders")) return vk_pipeline_prepare_shaders();
     if (!strcmp(mode, "--warm-shaders")) return vk_pipeline_warm_shaders();
