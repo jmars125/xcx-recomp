@@ -131,7 +131,7 @@ uint32_t MOD_EXPORT(draw)(uint32_t ms) {
 
 ## Deciding
 
-A module that exports `choose_squad` decides which art a squad member uses next: [mod-choices.md](mod-choices.md). `mod.json` names it with
+A module that exports `choose_squad` decides what a squad member does next in a fight: [mod-choices.md](mod-choices.md). `mod.json` names it with
 `"decide"`, and it has a memory of its own too.
 
 ## The builder

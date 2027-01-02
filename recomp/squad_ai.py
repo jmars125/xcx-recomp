@@ -5,7 +5,10 @@ Whatever steers the party members' AI follows these hooks in C (squad_ai_follow)
   fighter's AI object. Followers do their per-member work here (the tick).
 - main+0x4dfc0, the engine's "queue this action" function behind the ReserveAct native: x0 = the AI object, w1 = the act (213 = use an
   art), w2..w4 its arguments (for 213: palette slot, 90, 0). A follower may drop the call.
-Party AI Positioning hooks both too (squad_position.py). These come first (gen.py): a request that is dropped here never reaches it.
+- The three natives the squad scripts retarget with (x1 = the AI object): a follower that keeps a member on a foe skips them.
+- main+0x1ef5fc, the setter of the part of its target an actor's hits land on (x0 = the actor, w1 = the part, 0 the body), which the game
+  calls about every frame. A follower may name another part.
+Party AI Positioning hooks the first two too (squad_position.py). These come first (gen.py): a request that is dropped here never reaches it.
 Another build gets no hook.
 """
 
@@ -15,8 +18,12 @@ SHA256 = '0a9dbf1f3816dd0fab0a08883d538c74d9b9fd7d939cb29aaf0947d71a201026'
 HOOKS = {
     0x3d7550: 'rt_squad_ai_tick(c);',
     0x4dfc0: 'if (rt_squad_ai_reserve(c)) return;',
+    0x3cdf40: 'if (rt_squad_ai_retarget(c, 0)) return;',   # ChoiceTarget
+    0x3ce020: 'if (rt_squad_ai_retarget(c, 1)) return;',   # LinkMasterTarget
+    0x3d0860: 'if (rt_squad_ai_retarget(c, 2)) return;',   # SetTargetLastLink
+    0x1ef5fc: 'rt_squad_ai_part(c);',
 }
-WORDS = {0x3d7550: 0xd10103ff, 0x4dfc0: 0xd10243ff}
+WORDS = {0x3d7550: 0xd10103ff, 0x4dfc0: 0xd10243ff, 0x3cdf40: 0xd10143ff, 0x3ce020: 0xd100c3ff, 0x3d0860: 0xd100c3ff, 0x1ef5fc: 0x39434008}
 
 
 def verified(mod):

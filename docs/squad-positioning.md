@@ -16,6 +16,8 @@ The code is `runtime/squad_position.c`; the mod, `positioning`, turns it on and 
   more than the distance the game itself keeps to a foe that big.
 - In co-op the squad's companions belong to the owner of the room, so the owner's game decides: with the mod on there they walk, and
   everybody sees it. A joined game leaves them alone, whether it has the mod on or not.
+- A member whose arts a mod picks itself ([mod-choices.md](mod-choices.md)) isn't held: the mod's order for such an art sends them there first, and its
+  other orders get their turn on the way. One whose arts it leaves to the game is.
 - The leader and Skells are left alone. Overdrive and Revive are never held: when one is asked for while an art is held, the hold ends.
 - About one held art in twenty never starts, because the foe moved away in the meantime; the member goes on after 4 seconds.
 

@@ -7,6 +7,7 @@
 // - How: the squad script asks the engine for an art through its queue function (main+0x4dfc0). A request for a back or side art from
 //   elsewhere is held, the member walks, and the same request goes in again: once there, when the foe turns to face the member (only
 //   its front can be reached then), when it goes too far off, or after 5 seconds. Not held at all when the way is too long for that.
+// - A mod that picks a member's arts (squad_exec.c) asks first instead (squad_position.h); that member's requests are not held.
 // - Who: squad members at party positions 1 to 3, on foot, in a fight. Not the leader, whom the player drives, and in co-op not a
 //   character another game moves: the companions belong to the owner of the room, whose game does this for them or doesn't.
 // - Where a member is: its angle around the foe against the foe's facing (actor +0x64, yaw in radians, 0 = +z). The game's own
@@ -31,6 +32,8 @@
 #include "mod_state.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
+#include "squad_exec.h"
+#include "squad_position.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,13 +48,16 @@ int coop_players_elsewhere(uint64_t actor);   // coop_players.h, which needs the
 enum { MOVER = 0x40, MODE = 0x60, GOAL = 0x30, NEW_ORDER = 0xd5, LIMIT = 0xa4, RADIUS = 0x64, RADIUS_SIGN = 0xa0, KEEP_Y = 0x78 };
 enum { ACT_OVERDRIVE = 184, ACT_REVIVE = 188 };
 enum { QUEUE = 0x4dfc0, IS_CLASS = 0x2007b0, ART_OF_SLOT = 0x191238, ACT_ART = 213, ACT_NOW = 0x10, ACT_NOW_SLOT = 0x94, Q_ACT = 0x14, Q_SLOT = 0x18, FOLLOW = 0xd /* mover mode */ };
-enum { CLOSE = 4 /* with a side: in toward the foe along the member's own angle */ };
-enum { BACK = 1, SIDE = 2 };
+enum { CLOSE = 4 /* with a side: in toward the foe along the member's own angle */, MIDDLE = 8 /* to the side's middle, not its nearest edge */,
+       BOTH = 16 /* near the line between back and side */, REACH = 32 /* no side: straight at it */ };
+enum { BACK = SQUAD_SIDE_BACK, SIDE = SQUAD_SIDE_SIDE };
 enum { HANDLES = 0x1d55130 };
 enum { ARTS = 2048, WANTS = 4, MEMBERS = 8 };
 #define PI_F 3.14159265f
 #define LIVE_NS 400000000ull
 #define WAIT_NS 5000000000ull    // an art waits this long for its side, then it is used from wherever the member stands
+#define PAUSE_NS 500000000ull    // more than this between two questions about it isn't counted: another art plays, and the member can't walk
+#define FORGET_NS 60000000000ull // not asked about for so long, its next wait is a new one (arts before it in the answer may keep it from that for 20 s)
 #define START_NS 4000000000ull   // sent again and not started by then: given up
 
 static uint8_t sides[ARTS];      // by art: BACK, SIDE, 0 anywhere
@@ -136,7 +142,7 @@ static void look(void) {
     rt_log("positioning: %s, %d back and side arts%s", on ? "on" : "off, watching", arts + more, more ? " (some from other mods)" : "");
 }
 
-static int side_of(int art) { return on && art > 0 && art < ARTS ? sides[art] : 0; }
+int squad_position_side(int art) { return on && art > 0 && art < ARTS ? sides[art] : 0; }
 
 // ---- The steering
 
@@ -185,7 +191,7 @@ static void want_side(uint64_t ai, int side) {
     live = 1;
 }
 
-static void drop(uint64_t ai) {
+void squad_position_drop(uint64_t ai) {
     for (int i = 0; i < WANTS; i++)
         if (wants[i].ai == ai) wants[i].ai = 0;
 }
@@ -235,7 +241,7 @@ static int steer(uint64_t ai) {
     if (!me || !(*(volatile uint16_t *)(me + 0xb6) & 0x20)) return 0;   // not in a fight
     uint64_t foe = actor_of(rd32(me + 0x138));
     if (!foe || foe == me) return 0;
-    if (faces(foe, me)) return 0;
+    if (!(wants[k].side & REACH) && faces(foe, me)) return 0;
     if (rd32(ai + 0x10) == 213 && art_running(me)) return 0;   // an art plays out in place
     float mx = rdf(me + 0x50), mz = rdf(me + 0x58);
     float fx = rdf(foe + 0x50), fy = rdf(foe + 0x54), fz = rdf(foe + 0x58), yaw = rdf(foe + 0x64);
@@ -244,20 +250,22 @@ static int steer(uint64_t ai) {
     const int side = wants[k].side, kind = side & (BACK | SIDE);
     const float cur = angle_around(foe, me), sg = cur >= 0 ? 1.0f : -1.0f, deg = PI_F / 180;
     float want, r;
-    if (side & CLOSE) {   // the art is sent: in toward the foe, along the member's angle
+    if (side & REACH) {   // to the foe's middle: whoever wants it ends it once the art can go off
+        want = cur, r = 1.0f;
+    } else if (side & CLOSE) {   // the art is sent: in toward the foe, along the member's angle
         const float lo = (kind == BACK ? 145 : 55) * deg, hi = (kind == BACK ? 180 : 125) * deg, ac = fabsf(cur);
         want = sg * (ac < lo ? lo : ac > hi ? hi : ac);
         r = 1.0f;
     } else {
         // progress: under 0.4 m in 0.5 s while still away from the side's middle = blocked, so go round
-        const float middle = sg * (kind == BACK ? 180 : 90) * deg;
+        const float middle = sg * (kind == BACK ? (side & BOTH ? 150 : 180) : side & BOTH ? 120 : 90) * deg;
         if (!wants[k].chk_ns || now - wants[k].chk_ns > 500000000ull) {
             const float px = mx - wants[k].chk_x, pz = mz - wants[k].chk_z;
             if (wants[k].chk_ns && px * px + pz * pz < 0.16f && fabsf(middle - cur) > 10 * deg) wants[k].round = 1;
             wants[k].chk_ns = now, wants[k].chk_x = mx, wants[k].chk_z = mz;
         }
         r = dist < 3.0f ? 3.0f : dist > 5.0f ? 5.0f : dist;
-        want = sg * near_edge(kind, fabsf(cur), dist, &r);
+        want = side & (MIDDLE | BOTH) ? middle : sg * near_edge(kind, fabsf(cur), dist, &r);
         if (wants[k].round) {   // 60 degrees at a time, at the member's own distance (a big foe's body edge)
             const float diff = want - cur, step = PI_F / 3;
             want = cur + (diff > step ? step : diff < -step ? -step : diff);
@@ -295,6 +303,14 @@ static void wake(uint64_t ai) {
 
 typedef struct {
     uint64_t ai, seen;
+    // asked by whoever picks the arts
+    int sides;               // of all the arts it may pick
+    int walks;               // this round: 1 ahead of time, 2 an art waits
+    struct { int art; uint64_t waited, asked; } wait[8];   // the arts that wait for their side (a palette has eight): how long so far, last asked about
+    int kept;                // the queued art, when it was queued from its side
+    uint64_t kept_ns;
+    int said[2], said_keep;  // the trace: what was logged already
+    // a request of the game's own AI
     int state;               // 1 a request is held while the member walks, 2 sent again and waiting to start
     int slot, held, side, dropped;
     uint64_t a3, a4, held_ns;
@@ -322,8 +338,94 @@ static uint64_t foe_of(uint64_t me) {
     uint64_t foe = actor_of(rd32(me + 0x138));
     return foe && foe != me ? foe : 0;
 }
-static int pc_of(uint64_t me) { return rd16(me + 0x28c); }
+static int pc_of(uint64_t me) { return squad_ai_row(me); }
 
+// ---- Asked by whoever picks the arts (squad_position.h)
+void squad_position_round(uint64_t ai, int all) {
+    if (!on) return;
+    Place *p = of(ai);
+    p->walks = 0, p->sides = all;
+}
+
+// An art waits for its side: 1 once it has for WAIT_NS. Each by the time it has waited itself, also behind another's walk and whatever goes
+// off meanwhile: with one clock for all, or one that began again at a pause, arts that can't get to their sides were never used.
+static int waited(Place *p, int art, uint64_t now) {
+    int k = 0;
+    for (int i = 0; i < 8; i++) {
+        if (p->wait[i].art == art) { k = i; break; }
+        if (p->wait[i].asked < p->wait[k].asked) k = i;   // (a free one, or else the one not asked about for longest)
+    }
+    const uint64_t since = now - p->wait[k].asked;
+    if (p->wait[k].art != art || since > FORGET_NS) p->wait[k].art = art, p->wait[k].waited = 0;
+    else p->wait[k].waited += since < PAUSE_NS ? since : PAUSE_NS;
+    p->wait[k].asked = now;
+    return p->wait[k].waited > WAIT_NS;
+}
+
+int squad_position_ask(uint64_t ai, uint64_t me, int art, int ahead) {
+    const int side = squad_position_side(art);
+    const uint64_t foe = side ? foe_of(me) : 0;
+    if (!foe || faces(foe, me)) return 1;
+    Place *p = of(ai);
+    const int there = place(foe, me) == side, over = !ahead && !there && waited(p, art, kern_now_ns());
+    if (p->walks == 2 || (p->walks == 1 && ahead)) return ahead || there || over;   // an earlier art's walk stands this round, but one that is right from here may go off
+    const int where = p->sides == (BACK | SIDE) ? side | BOTH : side;
+    if (there) {   // an art that still recharges keeps the member there, so that no later one pulls them away
+        if (ahead) p->walks = 1, want_side(ai, where | MIDDLE);
+        return 1;
+    }
+    if (over) {
+        if (trace && p->said[0] != -art)
+            rt_log("positioning: pc %d art %d: no way to its %s in %.0f s, used from %.0f degrees %.3f s", pc_of(me), art, side_name(side), (double)WAIT_NS / 1e9,
+                   (double)degrees(foe, me), secs());
+        p->said[0] = -art;
+        return 1;
+    }
+    if (!ahead && too_long(foe, me, side)) return 1;
+    p->walks = ahead ? 1 : 2;
+    want_side(ai, ahead ? where | MIDDLE : where);
+    if (trace && p->said[ahead] != art)
+        rt_log("positioning: pc %d walks for art %d%s: to its target's %s from %.0f degrees, %.1f m %.3f s", pc_of(me), art, ahead ? " (recharging)" : "", side_name(side),
+               (double)degrees(foe, me), (double)distance(me, foe), secs());
+    p->said[ahead] = art;
+    return ahead;
+}
+
+void squad_position_queued(uint64_t ai, uint64_t me, int art) {
+    if (!on) return;
+    Place *p = of(ai);
+    const int side = squad_position_side(art);
+    const uint64_t foe = side ? foe_of(me) : 0;
+    p->kept = foe && place(foe, me) == side ? art : 0, p->kept_ns = kern_now_ns();
+    p->said[0] = p->said[1] = p->said_keep = 0;
+}
+
+void squad_position_used(uint64_t ai, int art) {
+    if (!on) return;
+    Place *p = of(ai);
+    for (int i = 0; i < 8; i++)
+        if (p->wait[i].art == art) memset(&p->wait[i], 0, sizeof p->wait[i]);
+}
+
+// The art waits to start, a moment while another plays out or longer while the game walks the member into its reach. Without this the
+// scripts' own moves take them round to the front again. An act of the script's between arts, pacing about, ends once it arrives; a goal of
+// ours would keep it from that and the art would time out, hence no more than 2 s unless the member walks in for it.
+void squad_position_keep(uint64_t ai, uint64_t me, int art, int walks) {
+    if (!on) return;
+    Place *p = of(ai);
+    if (!p->kept || p->kept != art || (!walks && kern_now_ns() - p->kept_ns > 2000000000ull)) return;
+    const uint64_t foe = foe_of(me);
+    if (!foe || faces(foe, me)) return;
+    want_side(ai, squad_position_side(art) | CLOSE);
+    if (trace && !p->said_keep)
+        rt_log("positioning: pc %d keeps its target's %s for art %d from %.0f degrees, %.1f m %.3f s", pc_of(me), side_name(squad_position_side(art)), art,
+               (double)degrees(foe, me), (double)distance(me, foe), secs());
+    p->said_keep = 1;
+}
+
+void squad_position_reach(uint64_t ai) { want_side(ai, REACH); }
+
+// ---- The game's own requests
 static int art_at(Cpu *c, uint64_t me, int slot) {
     uint64_t holder = rd64(me + 0x1e0);
     if (slot < 0 || slot > 7 || !holder || !(rt_call(c, MAIN + IS_CLASS, 2, holder, (uint64_t)0xf) & 1)) return 0;
@@ -346,7 +448,7 @@ static void note_near(Place *p, uint64_t me) {
     if (r > p->near && r < 200) p->near = r;
 }
 static void stop_all(void) {   // no hold and no walk outlives a change of the switch or the list
-    for (int i = 0; i < MEMBERS; i++) places[i].state = 0;
+    for (int i = 0; i < MEMBERS; i++) places[i].state = places[i].kept = 0, memset(places[i].wait, 0, sizeof places[i].wait);
     memset(wants, 0, sizeof wants), live = 0;
 }
 static int far_off(const Place *p, uint64_t me, uint64_t foe) { return distance(me, foe) > (p->near > 10 ? p->near + 10 : 20); }
@@ -356,6 +458,7 @@ static int far_off(const Place *p, uint64_t me, uint64_t foe) { return distance(
 int rt_squad_position_queue(Cpu *c) {
     if (!on || c->x[30] == RT_RET_HOST) return 0;   // (from our own code: an art sent again)
     const uint64_t ai = c->x[0], me = actor_of(rd32(ai + 8));
+    if (squad_choice_drives(ai)) return 0;   // a mod picks this member's arts
     if (!squad_member(me) || !(rd16(me + 0xb6) & 0x20)) return 0;
     if (coop_players_elsewhere(me)) {
         if (trace && (uint32_t)c->x[1] == ACT_ART)
@@ -367,7 +470,7 @@ int rt_squad_position_queue(Cpu *c) {
     if (p->state && (act == ACT_OVERDRIVE || act == ACT_REVIVE)) {   // these come first: the hold is over, and nobody is steered away from them
         if (trace) rt_log("positioning: pc %d art %d: given up for act %d %.3f s", pc_of(me), p->held, act, secs());
         p->state = 0;
-        drop(ai);
+        squad_position_drop(ai);
         return 0;
     }
     if (p->state == 1) return act == ACT_ART ? p->dropped++, 1 : 0;   // the held art goes first
@@ -378,7 +481,7 @@ int rt_squad_position_queue(Cpu *c) {
     uint64_t keep[31];
     __uint128_t vkeep[8];
     memcpy(keep, c->x, sizeof keep), memcpy(vkeep, c->v, sizeof vkeep);
-    const int art = art_at(c, me, slot), side = side_of(art);
+    const int art = art_at(c, me, slot), side = squad_position_side(art);
     memcpy(c->x, keep, sizeof keep), memcpy(c->v, vkeep, sizeof vkeep);
     uint64_t foe = side ? foe_of(me) : 0;
     if (!foe) return 0;
@@ -419,6 +522,7 @@ static void held(Cpu *c, Place *p, uint64_t me, int art) {
     const uint64_t now = kern_now_ns(), foe = foe_of(me), ai = p->ai;
     const char *end = NULL;
     if (!(rd16(me + 0xb6) & 0x20) || !foe || rd32(me + 0x138) != p->foe) end = "the foe is gone or another";
+    else if (squad_choice_drives(ai) == 2) end = "a mod picks their arts now";
     else if (p->state == 2 && art == p->held) end = "started";
     else if (p->state == 2 && now - p->held_ns > START_NS) end = "lost: sent again, never started", p->lost++;
     if (end) {
@@ -426,7 +530,7 @@ static void held(Cpu *c, Place *p, uint64_t me, int art) {
             rt_log("positioning: pc %d art %d: %s (%.2f s in state %d; %d of the game's requests dropped) %.3f s", pc_of(me), p->held, end,
                    (double)(now - p->held_ns) / 1e9, p->state, p->dropped, secs());
         p->state = 0;
-        drop(ai);
+        squad_position_drop(ai);
         return;
     }
     if (p->state == 2) {
@@ -453,20 +557,23 @@ static void held(Cpu *c, Place *p, uint64_t me, int art) {
     if ((rd32(ai + Q_ACT) == ACT_ART && (int)rd32(ai + Q_SLOT) == p->slot) || (!was && is_current(ai, p->slot))) return;
     if (trace) rt_log("positioning: pc %d art %d: dropped as it was sent (a mod decides for them) %.3f s", pc_of(me), p->held, secs());
     p->state = 0;
-    drop(ai);
+    squad_position_drop(ai);
 }
 
 // Entry hook on the squad scripts' IsEnd native main+0x3d7550: the first call of a fighter's battle step, x1 = its AI object.
 void rt_squad_position_step(Cpu *c) {
     const uint64_t now = (uint64_t)mod_state_features_version() + 1;   // read first: a change in between is seen at the next step
     if (now != looked) looked = now, stop_all(), look();
-    if (!active) return;
+    if (!active) { wake(c->x[1]); return; }   // (a way in to a foe is walked with the mod off too)
     const uint64_t ai = c->x[1], me = actor_of(rd32(ai + 8));
     if (squad_member(me) && (rd16(me + 0xb6) & 0x20) && !coop_players_elsewhere(me)) {
         Place *p = of(ai);
-        if (on) note_near(p, me);
+        const int art = on || p->state || trace ? art_running(me) : 0;
+        if (on) {
+            note_near(p, me);
+            if (art) squad_position_used(ai, art);   // (also one that the game's own AI chose)
+        }
         if (p->state || trace) {
-            const int art = art_running(me);
             if (trace && art && art != p->running) started(p, me, art);
             p->running = art;
             if (p->state) held(c, p, me, art);

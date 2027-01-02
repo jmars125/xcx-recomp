@@ -1,0 +1,10 @@
+{
+  "id": "focus-fire",
+  "name": "Focus Fire",
+  "version": "1.0.0",
+  "card": {"author": "TechnoOerba"},
+  "scope": "save",
+  "coop": "shared",
+  "requires": ["mod-choices"],
+  "decide": "main.wasm"
+}

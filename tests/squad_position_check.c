@@ -37,8 +37,10 @@ static int mod_on = 1, asked, alone;
 static uint32_t mods_version;
 uint32_t mod_state_features_version(void) { return mods_version; }
 int mod_state_feature(const char *f, char *o, size_t n) { (void)o, (void)n, asked++; return mod_on && !strcmp(f, "positioning"); }
-static int elsewhere;
+static int elsewhere, drives;
+int squad_choice_drives(uint64_t ai) { (void)ai; return drives; }
 int coop_players_elsewhere(uint64_t actor) { (void)actor; return elsewhere; }
+uint16_t squad_ai_row(uint64_t actor) { (void)actor; return 11; }
 int mod_state_on(void) { return 1; }
 int romfs_mods_priority(char (*ids)[65], int cap) {   // the mod that wins first
     if (alone) return strcpy(ids[0], "positioning"), 1;
@@ -89,13 +91,13 @@ static void tick(void) { cpu.x[1] = at(ai_); rt_squad_position_step(&cpu); CHECK
 
 static void arts(void) {
     int back = 0, side = 0;
-    for (int i = 0; i < ARTS; i++) back += side_of(i) == BACK, side += side_of(i) == SIDE;
+    for (int i = 0; i < ARTS; i++) back += squad_position_side(i) == BACK, side += squad_position_side(i) == SIDE;
     CHECK(back == 7 && side == 4, "%d back and %d side arts in the mods' folders", back, side);
-    CHECK(side_of(2000) == SIDE, "two mods name one art, and the one that loses counts");
-    CHECK(side_of(2001) == BACK, "a list past the first 64 KB of a mod.json isn't read");
+    CHECK(squad_position_side(2000) == SIDE, "two mods name one art, and the one that loses counts");
+    CHECK(squad_position_side(2001) == BACK, "a list past the first 64 KB of a mod.json isn't read");
     sides[2000] = sides[2001] = 0;
-    CHECK(side_of(145) == BACK && side_of(25) == SIDE && !side_of(28), "an art has the wrong side");
-    CHECK(!side_of(-1) && !side_of(0) && !side_of(ARTS), "an art out of range");
+    CHECK(squad_position_side(145) == BACK && squad_position_side(25) == SIDE && !squad_position_side(28), "an art has the wrong side");
+    CHECK(!squad_position_side(-1) && !squad_position_side(0) && !squad_position_side(ARTS), "an art out of range");
     static const char t[] = "{\"back\": [ 7,8 , 99999, \"x\", \"9\", -10, 11.5, 12e1], \"side\":[]}";
     CHECK(add_list(t, t + sizeof t - 1, "back", BACK) == 2 && add_list(t, t + sizeof t - 1, "side", 2) == 0, "a list with odd entries");
     sides[7] = sides[8] = 0;
@@ -245,7 +247,7 @@ static void switched(void) {
     CHECK(queued == before, "switched off, and the held art is sent");
     mod_on = 1, mods_version++, idle();
     CHECK(queued == before && !walking(), "switched on again, and the old hold is back");
-    CHECK(side_of(145) == BACK && request(ACT_ART, 0), "switched on in the game, and nothing is held");
+    CHECK(squad_position_side(145) == BACK && request(ACT_ART, 0), "switched on in the game, and nothing is held");
     idle();
     CHECK(walking(), "switched on in the game, and nobody walks");
 
@@ -264,15 +266,154 @@ static void switched(void) {
 
     // another mod off while this one stays on: its arts go, ours stay, and a hold ends
     fresh(), stand(0, 5);
-    CHECK(side_of(2000) == SIDE && side_of(2001) == BACK && request(ACT_ART, 0), "the other mods' arts are not in the list");
+    CHECK(squad_position_side(2000) == SIDE && squad_position_side(2001) == BACK && request(ACT_ART, 0), "the other mods' arts are not in the list");
     alone = 1, mods_version++, idle();
-    CHECK(on && !side_of(2000) && !side_of(2001) && side_of(145) == BACK, "the arts of a mod that is off are still in the list");
+    CHECK(on && !squad_position_side(2000) && !squad_position_side(2001) && squad_position_side(145) == BACK, "the arts of a mod that is off are still in the list");
     CHECK(!places[0].state && request(ACT_ART, 0), "a hold outlives the list it came from, or nothing is held after it");
+    // an art a mod chose, from its side: with that side gone from the list the member is not kept anywhere
+    alone = 0, mods_version++, fresh(), stand(90, 5), idle();
+    squad_position_queued(at(ai_), at(me_), 2000), squad_position_keep(at(ai_), at(me_), 2000, 0), idle();
+    CHECK(walking(), "a chosen art from its side, and the member doesn't keep to it");
+    alone = 1, mods_version++, idle(), squad_position_keep(at(ai_), at(me_), 2000, 0), idle();
+    CHECK(!walking(), "the art has no side any more, and the member still keeps to one");
     const int before2 = asked;
     for (int i = 0; i < 20; i++) idle();
     CHECK(asked == before2, "the mod is asked about with nothing changed");
     mods_version++, idle();
     CHECK(asked == before2 + 1, "a change is not asked about once");
+}
+
+static void tick_free(void) { PUT(uint32_t, ai_, MOVER + MODE, 0), tick(); }
+#define AI at(ai_)
+#define ME_ at(me_)
+
+// Asked by a mod that picks the arts (squad_position.h); 145 is for the back, 74 for the side, 28 for anywhere.
+static void chosen(void) {
+    float a, d;
+    fresh(), stand(0, 5), drives = 1;
+    CHECK(!request(ACT_ART, 0), "a request is held for a member whose arts a mod picks");
+    drives = 0, request(ACT_ART, 0), drives = 1, later(0.1), tick();
+    CHECK(places[0].state, "one held before is lost at a pause, before the mod is asked");
+    drives = 2, later(0.1), tick();
+    CHECK(!places[0].state && !queued, "one held before goes on");
+    fresh(), stand(0, 5), squad_position_round(AI, BACK);
+    CHECK(squad_position_ask(AI, ME_, 28, 0) && !now_wanted(), "an art for anywhere waits");
+    CHECK(!squad_position_ask(AI, ME_, 145, 0) && now_wanted() == BACK, "an art for the back doesn't wait");
+    CHECK(squad_position_ask(AI, ME_, 74, 1) && now_wanted() == BACK, "a later one in the round changes the way");
+    tick_free();
+    CHECK(walking(), "nobody walks");
+    fresh(), stand(90, 5), squad_position_round(AI, BACK | SIDE);
+    CHECK(!squad_position_ask(AI, ME_, 145, 0) && squad_position_ask(AI, ME_, 74, 0), "at its side, the art for that waits for the walk of an earlier one");
+    stand(180, 5), squad_position_round(AI, BACK);
+    CHECK(squad_position_ask(AI, ME_, 145, 0), "it waits though it is there");
+    squad_position_queued(AI, ME_, 145), squad_position_keep(AI, ME_, 145, 0);
+    CHECK(now_wanted() == (BACK | CLOSE), "it doesn't keep to the back while the art waits");
+    later(2.1), squad_position_keep(AI, ME_, 145, 0);
+    CHECK(!now_wanted(), "kept for more than 2 s");
+    squad_position_keep(AI, ME_, 145, 1);
+    CHECK(now_wanted() == (BACK | CLOSE), "not kept all the way in");
+    fresh(), stand(0, 5), squad_position_queued(AI, ME_, 145), squad_position_keep(AI, ME_, 145, 0);
+    CHECK(!now_wanted(), "used from the front: and still sent somewhere");
+    // five seconds, then from wherever it is
+    fresh(), stand(0, 5);
+    for (int i = 0; i < 49; i++) {
+        squad_position_round(AI, BACK);
+        CHECK(!squad_position_ask(AI, ME_, 145, 0), "given up after %.1f s", i * 0.1);
+        later(0.1);
+    }
+    later(0.2), squad_position_round(AI, BACK);
+    CHECK(squad_position_ask(AI, ME_, 145, 0), "it waits for more than 5 s");
+    fresh(), stand(0, 5);   // two arts for a side that ask in turn: their times run side by side
+    for (int i = 0; i < 49; i++) {
+        squad_position_round(AI, BACK);
+        CHECK(!squad_position_ask(AI, ME_, i & 1 ? 74 : 145, 0), "two in turn: given up after %.1f s", i * 0.1);
+        later(0.1);
+    }
+    later(0.2), squad_position_round(AI, BACK);
+    CHECK(squad_position_ask(AI, ME_, 145, 0), "two in turn wait for more than 5 s");
+    later(59), squad_position_round(AI, BACK);
+    CHECK(squad_position_ask(AI, ME_, 145, 0), "less than 60 s in which nobody asks start the wait again");
+    later(61), squad_position_round(AI, BACK);
+    CHECK(!squad_position_ask(AI, ME_, 145, 0), "more than 60 s in which nobody asks don't");
+    for (int i = 0; i < 52; i++) later(0.1), squad_position_round(AI, BACK), squad_position_ask(AI, ME_, 145, 0);
+    stop_all(), squad_position_round(AI, BACK);
+    CHECK(!squad_position_ask(AI, ME_, 145, 0), "a wait outlives a change of the switch");
+    fresh(), stand(0, 5);   // others play for 6 s at a time, and nobody asks meanwhile; each of those counts for 0.5
+    for (int i = 0; i < 11; i++) {
+        squad_position_round(AI, BACK);
+        CHECK(!squad_position_ask(AI, ME_, 145, 0), "a pause counts as waiting in full");
+        squad_position_queued(AI, ME_, 28), squad_position_used(AI, 28), later(6);
+    }
+    squad_position_round(AI, BACK);
+    CHECK(squad_position_ask(AI, ME_, 145, 0), "arts that play meanwhile start the wait again");
+    squad_position_queued(AI, ME_, 145), later(0.5), squad_position_round(AI, BACK);
+    CHECK(squad_position_ask(AI, ME_, 145, 0), "queued and dropped before it began: it waits again");
+    squad_position_queued(AI, ME_, 145), PUT(uint32_t, arts_, 0x512c, 0), PUT(uint32_t, arts_, 0x38, 145), tick();   // the game's own AI uses it
+    PUT(uint32_t, arts_, 0x512c, 0xffffffffu), later(0.5), squad_position_round(AI, BACK);
+    CHECK(!squad_position_ask(AI, ME_, 145, 0), "used by the game's own AI, it has no wait of its own next time");
+    fresh(), stand(0, 5);   // always asked after another, whose walk stands each round
+    for (int i = 0; i < 52; i++) {
+        if (i == 30) squad_position_used(AI, 145);   // (that one went off and waits anew)
+        squad_position_round(AI, BACK);
+        CHECK(!squad_position_ask(AI, ME_, 145, 0), "the first waits");
+        if (i < 50) CHECK(!squad_position_ask(AI, ME_, 74, 0), "the second let go after %.1f s", i * 0.1);
+        if (i == 51) CHECK(squad_position_ask(AI, ME_, 74, 0), "behind another's walk it waits for more than 5 s");
+        later(0.1);
+    }
+    fresh(), stand(0, 5);   // a whole palette of them
+    for (int k = 0; k < 8; k++) sides[200 + k] = BACK;
+    for (int i = 0; i < 52; i++, later(0.1))
+        for (int k = 0; k < 8; k++) squad_position_round(AI, BACK), squad_position_ask(AI, ME_, 200 + k, 0);
+    for (int k = 0; k < 8; k++) {
+        squad_position_round(AI, BACK);
+        CHECK(squad_position_ask(AI, ME_, 200 + k, 0), "art %d of eight waits for more than 5 s", k);
+    }
+    for (int k = 0; k < 8; k++) sides[200 + k] = 0;
+    fresh(), stand(0, 5);   // another art goes off late in a wait
+    for (int i = 0; i < 48; i++) squad_position_round(AI, BACK), squad_position_ask(AI, ME_, 145, 0), later(0.1);
+    squad_position_queued(AI, ME_, 28), squad_position_used(AI, 28), later(0.4), squad_position_round(AI, BACK);
+    CHECK(!squad_position_ask(AI, ME_, 74, 0), "a later art has its own wait, not the rest of that one");
+    fresh(), stand(0, 5);   // given up, and never used
+    for (int i = 0; i < 52; i++) squad_position_round(AI, BACK), squad_position_ask(AI, ME_, 145, 0), later(0.1);
+    squad_position_round(AI, BACK);
+    CHECK(squad_position_ask(AI, ME_, 145, 0), "that one doesn't wait again");
+    squad_position_round(AI, BACK);
+    CHECK(!squad_position_ask(AI, ME_, 74, 0), "another does, once");
+    for (int i = 0; i < 52; i++) {   // both asked each time, and the first one is never used
+        squad_position_round(AI, BACK);
+        CHECK(squad_position_ask(AI, ME_, 145, 0), "given up, it waits again while another does");
+        if (i < 48) CHECK(!squad_position_ask(AI, ME_, 74, 0), "the other waits for %.1f s only", i * 0.1);
+        later(0.1);
+    }
+    squad_position_round(AI, BACK);
+    CHECK(squad_position_ask(AI, ME_, 145, 0) && squad_position_ask(AI, ME_, 74, 0), "two that can't get there keep each other waiting");
+    fresh(), stand(0, 5);   // two in turn, and one for anywhere goes off every 2 s
+    for (int i = 0; i < 52; i++) {
+        if (i % 20 == 19) squad_position_queued(AI, ME_, 28), squad_position_used(AI, 28);
+        squad_position_round(AI, BACK), squad_position_ask(AI, ME_, i & 1 ? 74 : 145, 0), later(0.1);
+    }
+    squad_position_round(AI, BACK);
+    CHECK(squad_position_ask(AI, ME_, 145, 0), "an art for anywhere starts the others' waits again");
+    squad_position_used(AI, 145), squad_position_round(AI, BACK);   // used: it has a wait again, the other none
+    CHECK(squad_position_ask(AI, ME_, 74, 0), "the other's wait started again as this one was used");
+    CHECK(!squad_position_ask(AI, ME_, 145, 0), "used, it has no wait of its own next time");
+    // ahead of time: to the side's middle, and nothing waits
+    fresh(), stand(100, 4), squad_position_round(AI, BACK);
+    CHECK(squad_position_ask(AI, ME_, 145, 1) && now_wanted() == (BACK | MIDDLE), "not on its way while the art recharges");
+    tick_free(), goal(&a, &d);
+    CHECK(fabsf(fabsf(a) - 180) < 1, "ahead of time to %.0f degrees", a);
+    fresh(), stand(100, 4), squad_position_round(AI, BACK | SIDE), squad_position_ask(AI, ME_, 145, 1), tick_free(), goal(&a, &d);
+    CHECK(fabsf(a - 150) < 1, "with arts for both, near the line between them: %.0f degrees", a);
+    fresh(), stand(0, 5), PUT(uint32_t, foe_, 0x138, ME), squad_position_round(AI, BACK);
+    CHECK(squad_position_ask(AI, ME_, 145, 0), "it waits though the foe faces it");
+    fresh(), stand(0, 21), squad_position_round(AI, BACK);
+    CHECK(squad_position_ask(AI, ME_, 145, 0), "it waits 21 m off");
+    // straight in, even at a foe that faces it
+    fresh(), stand(30, 12), PUT(uint32_t, foe_, 0x138, ME), squad_position_reach(AI), tick_free(), goal(&a, &d);
+    CHECK(walking() && fabsf(a - 30) < 1 && d < 2, "straight in: %.0f degrees, %.1f m", a, d);
+    squad_position_drop(AI);
+    CHECK(!now_wanted(), "dropped, and it goes on");
+    drives = 0;
 }
 
 // Off: the first step asks once, and after that no hook reads anything (1 is no address).
@@ -283,6 +424,11 @@ static void off(void) {
     memset(&cpu, 0, sizeof cpu), cpu.x[0] = cpu.x[1] = 1;
     rt_squad_position_step(&cpu), rt_squad_position_move(1);
     CHECK(!rt_squad_position_queue(&cpu), "held with the mod off");
+    CHECK(squad_position_ask(AI, ME_, 145, 0) && !squad_position_side(145), "an art has a side with the mod off");
+    squad_position_reach(AI), tick_free();
+    CHECK(walking(), "no way in with the mod off");
+    later(0.5), tick_free();
+    CHECK(!walking(), "and it doesn't end");
 }
 
 int main(void) {
@@ -293,7 +439,7 @@ int main(void) {
     CHECK(!request(ACT_ART, 0), "held before the mod was asked about");
     tick();
     CHECK(active == 1 && on, "the mod is on, and the first battle step doesn't see it");
-    arts(), ways(), holds(), switched(), off();
+    arts(), ways(), holds(), chosen(), switched(), off();
     printf("%d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

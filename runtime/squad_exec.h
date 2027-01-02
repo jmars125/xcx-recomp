@@ -10,7 +10,11 @@
 typedef int SquadChooser(const SquadFight *f, SquadSelf *s, SquadAnswer *out);
 void squad_choice_recent(SquadSelf *s, int who);
 void squad_choose(SquadChooser *fn);   // NULL: none. Any thread; it logs nothing, as it may be called inside a question
+int squad_choice_drives(uint64_t ai);   // 2: a chooser picks this member's arts itself (not when it leaves them to the game); 1: it is about to be asked whether it does
 
-// squad_view.c: the blocks, filled for the member asked (its position is s->me); 0 when there is nothing to choose on.
+// squad_view.c: the blocks, filled for the member asked (its position is s->me); 0 when there is nothing to choose on. The
+// fields about orders under way are the executor's.
 int squad_view(struct Cpu *c, const SquadMember *m, const uint8_t weapon[2], SquadFight *f, SquadSelf *s);
+int squad_view_part(struct Cpu *c, uint32_t foe);                // the part of a foe that is nearest to breaking, as SquadFoe.part has it: its number, from 1; 0 none
+float squad_view_distance(uint64_t a, uint64_t b);               // meters, -1 unknown
 void squad_view_weapons(const SquadMember *m, uint8_t out[2]);   // the weapon types worn: ranged, melee

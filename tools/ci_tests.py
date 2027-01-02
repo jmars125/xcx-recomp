@@ -94,7 +94,7 @@ TESTS = [
     (['tests/worktree_test.py', '-v'], BOTH, [], "tools/worktree.py's links and the repository's .gitignore"),
     (['tests/target_lines_test.py', '-v'], BOTH, [], 'the fighter reader and the Target Lines arcs on a fake game memory'),
     (['tests/stack_size_test.py', '-v'], BOTH, [], "Bigger Item Stacks: the game's checks and its quantity box, for every item type and count"),
-    (['tests/squad_exec_test.py', '-v'], BOTH, [], "runtime/squad_exec.c: what a mod decides for a squad member, carried out on plain memory"),
+    (['tests/squad_exec_test.py', '-v'], BOTH, [], "runtime/squad_exec.c, squad_ai.c and squad_view.c: what a mod decides for a squad member, on plain memory"),
     (['tests/squad_position_test.py', '-v'], BOTH, [],
      "Party AI Positioning: a mod's list of arts, where a member is sent, and how a request of the game's AI is held"),
     (['tests/fight_lab_test.py', '-v'], BOTH, [], 'the plan line lab on a fake game memory (needs clang)'),
@@ -240,7 +240,7 @@ TESTS = [
     (['tests/mod_screen_test.py', '-v'], BOTH, [], "runtime/mod_screen.c: which mods get a row in the game's menu, what of the pad a page hears, a page that is stopped"),
     (['tests/mod_box_test.py', '-v'], BOTH, [], "runtime/ui/mod_box.cpp: a mod's box as painted, with Dear ImGui and no window"),
     (['tests/mod_draw_test.py', '-v'], BOTH, [], "runtime/mod_draw.c: which mods get a box, when each is asked, one that is stopped, where boxes go"),
-    (['tests/mod_choice_test.py', '-v'], BOTH, [], "runtime/mod_choice.c: mods that decide, their limits and stops, and the heal-first example's answers"),
+    (['tests/mod_choice_test.py', '-v'], BOTH, [], "runtime/mod_choice.c: mods that decide, their limits and stops, and what the examples answer"),
     (['tests/chest_roll_test.py', '-v'], BOTH, [], "runtime/chest_roll.c: a chest's rank roll, the game's own with no mod's answer"),
     (['tests/game_watch_test.py', '-v'], BOTH, [], "runtime/game_watch.c: fast travel, wipe, zone move and New LA on a made-up "
      'game memory'),

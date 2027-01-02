@@ -154,7 +154,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Settings pages](mod-settings.md) | a settings page for your mod in the mod catalog, from `mod.json` or Lua: sections, descriptions, translations; conditions in your tables that follow a setting without a restart; variants and table values picked by a setting |
 | [Files the game makes for a mod](mod-builds.md) | `"build"` in `mod.json`: files made on the player's PC from their own game, such as the facial hair heads |
 | [WebAssembly mods](wasm-mods.md) | a mod's script, the box it draws on the field, or a choice it makes for the game, in C or another language that compiles to WebAssembly: its functions, calls and limits, and making it ready |
-| [Mods that decide](mod-choices.md) | a choice of the game's made by a mod: which art a squad member uses next in a fight, the question, the answer and the limits |
+| [Mods that decide](mod-choices.md) | a choice of the game's made by a mod: what a squad member does next in a fight, the question, the answer and the limits |
 | [Pages in the game's menu](mod-screens.md) | a full page of your mod that opens from the game's own menu: lists, windows and texts in the game's look, with the controller; the party, arts and classes with the game's own names and pictures |
 | [Mod logic](mod-logic.md) | game events and actions: a Lua mod that reacts to defeats, loads and areas without slowing the game |
 | [Collectopedia pictures](collectopedia-pictures.md) | giving each new collectible its own picture |

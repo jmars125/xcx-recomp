@@ -4,10 +4,14 @@
 #include "battle_actors.h"
 #include "cpu.h"
 #include "host.h"
+#include "squad_position.h"
 #include <math.h>
 #include <string.h>
 
+#ifndef MAIN   // (tests put the game's memory elsewhere)
 #define MAIN 0x7000000000ull
+#endif
+_Static_assert(SLOT_BACK == SQUAD_SIDE_BACK && SLOT_SIDE == SQUAD_SIDE_SIDE, "one number for a side");
 enum {
     REGISTRY_GOT = 0x1d557a8, BUFF_CACHE = 0x1e02cc8, GEAR = 0x1dfc988, SOUL = 0x1e0b150, GAMEDATA = 0x1dc1408, IS_CLASS = 0x2007b0,
     ENEMY_PARAMS = 0x1da830, PART_HP = 0x1c5320, PART_HP_MAX = 0x1c5af4, TABLE_OF = 0x3dd6e0, TABLE_BITS = 0x3ddf54,
@@ -27,7 +31,6 @@ static int is_class(Cpu *c, uint64_t obj, uint64_t cls) { return obj && (rt_call
 static uint8_t byte_of(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
 
 typedef struct { uint64_t actor; uint32_t handle; int side; float d; } Fighter;
-static float distance(uint64_t a, uint64_t b);   // meters, -1 unknown
 
 // Everyone in the fight from the game's actor registry: the party, their Skells, the foes.
 static int fighters(Fighter *out, uint64_t me) {
@@ -43,7 +46,7 @@ static int fighters(Fighter *out, uint64_t me) {
             const uint32_t h = rd32(nd + 0x10);
             const uint64_t a = squad_ai_actor(h);
             if (!a || !squad_ai_fighting(a) || rdf(a + 0x50) != rdf(a + 0x50)) continue;
-            out[n++] = (Fighter){a, h, side, side == GROUP_ENEMY ? distance(me, a) : 0};
+            out[n++] = (Fighter){a, h, side, side == GROUP_ENEMY ? squad_view_distance(me, a) : 0};
         }
     }
     return n;
@@ -110,15 +113,15 @@ static const FoeKind *foe_kind(Cpu *c, uint16_t row, int level) {
     return k;
 }
 
-// The open appendage with the least HP left, in percent of its own; a Ghost's lit weak spot goes first. -1 none.
-static int part_to_break(Cpu *c, uint64_t actor, uint64_t battle) {
+// The open appendage with the least HP left, in percent of its own; a Ghost's lit weak spot goes first. -1 none. part: its number, from 1.
+static int part_to_break(Cpu *c, uint64_t actor, uint64_t battle, int *part) {
     const uint64_t parts = rd64(actor + 0x208);
     if (!is_class(c, parts, 0x20)) return -1;
     const uint64_t lit = battle ? rd64(battle + 0x3e78) : 0;
     if (lit & 0xff00000000ull) {
         const int hp = (int)(uint32_t)rt_call(c, MAIN + PART_HP, 2, parts, (uint64_t)(uint32_t)lit);
         const int max = (int)(uint32_t)rt_call(c, MAIN + PART_HP_MAX, 2, parts, (uint64_t)(uint32_t)lit);
-        if (max > 0) return (int)((int64_t)hp * 100 / max);
+        if (hp > 0 && max > 0) return *part = (int)(uint32_t)lit, (int)((int64_t)hp * 100 / max);
     }
     const uint64_t base = rd64(parts + 0xd0);
     const int n = (int)rd32(parts + 0xd8);
@@ -133,7 +136,7 @@ static int part_to_break(Cpu *c, uint64_t actor, uint64_t battle) {
             if (up && up <= n && (int)rd32(base + (uint64_t)(up - 1) * 0x4f0 + 0xc) > 0) open = 0;
         }
         const int pct = open ? (int)((int64_t)hp * 100 / max) : -1;
-        if (open && (best < 0 || pct < best)) best = pct;
+        if (open && (best < 0 || pct < best)) best = pct, *part = i + 1;
     }
     return best;
 }
@@ -179,7 +182,7 @@ int squad_view(Cpu *c, const SquadMember *m, const uint8_t weapon[2], SquadFight
         mate[pos] = a, target[pos] = rd32(a + 0x138);
         const uint64_t battle = rd64(a + 0x200);
         const Buffs b = buffs_of(battle);
-        q->row = rd16(a + 0x28c), q->target = -1, q->hp = q->tp = q->level = -1;
+        q->row = squad_ai_row(a), q->target = -1, q->hp = q->tp = q->level = -1;
         int down = 0;
         if (is_class(c, battle, 0x26)) {
             q->hp = (int16_t)(uint32_t)rt_call(c, vfn(battle, 0x288), 1, battle);
@@ -214,7 +217,7 @@ int squad_view(Cpu *c, const SquadMember *m, const uint8_t weapon[2], SquadFight
             const FoeKind *k = foe_kind(c, q->row, q->level);
             memcpy(q->resist, k->resist, sizeof q->resist);
             q->flags |= (uint8_t)((k->known ? FOE_RESISTS : 0) | (k->named ? FOE_NAMED : 0));
-            q->part = (int16_t)part_to_break(c, a, battle);
+            q->part = (int16_t)part_to_break(c, a, battle, &(int){0});
         }
         q->distance = (uint16_t)(foe[i].d < 0 || foe[i].d > 6000 ? 65535 : foe[i].d * 10.0f + 0.5f);
         q->flags |= (uint8_t)((down ? FOE_DOWN : 0) | (in_air(c, a) ? FOE_AIR : 0));
@@ -235,7 +238,7 @@ int squad_view(Cpu *c, const SquadMember *m, const uint8_t weapon[2], SquadFight
         if (!art[i]) continue;
         squad_ai_art_info(art[i], &x);
         s->slot[i] = (SquadSlot){.art = (uint16_t)art[i], .objections = (uint16_t)objections[i], .buff = x.buff, .tp = x.tp,
-                                 .charge = (int8_t)squad_ai_recast(m->actor, art[i]), .soul = x.soul, .element = x.element};
+                                 .charge = (int8_t)squad_ai_recast(m->actor, art[i]), .soul = x.soul, .element = x.element, .side = (uint8_t)squad_position_side(art[i])};
     }
     s->revive = -1;
     for (int i = SQUAD_MATES - 1; (int)rd32(m->ai + SQUAD_AI_RESCUE) >= 0 && i >= 0; i--)
@@ -244,19 +247,26 @@ int squad_view(Cpu *c, const SquadMember *m, const uint8_t weapon[2], SquadFight
     return 1;
 }
 
-// The save's record of the character: the worn weapons' types, a class's own where one can't be read.
+int squad_view_part(Cpu *c, uint32_t foe) {
+    const uint64_t a = squad_ai_actor(foe), battle = a && rd8(a + 0xb4) == 5 ? rd64(a + 0x200) : 0;
+    int part = 0;
+    if (is_class(c, battle, 0x2a)) part_to_break(c, a, battle, &part);
+    return part;
+}
+
+// The save's record of the character, or a hired avatar's own: the worn weapons' types, a class's own where one can't be read.
 void squad_view_weapons(const SquadMember *m, uint8_t out[2]) {
-    const uint64_t game = rd64(MAIN + GAMEDATA), e = game + PC_TABLE + (uint64_t)m->row * PC_SIZE;
+    const uint64_t game = rd64(MAIN + GAMEDATA), e = m->row < PCS ? game + PC_TABLE + (uint64_t)m->row * PC_SIZE : squad_ai_hired(m->actor);
     int worn[2], type[2];
     out[0] = out[1] = 0;
-    if (m->row >= PCS || !game) return;
+    if (!e || !game) return;
     for (int k = 0; k < 2; k++) worn[k] = rd16(e + E_WEAPONS + WEAPON_REC * (uint64_t)k) & 0x1fff;
     squad_ai_weapon_types(worn, (int)rd32(e + E_CLASS), type);
     for (int k = 0; k < 2; k++) out[k] = byte_of(type[k]);
     if (!out[0] || !out[1]) out[0] = out[1] = 0;
 }
 
-static float distance(uint64_t a, uint64_t b) {
+float squad_view_distance(uint64_t a, uint64_t b) {
     if (!a || !b) return -1;
     const float x = rdf(a + 0x50) - rdf(b + 0x50), y = rdf(a + 0x54) - rdf(b + 0x54), z = rdf(a + 0x58) - rdf(b + 0x58);
     return sqrtf(x * x + y * y + z * z);

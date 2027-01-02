@@ -30,7 +30,7 @@ class ModChoice(unittest.TestCase):
         own_key(type(self))
         env = dict(os.environ, PATH=str(Path(CC).parent) + os.pathsep + os.environ['PATH'])
         wasm2c = os.environ.get('XCX_WASM2C') or build_wasm2c.build(Path(CC).with_name('clang++' + build_wasm2c.EXE), root / ('wasm2c' + build_wasm2c.EXE))
-        sources = {'heal-first': (ROOT / 'examples' / 'mods' / 'heal-first' / 'main.c', ())}
+        sources = {name: (ROOT / 'examples' / 'mods' / name / 'main.c', ()) for name in ('heal-first', 'focus-fire')}
         sources |= {f'odd{k}': (ROOT / 'tests' / 'mod_choice' / 'odd.c', (f'-DODD={k}',)) for k in range(12)}
 
         def mod(name, wasm=None, **more):

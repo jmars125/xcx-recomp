@@ -1,5 +1,5 @@
 // runtime/mod_choice.c with libraries made of real modules (tests/mod_choice_test.py): the order of mods that decide, what odd modules do, that nothing
-// of a question is left for the next, and the answers of the example that heals first.
+// of a question is left for the next, and the answers of the two examples.
 #include "../../runtime/mod_choice.c"
 #include "squad_choice.h"
 #include <stdarg.h>
@@ -154,6 +154,18 @@ static void heals(void) {
     mods(NULL, NULL);
 }
 
+static void focuses(void) {
+    SquadFight f = {.foes = 3, .leader_foe = -1};
+    SquadSelf s = {.me = 2};
+    SquadAnswer a = {0};
+    mods("focus-fire", NULL), next_frame();
+    WANT(by_mods(&f, &s, &a) == 0, "the player fights nobody");
+    f.leader_foe = 2, memset(&a, 0xff, sizeof a);
+    WANT(by_mods(&f, &s, &a) > 0 && a.n == 1 && a.order[0].kind == ORDER_GAME && a.order[0].foe == 2 && a.order[0].part == ORDER_PART_BREAK, "kind %d foe %d", a.order[0].kind, a.order[0].foe);
+    WANT(!a.mine && !a.order[1].tag && !a.order[SQUAD_ORDERS - 1].tag, "what a short answer leaves off is not 0");
+    mods(NULL, NULL);
+}
+
 int main(int argc, char **argv) {
     (void)argc;
     snprintf(root, sizeof root, "%s", argv[1]);
@@ -161,6 +173,7 @@ int main(int argc, char **argv) {
     mod_choice_update();
     odd_ones();
     heals();
+    focuses();
     printf("%d failures\n", fails);
     return fails != 0;
 }

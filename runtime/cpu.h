@@ -79,6 +79,8 @@ void rt_battle_music_lock(Cpu *c, int start);  // battle_music.c: before a battl
 int rt_battle_music_overdrive(Cpu *c);         // battle_music.c: before Overdrive's theme plays; 1 = skip it
 void rt_squad_ai_tick(Cpu *c);                 // squad_ai.c: a fighter's squad script battle step (x1 its AI object)
 int rt_squad_ai_reserve(Cpu *c);               // squad_ai.c: an action is queued for an AI (x0); 1 = drop the call
+int rt_squad_ai_retarget(Cpu *c, int native);  // squad_ai.c: a squad script picks a target (x1 its AI object); 1 = skip it
+void rt_squad_ai_part(Cpu *c);                 // squad_ai.c: which part of its target an actor's (x0) hits land on is set (w1)
 void rt_squad_position_step(Cpu *c);           // squad_position.c: a fighter's battle step (x1 its AI object)
 int rt_squad_position_queue(Cpu *c);           // squad_position.c: before the AI's queue-an-action function; 1 = held
 void rt_squad_position_move(uint64_t mover);  // squad_position.c: before the AI mover's update (x0)
