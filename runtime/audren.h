@@ -173,6 +173,7 @@ long audren_renderers_live(void);      // renderers whose render tick runs
 // Mixer interface (audio_mixer.c). Every call but open/close/set_running runs with r->lock held.
 void audio_mixer_open(AudioRenderer *r);
 void audio_mixer_set_running(AudioRenderer *r, int running);
+void audio_mixer_watch(AudioRenderer *r);   // render thread: wakes the output device worker when cfg changed
 void audio_mixer_close(AudioRenderer *r);
 void audio_mixer_update_routing(AudioRenderer *r, const uint8_t *splitters, uint32_t splitter_bytes,
                                 const uint8_t *mixes, uint32_t mix_bytes, int mix_count);
@@ -182,3 +183,7 @@ uint32_t audio_mixer_sink_written(AudioRenderer *r, int id);
 void audio_mixer_render(AudioRenderer *r, double seconds);   // after audio_voices_prepare, before voices advance
 int audio_buffer_empty(const AudrenWaveBuffer *b);   // no samples to decode: played as soon as it is reached
 void audio_device_handler(IpcSession *s, const IpcRequest *rq, IpcResponse *rs);   // IAudioDevice
+
+// The playback devices SDL lists now, by name (XCX_AUDIO_DEVICE takes one), at most max; 0 while SDL audio is not up.
+enum { AUDIO_DEVICE_NAME_MAX = 256 };
+int audio_output_devices(char (*names)[AUDIO_DEVICE_NAME_MAX], int max);

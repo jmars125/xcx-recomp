@@ -39,7 +39,8 @@ CREDIT_CONTRIBUTOR_AS("m90403", "Fainted93", "Development of the seamless open-w
                       "enemies and companions, and encrypted rooms between computers, opened with an invite")
 CREDIT_CONTRIBUTOR("ShannoonRuaaa", "Nine menu languages, the interface fit for wide screens, 72 and 80 fps limits, a "
                    "walk key, low memory mode, the frame queue, Vulkan memory diagnostics, screen-space ray ambient "
-                   "occlusion, movie shape keeping, background gamepad input, play time and color adjustment")
+                   "occlusion, movie shape keeping, background gamepad input, play time, color adjustment "
+                   "and audio device selection")
 CREDIT_CONTRIBUTOR("HK47196", "Game speed that stays right above 30 fps: hair and cloth, weather, Skells, the camera, "
                    "cutscenes and events. Pausing in the background, shadow and texture fixes, less CPU work in the "
                    "renderer, render targets above 1080p, HDR10 on Wayland, tools and docs that default to game "

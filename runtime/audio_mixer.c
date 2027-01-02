@@ -42,6 +42,9 @@ typedef struct Mixer {
     int *offset;                                   // first mix buffer of each mix id
     SplitInfo *split; int nsplit; SplitDest *dest; int ndest;
     SDL_AudioStream *stream; int device_ok, rate;
+    SDL_AudioDeviceID open_id, failed_id;          // the device the stream plays on; the last one that failed to open
+    PlatThread *worker; PlatEvent wake;            // output_worker, NULL until a device is chosen; wake: a cfg change
+    _Atomic int worker_quit; unsigned watch_ver;   // watch_ver: the render thread's last cfg_version (output_watch)
     float ring[RING_FRAMES * 2];
     _Atomic uint64_t wr, rd, underruns, overruns, missing_frames, callback_frames, callback_nonzero;
     _Atomic int playing; int ready;                // ready: the callback's own state
@@ -53,6 +56,8 @@ typedef struct Mixer {
     double level_sum, level_peak; uint64_t level_count, level_frames; int first_sound_logged;
     int prefill;                                   // render blocks
 } Mixer;
+
+static void output_worker_start(Mixer *m);   // defined after output_open: owns the stream once a device is chosen
 
 static _Atomic float device_volume = 1.0f;
 
@@ -149,6 +154,49 @@ static void SDLCALL sdl_pull(void *user, SDL_AudioStream *stream, int additional
     }
 }
 
+// XCX_AUDIO_DEVICE: the playback device by the name SDL reports (SDL_GetAudioDeviceName), since SDL's device ids
+// change between runs. Unset, empty or "default": the system default, which SDL follows when the system changes it.
+// Ported from TotK Recomp's runtime/audio_mixer.c @ a08476d1.
+static int device_is_default(const char *want) { return !want || !*want || !strcmp(want, "default"); }
+
+// The device for `want`: the first playback device of that name, *found 1; else the system default, *found 0 for a name
+// SDL does not list (unplugged). The default asks SDL nothing.
+static SDL_AudioDeviceID device_pick(const char *want, int *found) {
+    *found = 1;
+    if (device_is_default(want)) return SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+    int n = 0;
+    SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&n), id = 0;
+    for (int i = 0; ids && i < n && !id; i++) {
+        const char *name = SDL_GetAudioDeviceName(ids[i]);
+        if (name && !strcmp(name, want)) id = ids[i];
+    }
+    SDL_free(ids);
+    *found = id != 0;
+    return id ? id : SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+}
+
+// Whether the worker should move the output to `id`: a different device that has not just failed to open.
+static int device_switch_needed(SDL_AudioDeviceID open_id, SDL_AudioDeviceID failed_id, SDL_AudioDeviceID id) {
+    return id != open_id && id != failed_id;
+}
+
+// The playback devices SDL lists now, by name, at most max; 0 while SDL audio is not up (XCX_AUDIO=none, no output).
+int audio_output_devices(char (*names)[AUDIO_DEVICE_NAME_MAX], int max) {
+    if (!SDL_WasInit(SDL_INIT_AUDIO)) return 0;
+    int n = 0, k = 0;
+    SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&n);
+    for (int i = 0; ids && i < n && k < max; i++) {
+        const char *name = SDL_GetAudioDeviceName(ids[i]);
+        if (device_is_default(name) || strlen(name) >= AUDIO_DEVICE_NAME_MAX) continue;
+        // The setting identifies a device by name. Repeating one traps the menu on its first occurrence.
+        int j = 0;
+        while (j < k && strcmp(names[j], name)) j++;
+        if (j == k) snprintf(names[k++], AUDIO_DEVICE_NAME_MAX, "%s", name);
+    }
+    SDL_free(ids);
+    return k;
+}
+
 static void output_open(Mixer *m, int rate) {
     const char *mode = cfg_get("XCX_AUDIO");
     if ((mode && !strcmp(mode, "none")) || cfg_get("XCX_AUDIO_OFF")) {
@@ -159,8 +207,17 @@ static void output_open(Mixer *m, int rate) {
         rt_log("audio: SDL audio init failed (%s): mixing without sound", SDL_GetError());
         return;
     }
+    const char *want = cfg_get("XCX_AUDIO_DEVICE");
+    int found;
+    SDL_AudioDeviceID id = device_pick(want, &found);
+    if (!found) rt_log("audio: XCX_AUDIO_DEVICE '%s' is not connected: the system default plays", want);
     SDL_AudioSpec spec = {SDL_AUDIO_F32, 2, rate};
-    m->stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, sdl_pull, m);
+    m->stream = SDL_OpenAudioDeviceStream(id, &spec, sdl_pull, m);
+    if (!m->stream && id != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK) {
+        rt_log("audio: cannot open '%s' (%s), trying the default output", want, SDL_GetError());
+        id = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+        m->stream = SDL_OpenAudioDeviceStream(id, &spec, sdl_pull, m);
+    }
     if (!m->stream) {
         rt_log("audio: no output device (%s): mixing without sound", SDL_GetError());
         return;
@@ -172,8 +229,97 @@ static void output_open(Mixer *m, int rate) {
         return;
     }
     m->device_ok = 1;
+    m->open_id = id;
+    m->watch_ver = cfg_version();
     const char *name = SDL_GetAudioDeviceName(SDL_GetAudioStreamDevice(m->stream));
     rt_log("audio: SDL device '%s' opened, %d Hz stereo float, prefill %d ms", name ? name : "?", rate, m->prefill * 5);
+    // Hand off only after the last startup access to the stream.
+    if (!device_is_default(want)) output_worker_start(m);
+}
+
+// ---- switching the output device while the game plays (XCX_AUDIO_DEVICE is live)
+// One worker thread per mixer, started when a device is first chosen, owns the stream from then on: it opens the new
+// device (tens of ms) off the render thread, so the game's audio never waits for it. Once a second, and at once when
+// cfg changes, it resolves the setting again: a chosen device that disappears falls back to the system default, and
+// the output returns to it within a second of it being plugged in again. SDL's device events are not used: on Windows
+// nothing pumps SDL's event queue (the window is Win32), while SDL's device list stays current.
+
+// Moves the output to device `id` with the same spec; SDL converts to the device's own format and channels.
+static void output_switch(Mixer *m, SDL_AudioDeviceID id) {
+    SDL_AudioSpec spec = {SDL_AUDIO_F32, 2, m->rate};
+    SDL_AudioStream *s = SDL_OpenAudioDeviceStream(id, &spec, sdl_pull, m);   // opens paused: no callback yet
+    if (!s) {
+        const char *name = SDL_GetAudioDeviceName(id);
+        rt_log("audio: opening device '%s' failed (%s): the output stays where it was", name ? name : "?",
+               SDL_GetError());
+        m->failed_id = id;   // not tried again until the setting or the device list leads elsewhere
+        return;
+    }
+    // Keep the previous output available until the replacement starts. Only one callback may consume the ring.
+    if (!SDL_PauseAudioStreamDevice(m->stream)) {
+        SDL_DestroyAudioStream(s);
+        return;
+    }
+    // Wait out an in-flight pull without holding an SDL stream lock while starting a device.
+    if (!SDL_LockAudioStream(m->stream)) {
+        SDL_ResumeAudioStreamDevice(m->stream);
+        SDL_DestroyAudioStream(s);
+        return;
+    }
+    SDL_UnlockAudioStream(m->stream);
+    int ready = m->ready;
+    m->ready = 0;
+    if (!SDL_ResumeAudioStreamDevice(s)) {
+        rt_log("audio: starting the replacement failed (%s)", SDL_GetError());
+        m->ready = ready;
+        SDL_ResumeAudioStreamDevice(m->stream);
+        SDL_DestroyAudioStream(s);
+        m->failed_id = id;
+        return;
+    }
+    SDL_DestroyAudioStream(m->stream);
+    m->stream = s;
+    m->open_id = id;
+    m->failed_id = 0;
+    const char *name = SDL_GetAudioDeviceName(SDL_GetAudioStreamDevice(s));
+    rt_log("audio: SDL device '%s' switched, %d Hz stereo float, prefill %d ms", name ? name : "?", m->rate,
+           m->prefill * 5);
+}
+
+static void output_worker(void *p) {
+    Mixer *m = p;
+    while (!atomic_load(&m->worker_quit)) {
+        const char *want = cfg_get("XCX_AUDIO_DEVICE");
+        int found;
+        SDL_AudioDeviceID id = device_pick(want, &found);
+        if (device_switch_needed(m->open_id, m->failed_id, id)) {
+            if (!found) rt_log("audio: XCX_AUDIO_DEVICE '%s' is not connected: switching to the system default", want);
+            output_switch(m, id);
+        }
+        if (id == m->open_id) m->failed_id = 0;
+        plat_event_wait_ns(&m->wake, 1000000000ull);
+    }
+}
+
+static void output_worker_start(Mixer *m) {
+    plat_event_init(&m->wake, 0, 0);
+    m->worker = plat_thread_new(output_worker, m, "audio-out");
+    if (!m->worker) rt_log("audio: no output worker thread: the device stays as it is until the next start");
+}
+
+// Render thread: wakes the worker when cfg changed, or starts it when a device is chosen for the first time. Until the
+// worker runs the stream plays on the system default (output_open), so an unset setting costs this check alone.
+static void output_watch(Mixer *m) {
+    unsigned ver = cfg_version();
+    if (ver == m->watch_ver) return;
+    m->watch_ver = ver;
+    if (m->worker) plat_event_set(&m->wake);
+    else if (!device_is_default(cfg_get("XCX_AUDIO_DEVICE"))) output_worker_start(m);
+}
+
+void audio_mixer_watch(AudioRenderer *r) {
+    Mixer *m = r->mixer;
+    if (m && m->device_ok) output_watch(m);
 }
 
 // Render thread only.
@@ -269,6 +415,12 @@ void audio_mixer_set_running(AudioRenderer *r, int running) {
 void audio_mixer_close(AudioRenderer *r) {
     Mixer *m = r->mixer;
     if (!m) return;
+    if (m->worker) {   // the worker owns the stream: stop it before the stream is destroyed
+        atomic_store(&m->worker_quit, 1);
+        plat_event_set(&m->wake);
+        plat_thread_join(m->worker);
+        m->worker = NULL;
+    }
     if (m->stream) {   // destroying the stream closes the device and waits for the callback to finish
         SDL_DestroyAudioStream(m->stream);
         SDL_QuitSubSystem(SDL_INIT_AUDIO);

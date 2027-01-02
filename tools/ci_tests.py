@@ -158,6 +158,7 @@ TESTS = [
     (['tests/plan_log_test.py', '-v'], BOTH, [], "the test plan's log: condition: lines written after the wait began, on made-up log lines"),
     (['tests/screenshot_test.py', '-v'], BOTH, [], "the F12 screenshot's PNG file: its pixels, its name and what a failed one reports"),
     (['tests/movie_fit_check.py', '-v'], BOTH, [], "the movie shape fit (runtime/ov_movie.c) against synthetic I420 planes"),
+    (['tests/audio_device_check.py', '-v'], BOTH, [], "the audio output device pick (runtime/audio_mixer.c) against a fake SDL device list"),
     (['tests/pad_background_check.py', '-v'], BOTH, [], "the background gamepad pick (runtime/input_map.c) for every setting and Steam state"),
     (['tests/playtime_test.py', '-v'], BOTH, [], "play time (runtime/playtime.c) with the real platform file: the Windows sharing lock, a damaged counter kept as .bad, and --probe-playtime"),
     (['tests/binds_reset_test.py', '-v'], BOTH, [], "the Controls tab's resets: the keys or the controller's buttons, never both"),
