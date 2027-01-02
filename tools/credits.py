@@ -9,6 +9,12 @@ README's People section (their names) are written from the same file, so they ne
     python tools/credits.py --write    writes docs/credits.md and the README's People section from runtime/credits.inc
     python tools/credits.py --sort     puts the contributors in order, the most commits first as GitHub counts them (needs
                                        the network), then does --write; collaborators keep their order (docs/releasing.md)
+    python tools/credits.py --release 0.4.0 [--since REF]
+                                       lists who changed what in that release by the changelog and has no item of that version,
+                                       then the versions no release has (by git's v tags). --since leaves out what the
+                                       release before had already: its tag, or its branch (origin/release-0.3) while it
+                                       has none; without --since a version that has no tag yet counts as no release.
+                                       Changes nothing
 
 Checked: every setting row (a CFG_ROW outside the test rows) has a credit line for its row; a credit line names a
 setting that has a row and, for a value, one of the row's values, once; at most 16 names, each under 40 characters,
@@ -22,6 +28,7 @@ what --write would write.
 """
 import json
 import re
+import subprocess
 import sys
 import urllib.request
 from pathlib import Path
@@ -286,7 +293,65 @@ def problems(runtime=ROOT / 'runtime', readme=README, inc=INC, changelog=CHANGEL
     return out
 
 
+def changes_by_person(entries, hidden=False):
+    """{github name: ["#12 the change"]} from [(pull request, area, lines)], in the areas players and mod authors see, or in
+    the hidden ones."""
+    import gather_changelog   # it imports this file
+    out = {}
+    for number, area, lines in entries:
+        if (area in gather_changelog.HIDDEN_AREAS) != hidden:
+            continue
+        for line in lines:
+            m = _BY.search(line)
+            for name in re.split(r',\s*(?:and\s+)?|\s+and\s+', m.group(1)) if m else []:
+                out.setdefault(name, []).append(f'#{number} {line[2:m.start()].strip()}')
+    return out
+
+
+def release_report(version, entries, p, released):
+    """What --release prints, as lines: who of entries has nothing under version in p (people()), everyone else's numbers,
+    and the versions in p that are neither released (a set; empty: not known) nor this one."""
+    def items_of(name):
+        return sum(d[0] == 'ITEM' and d[1] == version for d in p['DID'].get(name, []))
+    missing, rest, seen = [], [], changes_by_person(entries)
+    for name, did in sorted(seen.items(), key=lambda x: -len(x[1])):
+        items = items_of(name)
+        if items:
+            rest.append(f'{name}: {len(did)} change(s), {items} item(s)')
+        else:
+            missing += [f'{name}: {len(did)} change(s), no item', *(f'    {d}' for d in did)]
+    out = [f'No item of {version} yet:', *missing] if missing else [f'Everyone with a change in {version} that players or mod authors see has an item of it.']
+    hidden = [f'{name}: {d}' for name, did in changes_by_person(entries, True).items() if name not in seen and not items_of(name) for d in did]
+    out += ['', 'No item, and only Documentation or Internal changes:', *hidden] if hidden else []
+    out += ['', f'Have items of {version}; does each still cover it?', *rest] if rest else []
+    wrong = [f'{name}: "{d[2][:60]}" says {v}' for name, did in p['DID'].items() for d in did if d[0] != 'TOPIC'
+             for v in re.findall(_VERSION, d[1]) if v != version and v not in released] if released else []
+    if not released:
+        out += ['', 'git has no v tags here: the versions are not checked (git fetch --tags).']
+    return out + (['', 'No such release:', *wrong] if wrong else [])
+
+
+def release(version, since=None):
+    """release_report of the files in changelog/."""
+    import gather_changelog as gc
+    files = gc.entry_files(CHANGELOG)
+    if since:   # that tree's files, and what its CHANGELOG.md lists when it gathered and deleted them
+        had = set(re.findall(r'^changelog/(\d+)\.md$', gc.git(ROOT, 'ls-tree', '--name-only', since, 'changelog/'), re.M))
+        had |= set(re.findall(r'^- .*\(#(\d+)[^()]*\)\s*$', gc.git(ROOT, 'show', f'{since}:CHANGELOG.md'), re.M))
+        files = [f for f in files if f.stem not in had]
+    tags = {t[1:] for t in gc.git(ROOT, 'tag', '--list', 'v*').split() if re.fullmatch('v' + _VERSION, t)}
+    if since and tags:   # that release may still be a candidate, without its tag
+        tags |= set(re.findall(rf'^{_VERSION}', gc.git(ROOT, 'show', f'{since}:VERSION')))
+    return release_report(version, gc.gather(files), people(), tags)
+
+
 def main():
+    m = re.fullmatch(rf'--release ({_VERSION})(?: --since (\S+))?', ' '.join(sys.argv[1:]))
+    if m:
+        if hasattr(sys.stdout, 'reconfigure'):   # the changelog may hold any language; redirected on Windows, this would be cp1252
+            sys.stdout.reconfigure(encoding='utf-8')
+        print('\n'.join(release(*m.groups())))
+        return 0
     if sys.argv[1:] == ['--sort']:
         people()   # a malformed file or a README without its markers stops here, before anything is written
         readme_with(README.read_text(encoding='utf-8'), '')

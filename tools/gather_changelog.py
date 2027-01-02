@@ -394,7 +394,7 @@ def entry_files(directory):
 
 def git(directory, *args):
     try:
-        out = subprocess.run(['git', '-C', str(directory), *args], capture_output=True, text=True)
+        out = subprocess.run(['git', '-C', str(directory), *args], capture_output=True, text=True, encoding='utf-8', errors='replace')
     except FileNotFoundError:
         raise SystemExit('git is not on PATH')
     if out.returncode != 0:

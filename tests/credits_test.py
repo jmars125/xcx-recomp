@@ -89,6 +89,25 @@ class CCheck(unittest.TestCase):
 
 
 class Repo(unittest.TestCase):
+    def test_release_report(self):
+        p = credits.people(self.inc_of(PEOPLE + entry('carol')))
+        changes = [(5, 'Graphics', ['- A thing (#5, by alice and bob)', '- Another (#5, #2, by bob)']), (6, 'Internal', ['- Hidden (#6, by carol)']),
+                   (7, 'Mods', ['- No name (#7)'])]
+        got = credits.release_report('0.2.0', changes, p, {'0.1.0'})
+        self.assertEqual(got, ['No item of 0.2.0 yet:', 'alice: 1 change(s), no item', '    #5 A thing', '',
+                               'No item, and only Documentation or Internal changes:', 'carol: #6 Hidden', '',
+                               'Have items of 0.2.0; does each still cover it?', 'bob: 2 change(s), 1 item(s)'])
+        got = credits.release_report('0.3.0', [], p, {'0.1.0'})   # bob's item and the end of alice's earlier work: 0.2.0 never was
+        self.assertEqual([line.split(':')[0] for line in got[2:]], ['No such release', 'alice', 'bob'])
+        self.assertIn('not checked', credits.release_report('0.3.0', [], p, set())[-1])
+
+    def inc_of(self, text):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / 'credits.inc'
+        path.write_text(text, encoding='utf-8')
+        return path
+
     def test_repository(self):
         self.assertEqual(credits.problems(), [])
 
