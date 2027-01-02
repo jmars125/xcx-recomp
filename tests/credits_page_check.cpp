@@ -15,6 +15,7 @@ extern "C" {
 #include "credits.h"
 #include "mod_library.h"
 int g_test_hooks;
+char rt_port_version[32] = "9.9.0";
 const char *test_key(const char *) { return NULL; }
 void rt_log(const char *, ...) {}
 static int said_loading, said_unreachable;
@@ -82,6 +83,57 @@ static bool cursor_seen(void) {
     const ImGuiWindow *w = child("##people");
     const ImRect r = ImGui::WindowRectRelToAbs(GImGui->NavWindow, GImGui->NavWindow->NavRectRel[0]);
     return GImGui->NavWindow == w && r.Min.y >= w->InnerRect.Min.y - 1 && r.Max.y <= w->InnerRect.Max.y + 1;
+}
+
+// How many of the text's corners are in the dim color, at this version of the game.
+static int dim(const char *version) {
+    strcpy(rt_port_version, version);
+    frame();
+    int n = 0;
+    for (const ImDrawVert &v : child("##credit")->DrawList->VtxBuffer) n += v.col == IM_COL32(140, 158, 170, 255);
+    return n;
+}
+
+// Opened on a person (What's new's cards): their row has the cursor and is in view, their text shows; the next time the first.
+static void check_open(void) {
+    CreditPerson p;
+    int row = 0;
+    for (; credit_collaborator(row, &p); row++) WANT(credits_page_row(p.name) == row, "%s is row %d", p.name, row);
+    int last = row - 1;
+    int two_names = 0;
+    for (int i = 0; credit_contributor(i, &p); i++) {
+        WANT(credits_page_row(p.name) == ++last, "%s is row %d", p.name, last);
+        if (!p.github) continue;
+        two_names++;
+        WANT(credits_page_row(p.github) == last, "%s is row %d too", p.github, last);
+    }
+    WANT(two_names, "somebody goes by another name");
+    WANT(credits_page_row("nobody") == -1, "nobody has no row");
+    first = true, frame(), frame(), frame(), frame();
+    const ImGuiID top = GImGui->NavId;
+    const int rows[] = {last, row, last / 2};
+    for (int to : rows) {
+        ImGui::SetScrollY(child("##credit"), 200), frame();
+        credits_page_open(to), first = true;
+        frame(), frame(), frame(), frame();
+        WANT(cursor_seen() && GImGui->NavId != top, "opened on row %d: the cursor is there and in view", to);
+        WANT(child("##credit")->Scroll.y == 0, "opened on row %d: its text starts at the top", to);
+        for (int i = 0; i < to; i++) frame(ImGuiKey_UpArrow);
+        WANT(GImGui->NavId == top, "row %d is %d up from the first", to, to);
+    }
+    credits_page_open(last), first = true, frame(), frame(), frame(), frame();
+    first = true, frame(), frame(), frame(), frame();
+    WANT(GImGui->NavId == top && child("##people")->Scroll.y == 0, "the next opening is on the first row");
+    credits_page_open(last);
+    for (int i = 0; i < 10; i++) frame();   // another tab was chosen instead
+    first = true, frame(), frame(), frame(), frame();
+    WANT(GImGui->NavId == top, "a row asked for long ago is not opened on");
+    // the running minor version's items are lit, its patches' too, whatever the build adds to the number
+    const int all = dim("9.9.0"), lit = dim("0.1.0");   // the first person has items of 0.1.x
+    WANT(lit < all, "items of this minor version are lit (%d of %d dim)", lit, all);
+    WANT(dim("0.1.99+abc") == lit && dim("0.1.3-rc1") == lit, "every patch lights the same");
+    WANT(dim("0.10.0") == all && dim("") == all && dim("0.1") == all, "0.10 is not 0.1");
+    dim("9.9.0");
 }
 
 static void check(void) {
@@ -191,7 +243,9 @@ int main() {
     io.Fonts->GetTexDataAsRGBA32(&px, &w, &h);
     frame(), frame(), frame();   // a new window takes the cursor itself (the menu stops that, opt_keep_cursor)
     check();
+    check_open();
     game_look = true;
     check();
+    check_open();
     return fails != 0;
 }
