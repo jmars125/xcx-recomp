@@ -2418,6 +2418,20 @@ static void companions(void) {
         move.x[0] = player_actor;
         CHECK(!rt_coop_behaviour_move(&move) && move.x[0] == player_actor,
               "the other player's movement input was left out");
+        // and so are the start and stop events of its move tasks; every other event and every other caller is the game's
+        static const uint64_t tasks[] = {0x46cf8, 0x47754, 0x445e8};
+        for (unsigned i = 0; i < sizeof tasks / sizeof *tasks; i++) {
+            move.x[0] = copy_actor, move.x[1] = i ? 0xe : 0xd, move.x[30] = COOP_MAIN(tasks[i]);
+            CHECK(rt_coop_behaviour_event(&move), "a companion copy's own start or stop was posted");
+            move.x[0] = player_actor;
+            CHECK(!rt_coop_behaviour_event(&move), "the other player's start or stop was left out");
+        }
+        move.x[0] = copy_actor, move.x[1] = 1;
+        CHECK(!rt_coop_behaviour_event(&move), "another event of a companion's copy was left out");
+        move.x[1] = 0xe, move.x[30] = COOP_MAIN(0x1b8474);
+        CHECK(!rt_coop_behaviour_event(&move), "a stop from elsewhere was left out");
+        move.x[0] = coop_actor(in_entry(0)), move.x[30] = COOP_MAIN(0x47754);
+        CHECK(!rt_coop_behaviour_event(&move), "a stop of this game's own character was left out");
         put8(copy_actor + 0xb4, 3), move.x[0] = copy_actor;
         CHECK(!rt_coop_behaviour_move(&move) && move.x[0] == copy_actor, "an actor of another type was left out");
         put8(copy_actor + 0xb4, 2);
@@ -2443,6 +2457,8 @@ static void companions(void) {
         move.x[0] = copy_actor;
         CHECK(!rt_coop_behaviour_move(&move) && move.x[0] == copy_actor,
               "a movement input was left out after the session");
+        move.x[1] = 0xe, move.x[30] = COOP_MAIN(0x47754);
+        CHECK(!rt_coop_behaviour_event(&move), "a stop was left out after the session");
         CHECK(!coop_players_elsewhere(copy_actor), "after the session a character counts as another game's");
     }
     CHECK(party.returned == 2 && !memcmp(data[1], (void *)(uintptr_t)data_at(1), 0x748) &&

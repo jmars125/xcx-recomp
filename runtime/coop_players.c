@@ -583,17 +583,35 @@ int rt_coop_record_queue(Cpu *c) {
 // companion's copy, so its agent still plays the behaviour and the object alone moves it (r10b7: the copy idles as the
 // owner's companion does, and plays its attacks and Arts). The earlier split-screen mod found the same (its V430).
 // Answered on the game's thread only.
-int rt_coop_behaviour_move(Cpu *c) {
+static int companion_copy(uint64_t actor) {
     if (!atomic_load_explicit(&on, memory_order_acquire) || thread != plat_thread_id()) return 0;
-    uint64_t actor = c->x[0], holder = coop_u64(actor, ACTOR_HOLDER);
+    uint64_t holder = coop_u64(actor, ACTOR_HOLDER);
     if (!holder || coop_u8(actor, ACTOR_TYPE) != TYPE_CHARACTER) return 0;
-    BODY_EACH(b) {
-        if (b->from && b->object.object == holder) {
-            c->x[0] = 0;
-            return 1;
-        }
-    }
+    BODY_EACH(b)
+        if (b->from && b->object.object == holder) return 1;
     return 0;
+}
+int rt_coop_behaviour_move(Cpu *c) {
+    if (!companion_copy(c->x[0])) return 0;
+    c->x[0] = 0;
+    return 1;
+}
+
+// The same tasks tell the actor that it starts (event 0xd) or stops moving (0xe), with main+0x1f0650, which puts the
+// event into the actor's list and publishes it to the other games. A move task asks for the stop in every frame in which
+// the actor still counts as moving. An actor's own list is handled in the next frame, so one stop is enough there; a
+// copy handles its events only up to the last mark (0x7b) that its owner's game sent. While the owner travels no mark
+// comes, and the stops pile up in the copy's list and, published, in the list of the owner's own companion. A mark that
+// comes while more than 100 wait hands them over together. Each posts a message to the model part, which holds 100 and
+// has no test for a full queue (runtime/model_messages.c): the rest goes over other memory, on both games. A list that
+// reaches its 128 refuses the mark too and stays as it is. The owner's game publishes its companion's own starts and
+// stops, so for a companion's copy these calls are left out.
+int rt_coop_behaviour_event(Cpu *c) {
+    uint32_t event = (uint32_t)c->x[1];
+    if (event != 0xd && event != 0xe) return 0;
+    uint64_t back = c->x[30];
+    if (back != COOP_MAIN(0x46cf8) && back != COOP_MAIN(0x47754) && back != COOP_MAIN(0x445e8)) return 0;
+    return companion_copy(c->x[0]);
 }
 
 int coop_players_elsewhere(uint64_t actor) {

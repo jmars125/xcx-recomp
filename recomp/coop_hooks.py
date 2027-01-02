@@ -10,12 +10,13 @@ joining), the service's configuration (main+0x4df2a0) and "is the network there"
 messages go through the messaging service's three functions on a topic: its allocator (main+0x1017e50), subscribe
 (main+0x1017ce0) and publish (main+0xbef940).
 
-Seven more are for the players (runtime/coop_players.c, docs/sim-online/players.md): the step after a player's object was
+Eight more are for the players (runtime/coop_players.c, docs/sim-online/players.md): the step after a player's object was
 read (main+0x43ebbc), where another game's player is given its party entry here, and the same step of a Skell's object
 (main+0x438580), where another game's player's Skell is given that entry; the
 queue of records for the other games (main+0x4568d0), which an online mission's own state does not enter; the action pool's discard (main+0x4579b0),
 which hands the batches to the pool's publisher instead, as a mission does; a behaviour task's movement input for an
-actor (main+0x1ee8ec), which a companion's copy on a joined game does without; the function that builds a party
+actor (main+0x1ee8ec), which a companion's copy on a joined game does without, as it does without that task's start and
+stop events (main+0x1f0650); the function that builds a party
 member again after a change of gear (main+0x12bae0), which only takes note that this game's player looks different; and
 the one that writes a save (main+0xffa4), before which the save's party list gets back the members that are away. And
 one for the owner's Active Members screen: "is this party member free" (main+0x1f8254), which the main menu asks of each entry's
@@ -104,6 +105,7 @@ HOOKS = {
     0x4568d0: 'if (rt_coop_record_queue(c)) return;',
     0x4579b0: 'if (rt_coop_record_publish(c)) return;',
     0x1ee8ec: 'if (rt_coop_behaviour_move(c)) return;',
+    0x1f0650: 'if (rt_coop_behaviour_event(c)) return;',
     0x12bae0: 'rt_coop_player_dressed(c);',
     0xffa4: 'rt_coop_save(c);',
     0x1f8254: 'if (rt_coop_member_free(c)) return;',
@@ -164,6 +166,10 @@ WORDS = {
     0x4568d0: 0xa9bc7bfd,     # stp x29, x30, [sp, #-0x40]!
     0x4579b0: 0xa9bd7bfd,     # stp x29, x30, [sp, #-0x30]!
     0x1ee8ec: 0xd10183ff,     # sub sp, sp, #0x60
+    0x1f0650: 0xd10143ff,     # sub sp, sp, #0x50
+    0x46cf4: 0x9406a657,      # bl main+0x1f0650: a follow task's start
+    0x47750: 0x9406a3c0,      # bl main+0x1f0650: a move task's start 0xd or stop 0xe, which returns to main+0x47754
+    0x445e4: 0x9406b01b,      # bl main+0x1f0650: the stop when a behavior ends
     0x12bae0: 0xd10303ff,     # sub sp, sp, #0xc0
     0xffa4: 0xd10583ff,       # sub sp, sp, #0x160
     0x1f8254: 0xa9bf7bfd,     # stp x29, x30, [sp, #-0x10]!

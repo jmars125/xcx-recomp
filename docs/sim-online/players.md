@@ -142,6 +142,16 @@ With both inputs the copy ran in place where it stood. On a game that is not the
 character of a companion's copy (hook at the function's entry, `rt_coop_behaviour_move`); the agent still plays the
 behaviour. The earlier split-screen mod found the same (its V430).
 
+The move tasks also tell the actor that it starts (event 0xd) or stops moving (0xe), through main+0x1f0650, which puts
+the event into the actor's list and publishes it. They repeat the stop in every frame in which the actor still counts as
+moving. A copy handles its events only up to the last mark its owner's game sent, and while the owner travels none
+comes: if a companion is walking as the owner's fast travel begins, stops pile up in the copy's list (128 events) and in
+the list of the owner's own companion. A mark that comes while more than 100 wait hands them over together, which is more
+than the 100 entries of the character's message queue, and the game writes the rest over other memory. A full list
+refuses the mark too and stays as it is. So those calls are left out for a companion's copy (`rt_coop_behaviour_event`);
+the owner's game publishes its companion's own starts and stops. A game without this hook still sends them, so the queue
+itself also takes no more than it holds (`runtime/model_messages.c`).
+
 In the game (`scirpos-accepted`, the owner fights with one companion, the joiner stands by; a temporary readout of each
 party entry's animation every 500 ms by the game's reader main+0x1f81a0(actor part +0x1f8), the number the game puts
 into an actor record, 173 for a standing human):

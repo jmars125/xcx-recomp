@@ -107,6 +107,7 @@ void rt_coop_skell_ai_event(Cpu *c);    // coop_players.c, an AI-driven Skell's 
 int rt_coop_skell_copy_target(Cpu *c);  // coop_players.c, a companion Skell copy's set-target call (11f)
 int rt_coop_record_queue(Cpu *c);
 int rt_coop_behaviour_move(Cpu *c);   // coop_players.c: a behaviour's movement input, left out for a companion's copy
+int rt_coop_behaviour_event(Cpu *c);  // coop_players.c: its start and stop events, the same
 int rt_coop_record_publish(Cpu *c);   // main+0x4579b0: the action pool's batches go to its publisher (coop_players.c)
 void rt_coop_player_dressed(Cpu *c);
 void rt_coop_save(Cpu *c);
@@ -149,6 +150,7 @@ void rt_render_list_open(Cpu *c);
 void rt_render_list_close(Cpu *c);
 int rt_render_list_flip(Cpu *c);
 int rt_render_list_free(Cpu *c);       // render_lists.c: a free from another thread waits while a list is open
+int rt_model_message(Cpu *c);          // model_messages.c: a full message queue of a character's model part
 int rt_map_objects_frame(Cpu *c);       // render_lists.c: the map objects' frame step waits for their manager
 void rt_layout_files_setup(Cpu *c);     // layout_files.c: a layout node keeps its layout file until it is destroyed
 void rt_layout_files_destroy(Cpu *c);

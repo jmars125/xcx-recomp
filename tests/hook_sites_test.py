@@ -30,6 +30,7 @@ import cloth_step  # noqa: E402
 import file_cancel  # noqa: E402
 import grass_empty  # noqa: E402
 import hook_checks  # noqa: E402
+import model_messages  # noqa: E402
 import render_lists  # noqa: E402
 import mod_state  # noqa: E402
 import enemy_index  # noqa: E402
@@ -394,6 +395,11 @@ class HookSites(unittest.TestCase):
     def test_render_lists(self):
         self.check(render_lists)
         self.mismatch(render_lists)
+
+    def test_model_messages(self):
+        self.check(model_messages)
+        self.mismatch(model_messages)
+        self.refuses(model_messages, model_messages.HOOKS)
 
     def test_layout_files(self):
         self.check(layout_files)

@@ -67,6 +67,7 @@ import dev_warp  # noqa: E402
 import cloth_step  # noqa: E402
 import grass_empty  # noqa: E402
 import render_lists  # noqa: E402
+import model_messages  # noqa: E402
 import enemy_index  # noqa: E402
 import layout_files  # noqa: E402
 import file_cancel  # noqa: E402
@@ -291,6 +292,7 @@ class Emitter:
         self.cloth_step = cloth_step.verified(mod)
         self.grass_empty = grass_empty.verified(mod)
         self.render_lists = render_lists.verified(mod)
+        self.model_messages = model_messages.verified(mod)
         self.layout_files = layout_files.verified(mod)
         self.enemy_index = enemy_index.verified(mod)
         self.romfs_mods = romfs_mods.verified(mod)
@@ -549,6 +551,8 @@ class Emitter:
                 raise ValueError(f'Mod state: hook site {entry:#x} is in a function with an unresolved jump')
             if self.render_lists and render_lists.entry(mod, entry):
                 raise ValueError(f'Render lists: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.model_messages and model_messages.entry(mod, entry):
+                raise ValueError(f'Model messages: hook site {entry:#x} is in a function with an unresolved jump')
             if self.layout_files and layout_files.entry(mod, entry):
                 raise ValueError(f'Layout files: hook site {entry:#x} is in a function with an unresolved jump')
             if self.regions and regions.entry(mod, entry):
@@ -601,6 +605,8 @@ class Emitter:
             if self.dev_warp and (hook := dev_warp.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.render_lists and (hook := render_lists.entry(mod, entry)):
+                out.append('    ' + hook)
+            if self.model_messages and (hook := model_messages.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.layout_files and (hook := layout_files.entry(mod, entry)):
                 out.append('    ' + hook)
@@ -1199,6 +1205,7 @@ def main():
     mod_state.validate_patches(table)
     romfs_mods.validate_patches(table)
     render_lists.validate_patches(table)
+    model_messages.validate_patches(table)
     layout_files.validate_patches(table)
     enemy_index.validate_patches(table)
     field.validate_patches(table)

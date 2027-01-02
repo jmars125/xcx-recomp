@@ -88,6 +88,9 @@ Every guest thread is a host thread. XCX assumes Horizon's scheduler: three appl
   nxnative search; originally 857 in TotK 1.4.3 and 864 in TotK 1.2.1) send their back-edges through `rt_spin_gate`, which pauses the core once per pass and hands it to a
   waiter after 50 us of polling (`XCX_SPIN`, `XCX_SPIN_HANDOFF_US`).
 - `XCX_FREE_CORES=1` turns the gate off, for experiments.
+- A character's message queue (`recomp/model_messages.py`, `runtime/model_messages.c`, 2.0.0 only). A model part holds
+  100 messages and the game adds to them without a test for a full queue, which writes into another block of its heap.
+  An entry hook keeps a full queue as it is: a message of the newest one's kind takes its place, any other is dropped.
 - The render job's command lists (`recomp/render_lists.py`, `runtime/render_lists.c`, 2.0.0 only). The game's render
   job runs on a worker thread and records render state into command lists, in two slots that the render thread flips
   once a frame before it replays the other slot. The game skips its wait for the job before a flip until the worker
