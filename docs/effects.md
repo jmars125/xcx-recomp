@@ -127,9 +127,10 @@ level other than Original, a copy of those constants with the weights scaled (0,
 the game's for that draw (`bloom_scale` and `bloom_copy` in `runtime/vk_exec_draw.c`). No pass is added.
 
 With DLSS or FSR on, the scene moves by part of a pixel each frame, and the glow of thin distant lamps would flicker
-with it. At every level but Off, the samples of the bloom's first step then move with the scene, and one small compute
-pass averages their picture over a few frames (`runtime/vk_bloom.c`; `XCX_BLOOM_STEADY=0` leaves both out, for
-comparisons). Without an upscaler neither happens.
+with it, and with every step the camera takes. At every level but Off, the bloom's first step is then drawn four times
+with its samples in other places, so that no thin bar falls between them, and one small compute pass averages the
+picture over a few frames, following the camera (`runtime/vk_bloom.c`; `XCX_BLOOM_STEADY=0` leaves both out, for
+comparisons). Without an upscaler neither happens. The average follows the camera only, not what moves by itself.
 
 ## Camera rain droplets
 
@@ -300,6 +301,7 @@ Measured on an RTX 4090 at 2560x1440 with a 144 fps limit unless the table names
 | Depth of field Horizon, Vista | +0.11 to +0.12 ms (3.11 → 3.22-3.23 ms) |
 | Depth of field Portrait | +0.17 ms (3.11 → 3.28 ms) |
 | Bloom (any level) | none: three constants of a draw the game makes anyway |
+| Bloom, any level but Off, with DLSS or FSR (a camp at night, no limit) | +0.07 ms (2.51 → 2.58 ms) |
 | Camera rain droplets Off | none (draws left out) |
 | Water reflections, open sea | +0.20 to +0.37 ms (1.97 → 2.34 ms with the camera level), +0.57 ms with no limit (2.04 → 2.61 ms) |
 | Water reflections, a lake | +0.08 ms with no limit (2.53 → 2.61 ms) |

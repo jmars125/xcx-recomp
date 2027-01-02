@@ -2322,11 +2322,22 @@ static float bloom_scale(void) {
 }
 
 // The bright pass's four samples lie at the texel's center plus c3[3].xy, c3[3].zw, c3[4].xy and c3[4].zw (texture
-// coordinates; c3[0].zw is one scene pixel): a copy of c3 with them moved by the offset j the scene was drawn with.
-static int bright_copy(VkExec *ex, const float j[2], VkDescriptorBufferInfo *out) {
+// coordinates; c3[0].zw is one scene pixel) and leave half the rows and columns of the scene unread, so the glow of a
+// thin bar depends on where it lies. The pass is drawn BRIGHT_STEPS times and mixed (bright_again), each time with the
+// samples BRIGHT_AT scene pixels further: each sample reads 2x2 pixels, so together they come to every row and column
+// twice and no thin bar lies between them.
+enum { BRIGHT_STEPS = 4 };
+static const int8_t BRIGHT_AT[BRIGHT_STEPS][2] = {{-2, -1}, {-1, 1}, {0, -2}, {1, 0}};
+static int bright_step, bright_drawn;   // the step the next bright draw takes; the last draw is to be repeated
+
+// A copy of c3 with the samples moved by the offset j the scene was drawn with and, with steps, by the step.
+static int bright_copy(VkExec *ex, const float j[2], int steps, VkDescriptorBufferInfo *out) {
     float c3[5 * 4];
     if (ex->ubo[NVN_STAGE_FS][0].size != sizeof c3 || !fs_c3_read(ex, c3, sizeof c3)) return 0;
-    for (int i = 3 * 4; i < 5 * 4; i++) c3[i] += j[i & 1] * c3[2 + (i & 1)];
+    for (int i = 3 * 4; i < 5 * 4; i++) {
+        float px = j[i & 1] + (steps ? BRIGHT_AT[bright_step][i & 1] : 0);
+        c3[i] += px * c3[2 + (i & 1)];
+    }
     VkBuffer b;
     VkDeviceSize o;
     memcpy(scratch(ex, sizeof c3, &b, &o), c3, sizeof c3);
@@ -2408,6 +2419,7 @@ static int water_draw_fields(const VkExec *ex, float o[WATER_FLOATS]) {
 // inst and ind only go to the frame dump: the draw's instance count (direct draws), and an indirect draw's argument
 // address (0 for a direct draw).
 static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart, uint32_t inst, uint64_t ind) {
+    bright_drawn = 0;
     if (ex->render_disabled) return 0;
     cb_res(ex);
     dummies_init();
@@ -2481,7 +2493,10 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart, uint32
             } else if (k == FX_AO_BLUR1 || k == FX_AO_BLUR2) {
                 if (vk_ao_draw(ex, k == FX_AO_BLUR1 ? 2 : 3, NULL)) return 0;
             } else if (k == FX_BRIGHT && steady) {
-                fx_ovr = bright = bright_copy(ex, jit, &fx_info);
+                // a pass that the game mixes into its target keeps its one draw (bright_step: a draw of ours)
+                int steps = bright_step || !(ex->pipe.color.blend_en & 1);
+                fx_ovr = bright = bright_copy(ex, jit, steps, &fx_info);
+                bright_drawn = bright && steps;
             } else if (k == FX_BLOOM && bs != 1) {
                 fx_ovr = bloom_copy(ex, bs, &fx_info);
             } else if (k >= FX_LIGHT) {
@@ -3917,6 +3932,31 @@ static void bind_handles(uint64_t *dst, int cap, const p_bind_handles *b) {
     memcpy(&dst[b->first], b->h, sizeof(uint64_t) * (size_t)b->n);
 }
 
+// After the bright pass's draw: the pass again for its other steps, each mixed in so that all count the same (step k
+// takes 1 / (k + 1) of the picture).
+static void bright_again(VkExec *ex, uint32_t op, const void *payload) {
+    if (!bright_drawn) return;
+    bright_drawn = 0;
+    color_st color = ex->pipe.color;
+    blend_st blend = ex->pipe.blend[0];
+    float mix[4];
+    memcpy(mix, ex->blend_color, sizeof mix);
+    ex->pipe.color.blend_en |= 1;
+    ex->pipe.blend[0] = (blend_st){0, NVN_BLEND_FUNC_CONSTANT_COLOR, NVN_BLEND_FUNC_ONE_MINUS_CONSTANT_COLOR,
+                                   NVN_BLEND_FUNC_CONSTANT_COLOR, NVN_BLEND_FUNC_ONE_MINUS_CONSTANT_COLOR,
+                                   NVN_BLEND_EQUATION_ADD, NVN_BLEND_EQUATION_ADD};
+    for (bright_step = 1; bright_step < BRIGHT_STEPS; bright_step++) {
+        for (int i = 0; i < 4; i++) ex->blend_color[i] = 1.0f / (float)(bright_step + 1);
+        ex->dirty |= VK_EXEC_DIRTY_BLEND_CONST;
+        if (op == OP_DRAW) op_draw(ex, payload);
+        else op_draw_idx(ex, payload);
+    }
+    bright_step = bright_drawn = 0;
+    ex->pipe.color = color, ex->pipe.blend[0] = blend;
+    memcpy(ex->blend_color, mix, sizeof mix);
+    ex->dirty |= VK_EXEC_DIRTY_BLEND_CONST;
+}
+
 void vk_exec_op_draw(VkExec *ex, uint32_t op, const void *payload) {
     switch (op) {
     case OP_BIND_PROGRAM: {
@@ -3994,8 +4034,8 @@ void vk_exec_op_draw(VkExec *ex, uint32_t op, const void *payload) {
         break;
     }
     case OP_UPDATE_UB: op_update_ub(ex, payload); break;
-    case OP_DRAW: op_draw(ex, payload); break;
-    case OP_DRAW_IDX: op_draw_idx(ex, payload); break;
+    case OP_DRAW: op_draw(ex, payload), bright_again(ex, op, payload); break;
+    case OP_DRAW_IDX: op_draw_idx(ex, payload), bright_again(ex, op, payload); break;
     case OP_DISPATCH: op_dispatch(ex, payload); break;
     case OP_DRAW_IDX_IND: op_draw_idx_ind(ex, payload); break;
     case OP_DISPATCH_IND: op_dispatch_ind(ex, payload); break;

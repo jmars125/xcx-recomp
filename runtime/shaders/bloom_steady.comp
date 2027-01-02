@@ -1,16 +1,22 @@
 #version 450
 // The bloom's bright picture held steady while a temporal upscaler moves the scene by part of a pixel each frame
-// (vk_bloom.c): each texel is averaged with the frames before it. Where the light around a texel changes a lot (a lamp
-// switched, something bright passing), the average is left and the frame's own value taken, so the glow does not
-// trail. A change under about a third is eased in over the offset's cycle. The test compares the light of a 5x5
-// neighborhood: the offset moves light between the texels inside it and changes their sum far less than that of one
-// texel. The limits are wide on purpose: at render scale 50 a lamp is a few pixels, its sum changes more, and narrower
-// limits (0.2 and 0.4) let it flicker again.
+// (vk_bloom.c): each texel is averaged with the frames before it, read where its place in the scene was last frame (the
+// camera's motion over the scene's depth, as in dlss_mv.comp), so the glow also holds while the camera moves. Where the
+// light around a texel changes a lot (a lamp switched, something bright passing), the average is left and the frame's
+// own value taken, so the glow does not trail. A change under about a third is eased in over the offset's cycle. The
+// test compares the light of a 5x5 neighborhood: the offset moves light between the texels inside it and changes their
+// sum far less than that of one texel. The limits are wide on purpose: at render scale 50 a lamp is a few pixels, its
+// sum changes more, and narrower limits (0.2 and 0.4) let it flicker again.
+// Only the camera's motion is followed: what moves by itself (a lit character in front of a walking camera) is averaged
+// with what was behind it, as far as the limits allow.
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 0) uniform sampler2D now_tex;   // the bright picture the game drew
 layout(binding = 1) uniform sampler2D old_tex;   // the average so far
 layout(binding = 2, rgba16f) uniform writeonly image2D out_img;
+layout(binding = 3) uniform sampler2D depth_tex; // the scene depth, 0 near and 1 far
 layout(push_constant) uniform P {
+    vec4 m[4];     // rows, this frame's clip space to last frame's
+    vec2 j;        // the offset the scene was drawn with, scene pixels
     float share;   // this frame's share of the average, 1 to take the frame as it is
 } pc;
 
@@ -25,22 +31,43 @@ vec3 at(sampler2D t, ivec2 q) {
     return any(isnan(c)) || any(isinf(c)) ? vec3(0.0) : c;
 }
 
+// One filtered read of the average; a bad texel never gets into it.
+vec3 old_at(vec2 uv) { return textureLod(old_tex, uv, 0.0).rgb; }
+
+// Where last frame had what this texel shows, in texture coordinates. Of the depths around the texel the nearest counts:
+// a thin bar covers few of its pixels and moves with its own distance, not with that of the ground behind it. Every
+// scene pixel of the texel (4x4) and one or more around it are read, so that a bar one pixel thick is always found.
+vec2 before(vec2 uv) {
+    ivec2 ds = textureSize(depth_tex, 0);
+    vec2 at = uv * vec2(ds) + pc.j, step = vec2(ds) / vec2(imageSize(out_img)) * 0.25;
+    float d = 1.0;
+    for (int y = -3; y <= 3; y++)
+        for (int x = -3; x <= 3; x++)
+            d = min(d, texelFetch(depth_tex, clamp(ivec2(at + vec2(x, y) * step), ivec2(0), ds - 1), 0).r);
+    vec4 ndc = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d * 2.0 - 1.0, 1.0);
+    vec4 c = vec4(dot(pc.m[0], ndc), dot(pc.m[1], ndc), dot(pc.m[2], ndc), dot(pc.m[3], ndc));
+    return c.w > 1e-6 ? vec2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5) : vec2(-1.0);
+}
+
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = imageSize(out_img);
     if (any(greaterThanEqual(p, size))) return;
     vec3 now = at(now_tex, p);
     float share = pc.share;
+    vec2 texel = 1.0 / vec2(size), uv = (vec2(p) + 0.5) * texel;
+    vec2 was = share < 1.0 ? before(uv) : vec2(-1.0);
+    if (any(lessThan(was, vec2(0.0))) || any(greaterThan(was, vec2(1.0)))) share = 1.0;   // not in last frame's picture
     if (share < 1.0) {
         float a = 0.0, b = 0.0;
         for (int y = -2; y <= 2; y++)
             for (int x = -2; x <= 2; x++) {
                 ivec2 q = clamp(p + ivec2(x, y), ivec2(0), size - 1);
                 a += light(at(now_tex, q));
-                b += light(at(old_tex, q));
+                b += light(old_at(was + vec2(x, y) * texel));
             }
         float change = abs(a - b) / (max(a, b) + DARK);
         share = mix(share, 1.0, smoothstep(SAME, OTHER, change));
-        now = mix(at(old_tex, p), now, share);
+        now = mix(old_at(was), now, share);
     }
     imageStore(out_img, p, vec4(now, 1.0));
 }
